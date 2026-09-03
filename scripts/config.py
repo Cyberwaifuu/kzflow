@@ -23,11 +23,9 @@ SOURCES_PATH: Path = DATA_DIR / "sources.json"
 VERIFICATION_PATH: Path = RAW_DIR / "channel_verification.json"
 
 # Окно сбора
-# Фиксированные параметры из методологии (draft paper.pdf, Section III-A).
-# Методологиядан алынған тұрақты параметрлер (~ 114 күн).
-COLLECTION_START: datetime = datetime(2026, 5, 20, 0, 0, 0, tzinfo=timezone.utc)
-# Конец окна - включительно весь день 25 мая / 25 мамырдың соңына дейін қоса.
-COLLECTION_END: datetime = datetime(2026, 8, 29, 23, 59, 59, tzinfo=timezone.utc)
+COLLECTION_START: datetime = datetime(2025, 12, 1, 0, 0, 0, tzinfo=timezone.utc)
+# Конец окна - включительно весь день 4 сентября / 4 қыркүйектің соңына дейін қоса.
+COLLECTION_END: datetime = datetime(2026, 9, 4, 23, 59, 59, tzinfo=timezone.utc)
 
 # Аналитическое окно
 # Сбор шёл с COLLECTION_START (декабрь), но за дек-янв набирается ~142 документа
@@ -38,7 +36,8 @@ ANALYSIS_END: datetime = datetime(2026, 5, 25, 23, 59, 59, tzinfo=timezone.utc)
 
 # Параметры сбора
 MAX_CONCURRENT_CHANNELS: int = 3      # <= 5 каналов одновременно / бір уақытта <= 5 арна
-MAX_COMMENTS_PER_POST: int = 200      # лимит комментариев на пост / посттағы пікір шегі
+# Лимит комментариев на пост. 1000, а не 200.
+MAX_COMMENTS_PER_POST: int = 1000     # лимит комментариев на пост / посттағы пікір шегі
 # Потолок собранных постов на канал по умолчанию (бюджет тратится только на
 # реально записанные посты, см. fetch_channel_posts).
 DEFAULT_POST_LIMIT: int = 20000       # потолок постов на канал по умолчанию

@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import json
 import sys
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -20,14 +21,106 @@ from tqdm.asyncio import tqdm  # noqa: E402
 
 import config as cfg  # noqa: E402
 from utils import (  # noqa: E402
+    atomic_write_json,
     hash_user,
     in_window,
     load_existing_ids,
     load_sources,
+    quarantine_unreadable,
     sanitize_handle,
     save_records,
     setup_logging,
 )
+
+
+# Стартовые проверки конфигурации
+class WindowConfigError(RuntimeError):
+    """Окно сбора не покрывает окно анализа. / Жинау терезесі талдауды қамтымайды."""
+
+
+class UnknownChannelError(RuntimeError):
+    """--channel указывает на handle, которого нет в sources.json."""
+
+
+def log_window_config() -> None:
+    """Напечатать оба окна на старте любого прогона, включая --dry-run."""
+    logger.info(
+        f"Окно СБОРА / Жинау терезесі:  COLLECTION_START={cfg.COLLECTION_START:%Y-%m-%d %H:%M:%S %Z} "
+        f"… COLLECTION_END={cfg.COLLECTION_END:%Y-%m-%d %H:%M:%S %Z}"
+    )
+    logger.info(
+        f"Окно АНАЛИЗА / Талдау терезесі: ANALYSIS_START={cfg.ANALYSIS_START:%Y-%m-%d %H:%M:%S %Z} "
+        f"… ANALYSIS_END={cfg.ANALYSIS_END:%Y-%m-%d %H:%M:%S %Z}"
+    )
+
+
+def check_collection_window_covers_analysis(
+    *,
+    collection_start: datetime | None = None,
+    collection_end: datetime | None = None,
+    analysis_start: datetime | None = None,
+    analysis_end: datetime | None = None,
+) -> None:
+    """Отказаться работать, если окно сбора не покрывает окно анализа."""
+    c_start = cfg.COLLECTION_START if collection_start is None else collection_start
+    c_end = cfg.COLLECTION_END if collection_end is None else collection_end
+    a_start = cfg.ANALYSIS_START if analysis_start is None else analysis_start
+    a_end = cfg.ANALYSIS_END if analysis_end is None else analysis_end
+
+    problems: list[str] = []
+    if c_start > a_start:
+        problems.append(
+            f"COLLECTION_START ({c_start:%Y-%m-%d %H:%M:%S}) ПОЗЖЕ "
+            f"ANALYSIS_START ({a_start:%Y-%m-%d %H:%M:%S}): "
+            f"начало аналитического окна собрано НЕ БУДЕТ"
+        )
+    if a_end > c_end:
+        problems.append(
+            f"ANALYSIS_END ({a_end:%Y-%m-%d %H:%M:%S}) ПОЗЖЕ "
+            f"COLLECTION_END ({c_end:%Y-%m-%d %H:%M:%S}): "
+            f"конец аналитического окна собран НЕ БУДЕТ"
+        )
+    if not problems:
+        logger.info(
+            "Проверка окон пройдена: окно сбора полностью покрывает окно анализа. / "
+            "Терезе тексерісі өтті: жинау терезесі талдау терезесін толық қамтиды."
+        )
+        return
+
+    lines = [
+        "ОКНО СБОРА НЕ ПОКРЫВАЕТ ОКНО АНАЛИЗА — сбор НЕ ЗАПУЩЕН.",
+        f"    COLLECTION_START = {c_start:%Y-%m-%d %H:%M:%S %Z}",
+        f"    COLLECTION_END   = {c_end:%Y-%m-%d %H:%M:%S %Z}",
+        f"    ANALYSIS_START   = {a_start:%Y-%m-%d %H:%M:%S %Z}",
+        f"    ANALYSIS_END     = {a_end:%Y-%m-%d %H:%M:%S %Z}",
+    ]
+    lines += [f"    • {p}" for p in problems]
+    lines += [
+        "    Требуется COLLECTION_START <= ANALYSIS_START и ANALYSIS_END <= COLLECTION_END.",
+        "    Прогон с такими границами молча НЕ соберёт нужный период — и при этом",
+        "    отрапортует «усечения нет», потому что полнота меряется относительно",
+        "    COLLECTION_START. Исправьте окно в scripts/config.py.",
+        "    / ЖИНАУ ТЕРЕЗЕСІ ТАЛДАУ ТЕРЕЗЕСІН ҚАМТЫМАЙДЫ — жинау БАСТАЛМАДЫ.",
+        "    scripts/config.py ішіндегі терезені түзетіңіз.",
+    ]
+    raise WindowConfigError("\n".join(lines))
+
+
+def new_run_id() -> str:
+    """Идентификатор прогона: метка времени + случайный хвост."""
+    return f"{datetime.now():%Y-%m-%d_%H%M%S}_{uuid.uuid4().hex[:6]}"
+
+
+def _non_clobbering_path(path: Path) -> Path:
+    """Вернуть путь, по которому ещё ничего нет; при коллизии - с суффиксом."""
+    if not path.exists():
+        return path
+    alt = path.with_name(f"{path.stem}_{uuid.uuid4().hex[:6]}{path.suffix}")
+    logger.warning(
+        f"{path.name} уже существует — НЕ перезаписываю; пишу в {alt.name}. / "
+        f"{path.name} бұрыннан бар — үстінен жазбаймын, {alt.name} жазамын."
+    )
+    return alt
 
 
 # Выбор каналов
@@ -37,8 +130,9 @@ def build_channel_list(
     only: str | None,
     *,
     include_news: bool = False,
+    actor_type_override: str | None = None,
 ) -> list[tuple[dict[str, Any], str]]:
-
+    """Собрать список (конфиг канала, actor_type) по флагам CLI."""
     categories: list[str] = []
     if which in ("gov", "both"):
         categories.append("government")
@@ -69,10 +163,57 @@ def build_channel_list(
             (c, a) for (c, a) in chosen if c["handle"].lower().lstrip("@") == only_norm
         ]
         if not filtered:
-            # Handle нет в sources.json - собираем «вручную» (для произвольного теста).
-            # sources.json-да жоқ handle - «қолмен» жинаймыз (еркін тест үшін).
-            logger.warning(f"{only} нет в sources.json — беру как одиночный канал.")
-            filtered = [({"handle": only}, cfg.CATEGORY_TO_ACTOR["government"])]
+            # Раньше здесь стоял молчаливый
+            # cfg.CATEGORY_TO_ACTOR["government"]. Опечатка в handle - или
+            everything = build_channel_list(sources, "both", None, include_news=True)
+            known = sorted(c["handle"] for c, _ in everything)
+            elsewhere = [
+                (c["handle"], a) for c, a in everything
+                if c["handle"].lower().lstrip("@") == only_norm
+            ]
+            if not actor_type_override:
+                raise UnknownChannelError(
+                    "\n".join([
+                        (
+                            f"{only}: handle ЕСТЬ в data/sources.json как "
+                            f"actor_type={elsewhere[0][1]}, но НЕ ВХОДИТ в выбранные "
+                            f"категории (--channels {which}, --include-news "
+                            f"{bool(include_news)}) — сбор НЕ ЗАПУЩЕН."
+                            if elsewhere else
+                            f"{only}: такого handle НЕТ в data/sources.json — сбор НЕ ЗАПУЩЕН."
+                        ),
+                        "    Раньше такой канал молча собирался как actor_type=\"government\"",
+                        "    и подмешивался в сигнал госактора (аудит 2026-09-04, находка 20).",
+                        "    Если handle верный — укажите actor_type явно:",
+                        f"        --channel {only} --actor-type <government|blogger|mass>",
+                        (
+                            f"    Добавьте --include-news, чтобы взять его штатно "
+                            f"(actor_type={elsewhere[0][1]}), либо задайте --actor-type явно."
+                            if elsewhere else
+                            "    Если это новостной mass-канал из sources.json — добавьте --include-news."
+                        ),
+                        f"    Известные handle ({len(known)}): {', '.join(known)}",
+                        (
+                            f"    / {only} handle sources.json ішінде бар, бірақ таңдалған "
+                            f"санаттарға кірмейді — жинау басталмады."
+                            if elsewhere else
+                            f"    / {only} handle sources.json ішінде ЖОҚ — жинау басталмады."
+                        ),
+                        "    --actor-type арқылы actor_type-ты анық көрсетіңіз.",
+                    ])
+                )
+            logger.warning(
+                f"{only} нет в sources.json — беру как одиночный канал с ЯВНО "
+                f"заданным actor_type={actor_type_override}. / sources.json-да жоқ: "
+                f"actor_type={actor_type_override} анық берілді."
+            )
+            filtered = [({"handle": only}, actor_type_override)]
+        elif actor_type_override and actor_type_override != filtered[0][1]:
+            logger.warning(
+                f"{only} есть в sources.json с actor_type={filtered[0][1]}, но передан "
+                f"--actor-type {actor_type_override} — использую значение из sources.json. "
+                f"/ sources.json мәні қолданылады."
+            )
         return filtered
 
     return chosen
@@ -130,6 +271,37 @@ async def verify_channels(client: TelegramClient, handles: list[str]) -> dict[st
             logger.warning(f"✗ {handle}: недоступен/жоқ ({type(exc).__name__}: {exc}).")
 
     return results
+
+
+def load_verification(path: Path) -> dict[str, dict[str, Any]]:
+    """Прочитать прежний channel_verification.json (или пустой словарь)."""
+    if not path.exists():
+        return {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception as exc:
+        quarantine_unreadable(path, f"{type(exc).__name__}: {exc}")
+        return {}
+    if not isinstance(data, dict):
+        quarantine_unreadable(path, f"ожидался объект, получен {type(data).__name__}")
+        return {}
+    return data
+
+
+def merge_verification(
+    existing: dict[str, dict[str, Any]],
+    fresh: dict[str, dict[str, Any]],
+    *,
+    verified_at: str,
+) -> dict[str, dict[str, Any]]:
+    """Слить прежние записи верификации с записями этого прогона, по handle."""
+    merged: dict[str, dict[str, Any]] = {h: dict(e) for h, e in existing.items()}
+    for handle, entry in fresh.items():
+        stamped = dict(entry)
+        stamped["verified_at"] = verified_at
+        merged[handle] = stamped
+    return merged
 
 
 # Преобразование сообщений в записи
@@ -190,6 +362,14 @@ def new_walk_report(
         "truncated": False,
         "posts_with_comment_cap_hit": 0,
         "comments_truncated": False,
+        # --- Ветки комментариев / Пікір тармақтары ---
+        "posts_selected_for_new_comments": 0,   # новые посты этого прогона
+        "posts_selected_for_comment_repair": 0, # добор ранее усечённых веток
+        "comment_messages_walked": 0,           # всего сообщений в ветках пройдено
+        "comments_collected": 0,                # из них удержано / олардан сақталды
+        "comments_skipped_existing": 0,         # уже собраны ранее / бұрын жиналған
+        "comments_skipped_no_text": 0,          # медиа без текста / мәтінсіз медиа
+        "comments_skipped_out_of_window": 0,    # вне окна сбора / терезеден тыс
         "error": None,
     }
 
@@ -364,32 +544,44 @@ async def fetch_post_comments(
     limit: int,
     salt: str,
     skip_ids: set[int],
+    report: dict[str, Any] | None = None,
 ) -> tuple[list[dict[str, Any]], bool]:
     """Скачать до `limit` комментариев под постом (mass-уровень) с фильтром по окну."""
     comments: list[dict[str, Any]] = []
     offset_id = 0
     remaining = limit
+    walked = 0
+    skipped_existing = 0
+    skipped_no_text = 0
+    skipped_out_of_window = 0
 
     while remaining > 0:
         try:
+            # limit=None: бюджет считаем сами (см. docstring) - иначе пропущенные
             async for reply in client.iter_messages(
                 handle,
                 reply_to=post_id,    # <- комментарии именно к этому посту
-                limit=remaining,
+                limit=None,
                 offset_id=offset_id,
             ):
                 offset_id = reply.id
-                remaining -= 1
+                walked += 1
 
                 if not isinstance(reply, Message):
                     continue
                 if not (reply.message or "").strip():
+                    skipped_no_text += 1
                     continue
                 if not in_window(reply.date):
+                    skipped_out_of_window += 1
                     continue
                 if reply.id in skip_ids:
+                    skipped_existing += 1
                     continue
                 comments.append(_comment_to_record(reply, post_id, handle, salt))
+                remaining -= 1       # бюджет тратим только на удержанное
+                if remaining <= 0:
+                    break            # лимит исчерпан / лимит таусылды
             else:
                 break  # все комментарии прочитаны / барлық пікір оқылды
         except FloodWaitError as exc:
@@ -406,6 +598,19 @@ async def fetch_post_comments(
             )
             break
 
+    if report is not None:
+        report["comment_messages_walked"] += walked
+        report["comments_collected"] += len(comments)
+        report["comments_skipped_existing"] += skipped_existing
+        report["comments_skipped_no_text"] += skipped_no_text
+        report["comments_skipped_out_of_window"] += skipped_out_of_window
+
+    logger.debug(
+        f"{handle}#{post_id}: удержано {len(comments)} комментариев "
+        f"(пройдено сообщений: {walked}, пропущено уже собранных: {skipped_existing}, "
+        f"без текста: {skipped_no_text}, вне окна: {skipped_out_of_window})"
+    )
+
     # Бюджет израсходован до нуля -> ветка почти наверняка обрезана лимитом.
     # Бюджет нөлге дейін жұмсалды -> тармақ шекпен қиылған болуы мүмкін.
     cap_hit = remaining <= 0
@@ -417,6 +622,86 @@ async def fetch_post_comments(
             f"ПІКІР ШЕГІ {limit} ТАУСЫЛДЫ — талқылау тармағы ҚИЫЛҒАН."
         )
     return comments, cap_hit
+
+
+# Выбор веток для сбора комментариев
+def load_comment_counts(comments_path: Path) -> dict[int, int]:
+    """Сколько комментариев уже лежит на диске под каждым постом."""
+    if not comments_path.exists():
+        return {}
+    try:
+        df = pd.read_parquet(comments_path, columns=["parent_post_id"])
+    except Exception as exc:
+        logger.error(
+            f"НЕ ПРОЧИТАН {comments_path.name}: {exc}. Считаю, что комментариев на "
+            f"диске НЕТ — все ветки канала будут пройдены заново. / ОҚЫЛМАДЫ: "
+            f"дискіде пікір жоқ деп саналады, барлық тармақ қайта аралады."
+        )
+        return {}
+    counts = df["parent_post_id"].dropna().astype("int64").value_counts()
+    return {int(pid): int(n) for pid, n in counts.items()}
+
+
+def select_posts_for_comments(
+    new_posts: list[dict[str, Any]],
+    posts_path: Path,
+    comments_path: Path,
+    *,
+    comment_limit: int,
+) -> tuple[list[dict[str, Any]], int, int]:
+    """Какие посты требуют сбора комментариев: новые этого прогона + недобранные с диска."""
+    counts = load_comment_counts(comments_path)
+
+    targets: list[dict[str, Any]] = []
+    seen: set[int] = set()
+
+    # 1) Посты, собранные в этом прогоне: их ветки ещё не трогали вообще.
+    # 1) Осы прогонда жиналған посттар: олардың тармақтары мүлде қаралмаған.
+    for post in new_posts:
+        replies = int(post.get("replies_count") or 0)
+        if replies <= 0:
+            continue
+        pid = int(post["id"])
+        seen.add(pid)
+        targets.append({"id": pid, "replies_count": replies, "reason": "new"})
+    n_new = len(targets)
+
+    # 2) Посты с диска, чьи ветки недобраны (в т.ч. обрезанные старым лимитом).
+    # 2) Дискідегі толмаған тармақтар (ескі шекпен қиылғандарды қоса).
+    n_repair = 0
+    if posts_path.exists():
+        try:
+            disk = pd.read_parquet(posts_path, columns=["id", "replies_count"])
+        except Exception as exc:
+            logger.error(
+                f"НЕ ПРОЧИТАН {posts_path.name}: {exc}. Ранее собранные ветки в этом "
+                f"прогоне НЕ будут добраны. / ОҚЫЛМАДЫ: бұрынғы тармақтар "
+                f"толықтырылмайды."
+            )
+            disk = None
+        if disk is not None:
+            repairs: list[dict[str, Any]] = []
+            for pid, replies in zip(disk["id"], disk["replies_count"]):
+                if pd.isna(pid):
+                    continue
+                pid = int(pid)
+                replies = 0 if pd.isna(replies) else int(replies)
+                if replies <= 0 or pid in seen:
+                    continue
+                stored = counts.get(pid, 0)
+                if stored < replies and stored < comment_limit:
+                    repairs.append({
+                        "id": pid,
+                        "replies_count": replies,
+                        "reason": "repair",
+                        "stored": stored,
+                    })
+            # Новые -> старые, как и обход канала / Жаңадан -> ескіге қарай.
+            repairs.sort(key=lambda r: -r["id"])
+            targets.extend(repairs)
+            n_repair = len(repairs)
+
+    return targets, n_new, n_repair
 
 
 # Обработка одного канала
@@ -465,14 +750,28 @@ async def process_channel(
                 report=report,
             )
 
-            # Комментарии тянем только под постами с replies.replies > 0.
-            # Тек replies.replies > 0 болатын посттардың пікірлерін жүктейміз.
-            posts_with_replies = [p for p in posts if (p["replies_count"] or 0) > 0]
+            # Ветки берём не только под постами этого прогона: недобранные
+            # ветки уже собранных постов тоже подлежат добору.
+            targets, n_new_threads, n_repair_threads = select_posts_for_comments(
+                posts, posts_path, comments_path, comment_limit=comment_limit
+            )
+            report["posts_selected_for_new_comments"] = n_new_threads
+            report["posts_selected_for_comment_repair"] = n_repair_threads
+            if targets:
+                logger.info(
+                    f"{handle}: веток к обходу {len(targets)} — новых постов "
+                    f"{n_new_threads}, добор ранее собранных {n_repair_threads} "
+                    f"(потолок комментариев {comment_limit}) / тармақтар: "
+                    f"{len(targets)} = {n_new_threads} жаңа + {n_repair_threads} толықтыру"
+                )
+            elif posts:
+                logger.info(f"{handle}: постов с обсуждениями нет / талқылауы бар пост жоқ.")
+
             all_comments: list[dict[str, Any]] = []
 
-            if posts_with_replies:
+            if targets:
                 for post in tqdm(
-                    posts_with_replies,
+                    targets,
                     desc=f"💬 {handle} comments",
                     unit="post",
                     leave=False,
@@ -484,6 +783,7 @@ async def process_channel(
                         limit=comment_limit,
                         salt=cfg.HASH_SALT,
                         skip_ids=existing_comment_ids,
+                        report=report,
                     )
                     all_comments.extend(post_comments)
                     if cap_hit:
@@ -548,10 +848,18 @@ async def run_collection(
             handles = [c["handle"] for c, _ in channels]
             logger.info(f"Верификация {len(handles)} каналов / {len(handles)} арнаны тексеру…")
             verification = await verify_channels(client, handles)
-            cfg.VERIFICATION_PATH.parent.mkdir(parents=True, exist_ok=True)
-            with open(cfg.VERIFICATION_PATH, "w", encoding="utf-8") as f:
-                json.dump(verification, f, ensure_ascii=False, indent=2)
-            logger.info(f"Результат верификации → {cfg.VERIFICATION_PATH}")
+            # Слияние, а не перезапись: прежние handle остаются на месте.
+            # Қайта жазу емес, біріктіру: бұрынғы handle-дер сақталады.
+            previous = load_verification(cfg.VERIFICATION_PATH)
+            merged = merge_verification(
+                previous, verification, verified_at=datetime.now().isoformat()
+            )
+            atomic_write_json(merged, cfg.VERIFICATION_PATH)
+            logger.info(
+                f"Результат верификации → {cfg.VERIFICATION_PATH} "
+                f"(обновлено {len(verification)}, сохранено прежних "
+                f"{len(merged) - len(verification)}, всего {len(merged)})"
+            )
 
             # Оставляем только существующие каналы / Тек бар арналарды қалдырамыз.
             channels = [
@@ -594,6 +902,7 @@ def summarize_truncation(
     reports: list[dict[str, Any]],
     *,
     out_path: Path | None = None,
+    run_id: str | None = None,
 ) -> Path | None:
     """Итог по усечению за прогон: блок в лог + logs/truncation_summary_<дата>.json."""
     if not reports:
@@ -680,8 +989,11 @@ def summarize_truncation(
                 "пост және пікір шектері еш жерде таусылмады."
             )
 
-    out_path = out_path or (cfg.LOGS_DIR / f"truncation_summary_{datetime.now():%Y-%m-%d}.json")
+    run_id = run_id or new_run_id()
+    out_path = out_path or (cfg.LOGS_DIR / f"truncation_summary_{run_id}.json")
+    out_path = _non_clobbering_path(out_path)
     payload = {
+        "run_id": run_id,
         "generated_at": datetime.now().isoformat(),
         "window_start": cfg.COLLECTION_START,
         "window_end": cfg.COLLECTION_END,
@@ -696,9 +1008,7 @@ def summarize_truncation(
         "all_channels_reached_window_start": not incomplete,
         "channels": reports,
     }
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False, indent=2, default=_json_default)
+    atomic_write_json(payload, out_path, default=_json_default)
     logger.info(f"Сводка об усечении → {out_path}")
     logger.info("=" * 78)
     return out_path
@@ -747,6 +1057,17 @@ def parse_args() -> argparse.Namespace:
         help="Собрать только один handle, напр. @KZgovernment (для теста) / бір ғана handle.",
     )
     parser.add_argument(
+        "--actor-type",
+        choices=sorted(set(cfg.CATEGORY_TO_ACTOR.values())),
+        default=None,
+        help=(
+            "actor_type для --channel, которого НЕТ в sources.json. Без него такой "
+            "handle отвергается: молча взятый government подмешивал бы канал в S_gov "
+            "(аудит 2026-09-04, находка 20). / sources.json-да жоқ handle үшін "
+            "actor_type; онсыз мұндай handle қабылданбайды."
+        ),
+    )
+    parser.add_argument(
         "--skip-verify",
         action="store_true",
         help="Пропустить шаг верификации каналов / тексеру қадамын өткізу.",
@@ -768,19 +1089,36 @@ def main() -> None:
     setup_logging()
     args = parse_args()
 
-    sources = load_sources()
-    channels = build_channel_list(
-        sources, args.channels, args.only, include_news=args.include_news
-    )
+    run_id = new_run_id()
+    logger.info(f"ПРОГОН / ПРОГОН id: {run_id}")
 
-    logger.info(
-        f"Окно сбора / Жинау терезесі: "
-        f"{cfg.COLLECTION_START:%Y-%m-%d} … {cfg.COLLECTION_END:%Y-%m-%d}"
-    )
+    # Окна печатаем и проверяем до всего остального - до сети, до чтения
+    # sources.json и независимо от --dry-run.
+    log_window_config()
+    try:
+        check_collection_window_covers_analysis()
+    except WindowConfigError as exc:
+        logger.error(str(exc))
+        sys.exit(2)
+
+    sources = load_sources()
+    try:
+        channels = build_channel_list(
+            sources,
+            args.channels,
+            args.only,
+            include_news=args.include_news,
+            actor_type_override=args.actor_type,
+        )
+    except UnknownChannelError as exc:
+        logger.error(str(exc))
+        sys.exit(2)
+
     logger.info(
         f"К сбору запланировано каналов / жоспарланған арналар: {len(channels)} "
         f"(категории: {args.channels}, новостные/жаңалықтар: {args.include_news}, "
-        f"лимит/канал: {args.limit_per_channel})"
+        f"лимит/канал: {args.limit_per_channel}, "
+        f"потолок комментариев/пост: {cfg.MAX_COMMENTS_PER_POST})"
     )
     for channel_cfg, actor_type in channels:
         if actor_type == cfg.MASS_NEWS_ACTOR:
@@ -826,7 +1164,7 @@ def main() -> None:
         logger.warning("Ничего не собрано / Ештеңе жиналмады.")
 
     # Сводка - последней, чтобы её было видно в хвосте лога / соңында шығарамыз.
-    summarize_truncation(reports)
+    summarize_truncation(reports, run_id=run_id)
 
 
 if __name__ == "__main__":

@@ -2,6 +2,8 @@
 .env
 *.session
 *.session-journal
+*.session.bak
+data/*BACKUP*.zip
 
 # Сырые данные с потенциальным PII - не коммитим
 data/raw/
