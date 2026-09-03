@@ -1,0 +1,366 @@
+{
+  "version": "2.0",
+  "date_compiled": "2026-05-29",
+  "topic": "Economic discourse in Kazakhstan: monetary policy, inflation, utility tariffs, taxation",
+  "collection_window": {
+    "start": "2025-12-01",
+    "end": "2026-05-25",
+    "duration_days": 176,
+    "rationale": "Окно расширено назад до 01.12.2025, чтобы захватить пик обсуждения нового Налогового кодекса (НДС 12%→16%, вступил в силу 01.01.2026) — главного экономического события года. T≈176 дневных наблюдений.",
+    "anchor_events": [
+      {
+        "date": "2026-01-01",
+        "event": "Новый Налоговый кодекс: НДС 12%→16%, порог регистрации снижен до 39,3 млн тенге / Жаңа Салық кодексі: ҚҚС 12%→16%",
+        "verified_source": "pro1c.kz, moysklad.kz, trustme.kz (февраль-март 2026)"
+      },
+      {
+        "date": "2026-01-23",
+        "event": "Заседание Нацбанка по базовой ставке — сохранена на 18% / ҰБ базалық мөлшерлеме — 18%",
+        "verified_source": "nationalbank.kz график решений 2026"
+      },
+      {
+        "date": "2026-03-06",
+        "event": "Заседание Нацбанка — ставка сохранена на 18% / мөлшерлеме 18%",
+        "verified_source": "tengrinews.kz 06.03.2026"
+      },
+      {
+        "date": "2026-04-01",
+        "event": "Отмена моратория на тарифы ЖКХ и розничные цены на АИ-92 и автогаз / Тарифтер мен бензин бағаларына мораторийдің күшін жою",
+        "verified_source": "tengrinews.kz 01.04.2026"
+      },
+      {
+        "date": "2026-04-24",
+        "event": "Заседание Нацбанка — ставка сохранена на 18%; годовая инфляция в марте замедлилась с 11,7% до 11% / мөлшерлеме 18%",
+        "verified_source": "tengrinews.kz 24.04.2026"
+      }
+    ],
+    "note_on_base_rate": "Базовая ставка достигла 18% 10.10.2025 (с 16,5%). К началу окна это уже фон, а не новость. В окне — три решения (сохранения): 23.01, 06.03, 24.04.2026.",
+    "verified_market_data": {
+      "tenge_end_2025": "~502-505 тенге/доллар (укрепление на ~3,7-4% за 2025)",
+      "inflation_2025_final": "12,3%",
+      "inflation_march_2026": "11% годовых",
+      "aerc_forecast_2026": "среднегодовой курс 546 тенге/доллар, инфляция 9,5%"
+    }
+  },
+  "actor_categories": {
+    "government": {
+      "description": "Official institutional voice — government bodies and regulators / Ресми мемлекеттік дауыс",
+      "telegram_channels": [
+        {
+          "handle": "@KZgovernment",
+          "name": "ҚР Үкіметі / Правительство РК",
+          "url": "https://t.me/KZgovernment",
+          "lang": "ru/kz",
+          "verified": true,
+          "note": "Officially confirmed via primeminister.kz (запущен в 2022). Russian + occasional Kazakh posts."
+        },
+        {
+          "handle": "@nationalbankkz",
+          "name": "Национальный Банк Казахстана / ҚР Ұлттық Банкі",
+          "url": "https://t.me/nationalbankkz",
+          "lang": "ru/kz",
+          "verified": true,
+          "note": "Альтернатива: пресс-релизы с nationalbank.kz через RSS/HTML."
+        },
+        {
+          "handle": "@aqorda_resmi",
+          "name": "Ақорда — Пресс-служба Президента РК",
+          "lang": "ru/kz",
+          "verified": true
+        },
+        {
+          "handle": "@samrukkazynaofficial",
+          "name": "Самрук-Қазына — суверенный фонд",
+          "lang": "ru/kz",
+          "verified": true
+        },
+        {
+          "handle": "@tv24kz_kaz",
+          "name": "24KZ — мемлекеттік телеарна (қазақша)",
+          "lang": "kz",
+          "verified": true
+        },
+        {
+          "handle": "@tv24kz_rus",
+          "name": "24KZ — государственный телеканал (русск.)",
+          "lang": "ru",
+          "verified": true
+        },
+        {
+          "handle": "@qazaqstantv",
+          "name": "Телеканал «Qazaqstan»",
+          "lang": "kz",
+          "verified": true
+        }
+      ],
+      "websites": [
+        {
+          "url": "https://primeminister.kz/ru",
+          "name": "Premier-ministr.kz (русск.)",
+          "lang": "ru",
+          "section": "news"
+        },
+        {
+          "url": "https://primeminister.kz/kz",
+          "name": "Premier-ministr.kz (қазақша)",
+          "lang": "kz"
+        },
+        {
+          "url": "https://gov.kz/ru",
+          "name": "eGov.kz news",
+          "lang": "ru/kz"
+        },
+        {
+          "url": "https://stat.gov.kz/ru",
+          "name": "Бюро национальной статистики (инфляция, индексы)",
+          "lang": "ru",
+          "note": "Структурированная статистика — для anchor-точек, не для NLP"
+        },
+        {
+          "url": "https://nationalbank.kz/ru",
+          "name": "Национальный Банк Казахстана",
+          "lang": "ru/kz",
+          "section": "press-releases"
+        }
+      ]
+    },
+    "bloggers": {
+      "description": "Opinion leaders — авторские аналитические каналы и деловые медиа-посредники между институциональным и массовым уровнем (Two-Step Flow). НЕ персональные блоги в бытовом смысле. / Пікір көшбасшылары",
+      "note_terminology": "В диссертации оговорить: под 'opinion leaders' понимаются экспертные медиа-посредники, интерпретирующие институциональные решения для массовой аудитории. Иначе рецензент спросит, где блогеры.",
+      "telegram_channels": [
+        {
+          "handle": "@tengenomika",
+          "name": "TENGENOMIKA (Руслан Султанов) — курс тенге, макроэкономика КЗ",
+          "url": "https://t.me/tengenomika",
+          "lang": "ru",
+          "verified": true,
+          "subtype": "authored_analyst",
+          "note": "Самый чистый opinion leader: авторский канал экономиста. Интерпретирует решения Нацбанка для аудитории. Ставить первым в категории."
+        },
+        {
+          "handle": "@commentariuskz",
+          "name": "Комментарий — экономика, недвижимость, курс доллара, банки",
+          "url": "https://t.me/commentariuskz",
+          "lang": "ru",
+          "verified": true,
+          "subtype": "authored_analyst",
+          "note": "Авторский аналитический канал с подкастами. Тематика прямо совпадает с экономическим дискурсом."
+        },
+        {
+          "handle": "@manualanomics",
+          "name": "Ручная Экономика",
+          "url": "https://t.me/manualanomics",
+          "lang": "ru",
+          "verified": true,
+          "subtype": "authored_analyst",
+          "note": "Аналитический канал, ~10,6k подписчиков."
+        },
+        {
+          "handle": "@halykfinance",
+          "name": "Halyk Finance — макроэкономические обзоры",
+          "url": "https://t.me/halykfinance",
+          "lang": "ru",
+          "verified": true,
+          "subtype": "institutional_analyst",
+          "note": "Институциональный opinion leader: аналитика курса тенге, инфляции, базовой ставки. ~5700 подписчиков. Комментарии включены (собрано 235 за прогон)."
+        },
+        {
+          "handle": "@kapitalkz",
+          "name": "Kapital.kz",
+          "url": "https://t.me/kapitalkz",
+          "lang": "ru",
+          "verified": true,
+          "subtype": "business_media",
+          "note": "Деловое медиа, ~6300 подписчиков. Комментарии включены (155 за прогон)."
+        },
+        {
+          "handle": "@kursivm",
+          "name": "Kursiv.Media",
+          "url": "https://t.me/kursivm",
+          "lang": "ru",
+          "verified": true,
+          "subtype": "business_media"
+        },
+        {
+          "handle": "@vlastkz",
+          "name": "Vlast.kz — Власть",
+          "url": "https://t.me/vlastkz",
+          "lang": "ru",
+          "verified": true,
+          "subtype": "business_media",
+          "note": "Независимая редакция, экономико-политическая аналитика, ~26k подписчиков"
+        },
+        {
+          "handle": "@ForbesKaz",
+          "name": "Forbes Kazakhstan",
+          "url": "https://t.me/ForbesKaz",
+          "lang": "ru",
+          "verified": true,
+          "subtype": "business_media"
+        },
+        {
+          "handle": "@atamekenbusiness",
+          "name": "Atameken Business — первый деловой канал РК",
+          "url": "https://t.me/atamekenbusiness",
+          "lang": "ru",
+          "verified": true,
+          "subtype": "business_media",
+          "note": "~29k подписчиков. Ежедневные новости экономики и бизнеса, комментарии специалистов."
+        },
+        {
+          "handle": "@atamekenbusiness_qaz",
+          "name": "Atameken Business Qaz — КАЗАХОЯЗЫЧНАЯ версия",
+          "url": "https://t.me/atamekenbusiness_qaz",
+          "lang": "kz",
+          "verified": "check_at_runtime",
+          "subtype": "business_media_kz",
+          "note": "ВАЖНО для KZ-контента и code-switching. Казахоязычный деловой канал."
+        }
+      ],
+      "youtube_channels": [
+        {
+          "name": "Halyk Finance",
+          "search_query": "Halyk Finance Казахстан экономика",
+          "note": "Поиск канала на YouTube в момент запуска"
+        },
+        {
+          "name": "Atameken Business",
+          "search_query": "Atameken Business экономика Казахстан",
+          "note": "У канала есть прямые эфиры и разборы (Тимур Сулейменов о курсе тенге и т.д.)"
+        },
+        {
+          "name": "Forbes Kazakhstan",
+          "search_query": "Forbes Kazakhstan"
+        }
+      ]
+    },
+    "mass": {
+      "description": "Aggregated publicly-expressed sentiment — comments, replies / Қоғамдық пікір",
+      "high_reach_news_channels": [
+        {
+          "handle": "@tengrinews",
+          "name": "Tengrinews.kz — Новости Казахстана",
+          "url": "https://t.me/tengrinews",
+          "lang": "ru",
+          "verified": true,
+          "subscribers": "~263k",
+          "note": "Собирать в основном КОММЕНТАРИИ (mass-уровень). Посты — общие новости, отсеются keyword-фильтром."
+        },
+        {
+          "handle": "@tengri_kz",
+          "name": "Tengrinews Qazaqsha — КАЗАХОЯЗЫЧНАЯ версия",
+          "url": "https://t.me/tengri_kz",
+          "lang": "kz",
+          "verified": "check_at_runtime",
+          "note": "ВАЖНО для KZ-контента и code-switching. Казахоязычные новости + комментарии."
+        },
+        {
+          "handle": "@tengri_live",
+          "name": "Tengri Live — Новости Казахстана",
+          "url": "https://t.me/tengri_live",
+          "lang": "ru",
+          "verified": true,
+          "note": "Проект Tengrinews, оперативные новости. Источник mass-комментариев."
+        },
+        {
+          "handle": "@qumash_kz",
+          "name": "Qumash — простым языком о новостях KZ",
+          "url": "https://t.me/qumash_kz",
+          "lang": "ru/kz",
+          "verified": true,
+          "subscribers": "~127-130k",
+          "note": "Большой охват, бытовой язык, code-switching в комментариях. НЕ только экономика — обязательна keyword-фильтрация (есть посты про универ, происшествия и т.д.). Источник mass-комментариев."
+        },
+        {
+          "handle": "@LSnews",
+          "name": "LS — деловые новости (проверить при запуске)",
+          "url": "https://t.me/LSnews",
+          "lang": "ru",
+          "verified": "check_at_runtime",
+          "note": "Handle подтвердить через verify_channels перед сбором."
+        },{
+          "handle": "@newsnurkz",
+          "name": "NUR.KZ — Новости Казахстана",
+          "lang": "ru",
+          "verified": true
+        },
+        {
+          "handle": "@zakonkz",
+          "name": "Zakon.kz — Новости Казахстана и мира",
+          "lang": "ru",
+          "verified": true
+        },
+        {
+          "handle": "@zakonkz_kaz",
+          "name": "Zakon.kz — қазақша",
+          "lang": "kz",
+          "verified": true
+        },
+        {
+          "handle": "@ztb_qaz",
+          "name": "ZTB News — қазақша",
+          "lang": "kz",
+          "verified": true
+        }
+      ],
+      "telegram_comment_sources": [
+        "Комментарии под постами всех government-каналов",
+        "Комментарии под постами всех blogger-каналов (особенно @kapitalkz, @halykfinance — комментарии включены)",
+        "Комментарии под постами high_reach_news_channels выше"
+      ],
+      "threads_manual": {
+        "platform": "Threads (Meta)",
+        "method": "РУЧНОЙ сбор скриншотов/текста, НЕ автоскрейпер (против ToS, агрессивная блокировка)",
+        "target": "30-50 показательных постов для иллюстративных примеров",
+        "note": "Дискурс на Threads тоже преимущественно русскоязычный. Использовать как качественный, не количественный источник."
+      },
+      "news_portal_comments": [
+        {
+          "url": "https://tengrinews.kz/economic/",
+          "name": "Tengrinews Economic section",
+          "lang": "ru",
+          "scraping_note": "Комментарии загружаются через JavaScript — нужен Playwright или Selenium",
+          "moderation_bias": "high — moderated comments only visible"
+        },
+        {
+          "url": "https://www.nur.kz/",
+          "name": "NUR.KZ",
+          "lang": "ru/kz",
+          "scraping_note": "Часть комментариев через Disqus/собственный API",
+          "moderation_bias": "high"
+        },
+        {
+          "url": "https://www.zakon.kz/",
+          "name": "Zakon.kz",
+          "lang": "ru",
+          "scraping_note": "Standard HTML; разделы Эконом, Политика",
+          "moderation_bias": "high"
+        },
+        {
+          "url": "https://informburo.kz/",
+          "name": "Informburo.kz",
+          "lang": "ru",
+          "moderation_bias": "medium"
+        },
+        {
+          "url": "https://kursiv.kz/",
+          "name": "Kursiv.kz",
+          "lang": "ru",
+          "moderation_bias": "medium"
+        }
+      ]
+    }
+  },
+  "important_caveats": [
+    "ЯЗЫК: экономический дискурс в РК преимущественно русскоязычный. Экспертные каналы (TENGENOMIKA, Halyk Finance, Kapital, Kursiv, Forbes) — ~90-95% русский. Казахский и code-switching концентрируются на массовом уровне (комментарии простых людей) и в бытовых темах (цены, ЖКХ, бензин). Это findings, а не дефект сбора — report honestly.",
+    "Для KZ-контента целенаправленно парсить: @tengri_kz, @atamekenbusiness_qaz, двуязычные госканалы. Не ожидать 33% mixed — брать естественное распределение и отчитываться по факту.",
+    "Code-switching НЕ критичен для H1 (лаговая регрессия). Достаточно казахского контента, чтобы оправдать мультиязычную модель (mBERT/XLM-R). Code-switching — это для H4, если она есть.",
+    "ПЕРИОД расширен до 01.12.2025–25.05.2026 (176 дней), чтобы захватить обсуждение нового Налогового кодекса (НДС 12%→16%, 01.01.2026). В draft paper.pdf обновить описание окна сбора.",
+    "Все handle ОБЯЗАТЕЛЬНО верифицировать через verify_channels перед сбором. Помеченные check_at_runtime ещё не подтверждены.",
+    "Новостные каналы (@tengrinews, @tengri_live, @qumash_kz): собирать в основном КОММЕНТАРИИ (mass). Их посты — общие новости, отсеются keyword-фильтром. @qumash_kz особенно: там много неэкономического контента.",
+    "Moderation bias на комментариях новостных порталов задокументирован — собранные β трактовать как нижнюю границу (lower-bound estimates).",
+    "Часть 'bloggers' (Halyk Finance, Kapital) институциональные, а не независимые — отметить как actor-coding ambiguity.",
+    "НЕ парсить каналы, помеченные как оппозиционные/запрещённые в РК — вне методологии, этико-правовой риск.",
+    "Threads — только ручной качественный сбор, не автоскрейпер."
+  ]
+}

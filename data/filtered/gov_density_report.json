@@ -1,0 +1,82 @@
+{
+  "generated_for": "S_gov(t) densification via National Bank of KZ official RSS",
+  "analysis_window": {
+    "start": "2026-02-01",
+    "end": "2026-05-25",
+    "total_days": 114
+  },
+  "feed_coverage": {
+    "ru": {
+      "entries": 10,
+      "oldest_day": "2026-05-12",
+      "newest_day": "2026-05-28",
+      "undated_entries": 0
+    },
+    "kz": {
+      "entries": 10,
+      "oldest_day": "2026-05-12",
+      "newest_day": "2026-05-28",
+      "undated_entries": 0
+    }
+  },
+  "rss_covers_window_start": false,
+  "pipeline_counts": {
+    "raw_entries_both_feeds": 20,
+    "after_dedup_link": 20,
+    "in_analysis_window": 12,
+    "out_of_window_after_end": 8,
+    "out_of_window_before_start": 0,
+    "undated": 0,
+    "after_minlen": 12,
+    "dropped_no_keyword_admin": 6,
+    "after_keyword": 6,
+    "dup_text_internal": 3,
+    "dup_cross_already_collected": 0,
+    "dup_text_vs_full_corpus_at_merge": 0,
+    "new_government_releases_added": 3
+  },
+  "added_by_feed_language": {
+    "ru": 3
+  },
+  "added_by_detected_language": {
+    "kz": 3
+  },
+  "added_distinct_release_days": [
+    "2026-05-12",
+    "2026-05-20",
+    "2026-05-25"
+  ],
+  "added_distinct_release_day_count": 3,
+  "s_gov_density": {
+    "before": {
+      "total_gov_documents": 501,
+      "days_zero": 56,
+      "days_exactly_1": 17,
+      "days_2plus": 41,
+      "days_covered": 58
+    },
+    "after": {
+      "total_gov_documents": 504,
+      "days_zero": 56,
+      "days_exactly_1": 17,
+      "days_2plus": 41,
+      "days_covered": 58
+    }
+  },
+  "s_gov_density_delta": {
+    "documents_added": 3,
+    "empty_days_before": 56,
+    "empty_days_after": 56,
+    "empty_days_closed": 0
+  },
+  "added_per_day": {
+    "2026-05-12": 1,
+    "2026-05-20": 1,
+    "2026-05-25": 1
+  },
+  "outputs": {
+    "raw_releases_parquet": "data\\raw\\news\\nationalbank_rss.parquet",
+    "merged_corpus_parquet": "data\\filtered\\all_documents_with_gov.parquet",
+    "original_corpus_untouched": "data\\filtered\\all_documents.parquet"
+  }
+}

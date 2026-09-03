@@ -1,0 +1,928 @@
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import random
+import re
+import sys
+import time
+from collections import Counter
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from urllib.parse import urljoin
+from urllib.robotparser import RobotFileParser
+
+import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
+import requests
+from bs4 import BeautifulSoup
+from loguru import logger
+
+# Конфиг и логика фильтра лежат рядом в scripts/; добавляем в sys.path, чтобы
+# import работал независимо от cwd (как в parse_telegram / fetch_nationalbank_rss).
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import config as cfg  # noqa: E402
+import filter_and_annotate as fa  # noqa: E402  (переиспользуем фильтр/язык/дедуп)
+
+# Пути проекта / Жоба жолдары
+SCRIPTS_DIR: Path = Path(__file__).resolve().parent
+PROJECT_ROOT: Path = SCRIPTS_DIR.parent
+DATA_DIR: Path = PROJECT_ROOT / "data"
+RAW_NEWS_DIR: Path = DATA_DIR / "raw" / "news"
+HTML_CACHE_DIR: Path = RAW_NEWS_DIR / "nationalbank_html"
+FILTERED_DIR: Path = DATA_DIR / "filtered"
+LOGS_DIR: Path = PROJECT_ROOT / "logs"
+
+V1_FROZEN: Path = FILTERED_DIR / "all_documents.parquet"        # Заморожен - только чтение
+OUT_V2: Path = FILTERED_DIR / "all_documents_v2.parquet"        # v1 + новые government
+OUT_RAW: Path = RAW_NEWS_DIR / "nationalbank_web.parquet"       # сырой слой (все in-window)
+OUT_REPORT: Path = FILTERED_DIR / "gov_web_report_v2.json"
+
+# Параметры источника
+BASE: str = "https://nationalbank.kz"
+ROBOTS_URL: str = f"{BASE}/robots.txt"
+CONTACT_EMAIL: str = "contact@example.org"
+USER_AGENT: str = f"AITU-research-parser/1.0 (masters dissertation; contact: {CONTACT_EMAIL})"
+HEADERS: dict[str, str] = {"User-Agent": USER_AGENT, "Accept-Language": "ru,en;q=0.5"}
+
+REQUEST_TIMEOUT: int = 30
+SLEEP_MIN: float = 1.5           # вежливая пауза между запросами (случайная)
+SLEEP_MAX: float = 2.5
+MAX_RETRIES: int = 3             # ретраи на 5xx/timeout
+BACKOFF_BASE: float = 2.0        # экспоненциальный backoff: BACKOFF_BASE**attempt
+MAX_CONSECUTIVE_FAILURES: int = 10  # подряд неудач -> аварийная остановка
+
+# Казахстан (Алматы) - фиксированный UTC+5 круглый год (DST отменён), как в RSS-доборе.
+ALMATY_TZ = timezone(timedelta(hours=5))
+
+# Значения унифицированной схемы для этого источника.
+SOURCE: str = "gov_web_release"
+CHANNEL: str = "nationalbank.kz"
+ACTOR: str = "government"
+DOC_ID_PREFIX: str = "nbweb"     # v1 использует голые uuid4 (без префикса); наш префикс
+                                 # различим И идемпотентен: id релиза стабилен между прогонами.
+
+# 14-полевая схема (порядок как в all_documents.parquet).
+SCHEMA_COLUMNS: list[str] = [
+    "doc_id", "source", "source_id", "channel_or_portal", "actor_type",
+    "date", "text", "language", "is_codeswitched",
+    "matched_keywords_ru", "matched_keywords_kz",
+    "char_length", "word_count", "raw_metadata",
+]
+
+# Разделы-статьи (HTML-тело есть). known_rubrics - фолбэк, если год не найден
+# среди year-filter ссылок на странице раздела (обычно находится динамически).
+ARTICLE_SECTIONS: dict[str, dict] = {
+    "informacionnye-soobshcheniya": {
+        "name": "Информационные сообщения",
+        "known_rubrics": {2026: 2313, 2025: 2274},
+    },
+    "press-relizy": {
+        "name": "Пресс-релизы",
+        "known_rubrics": {2026: 2367, 2025: 2275},
+    },
+}
+# Разделы, которые явно исключены (для прозрачного отчёта и валидации --sections).
+EXCLUDED_SECTIONS: dict[str, str] = {
+    "daydzhest-novostey-finansovogo-rynka-": "robots.txt Disallow (раздел запрещён к обходу)",
+    "doklady-i-vystupleniya": "библиотека PDF-файлов, HTML-тела нет; PDF не качаем",
+}
+
+_ART_LINK_RE = re.compile(r"/news/([a-z0-9-]+)/(\d+)(?:[/?#]|$)")
+_DATE_DDMMYYYY_RE = re.compile(r"\b(\d{2}\.\d{2}\.\d{4})\b")
+_WS_RE = re.compile(r"\s+")
+
+
+# Утилиты / Утилиталар
+def setup_logging() -> None:
+    """loguru: консоль INFO + файл logs/nationalbank_web_<date>.log (стиль проекта)."""
+    LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    logger.remove()
+    logger.add(
+        sys.stderr, level="INFO",
+        format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{message}</cyan>",
+    )
+    log_file = LOGS_DIR / f"nationalbank_web_{datetime.now():%Y-%m-%d}.log"
+    logger.add(
+        log_file, level="DEBUG", encoding="utf-8", rotation="20 MB",
+        format="{time:YYYY-MM-DD HH:mm:ss} | {level: <8} | {name}:{function}:{line} | {message}",
+    )
+    logger.debug("Логи → {}", log_file)
+
+
+def make_soup(html: str) -> BeautifulSoup:
+    """Предпочитаем lxml; фолбэк на встроенный html.parser (сайт статичен, оба ок)."""
+    try:
+        return BeautifulSoup(html, "lxml")
+    except Exception:  # noqa: BLE001 - lxml может быть не установлен
+        return BeautifulSoup(html, "html.parser")
+
+
+def clean_ws(text: str) -> str:
+    return _WS_RE.sub(" ", text or "").strip()
+
+
+def file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def text_hash(text: str) -> str:
+    """sha1 по нормализованному тексту - та же near-dup схема, что в фильтре."""
+    return hashlib.sha1(fa.normalize_for_hash(text).encode("utf-8")).hexdigest()
+
+
+def atomic_to_parquet(df: pd.DataFrame, path: Path) -> None:
+    """Атомарная запись parquet: temp в той же папке + os.replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    df.to_parquet(tmp, index=False)
+    os.replace(tmp, path)
+
+
+def atomic_write_v2(df: pd.DataFrame) -> None:
+    """
+    Атомарная запись v2 строго по arrow-схеме замороженного v1 (включая large_string и
+    pandas-метаданные). Приведение к схеме исключает дрейф типов при записи: например,
+    """
+    v1_schema = pq.read_schema(V1_FROZEN)
+    table = pa.Table.from_pandas(df, schema=v1_schema, preserve_index=False)
+    OUT_V2.parent.mkdir(parents=True, exist_ok=True)
+    tmp = OUT_V2.with_name(OUT_V2.name + ".tmp")
+    pq.write_table(table, tmp)
+    os.replace(tmp, OUT_V2)
+
+
+def atomic_write_text(text: str, path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+# Fetcher: robots + вежливость + ретраи + аварийная остановка
+class Fetcher:
+    """HTTP-клиент с уважением к robots.txt, паузами, ретраями и кэшем статей."""
+
+    def __init__(self) -> None:
+        self.session = requests.Session()
+        self.session.headers.update(HEADERS)
+        self.consecutive_failures = 0
+        self.n_requests = 0
+        self.robots = RobotFileParser()
+        self._load_robots()
+
+    def _load_robots(self) -> None:
+        """Скачать и распарсить robots.txt. Не смогли -> fail-closed (не скрейпим вслепую)."""
+        for attempt in range(1, MAX_RETRIES + 1):
+            try:
+                r = self.session.get(ROBOTS_URL, timeout=REQUEST_TIMEOUT)
+                r.raise_for_status()
+                r.encoding = "utf-8"
+                self.robots.parse(r.text.splitlines())
+                logger.info("robots.txt загружен ({} байт), правила уважаются", len(r.text))
+                return
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("robots.txt попытка {}/{} не удалась: {}", attempt, MAX_RETRIES, exc)
+                time.sleep(BACKOFF_BASE ** attempt)
+        raise RuntimeError(
+            "Не удалось получить robots.txt: отказываюсь скрейпить вслепую (fail-closed)."
+        )
+
+    def allowed(self, url: str) -> bool:
+        return self.robots.can_fetch(USER_AGENT, url)
+
+    def get(self, url: str) -> str | None:
+        """Вежливый GET с уважением robots, паузой, ретраями на 5xx/timeout."""
+        if not self.allowed(url):
+            logger.warning("robots.txt ЗАПРЕЩАЕТ, пропускаю: {}", url)
+            return None
+
+        time.sleep(random.uniform(SLEEP_MIN, SLEEP_MAX))
+        last_exc: Exception | None = None
+        total_attempts = MAX_RETRIES + 1  # 1 первичная попытка + MAX_RETRIES ретраев
+        for attempt in range(1, total_attempts + 1):
+            try:
+                self.n_requests += 1
+                r = self.session.get(url, timeout=REQUEST_TIMEOUT)
+                code = r.status_code
+                if code >= 500 or code == 429:
+                    raise requests.HTTPError(f"HTTP {code}")
+                if 400 <= code < 500:
+                    logger.warning("HTTP {} (не ретраю): {}", code, url)
+                    self._register_failure()
+                    return None
+                r.raise_for_status()
+                r.encoding = "utf-8"
+                self.consecutive_failures = 0
+                return r.text
+            except (requests.Timeout, requests.ConnectionError, requests.HTTPError) as exc:
+                last_exc = exc
+                if attempt < total_attempts:
+                    backoff = BACKOFF_BASE ** attempt + random.uniform(0, 0.5)
+                    logger.warning("Запрос {} попытка {}/{}: {} → backoff {:.1f}s",
+                                   url, attempt, total_attempts, exc, backoff)
+                    time.sleep(backoff)
+                else:
+                    # Последняя попытка провалилась - не спим (никакого следующего запроса не будет).
+                    logger.warning("Запрос {} попытка {}/{}: {} (последняя, без backoff)",
+                                   url, attempt, total_attempts, exc)
+        logger.error("Исчерпаны попытки ({}) для {}: {}", total_attempts, url, last_exc)
+        self._register_failure()
+        return None
+
+    def _register_failure(self) -> None:
+        self.consecutive_failures += 1
+        if self.consecutive_failures >= MAX_CONSECUTIVE_FAILURES:
+            raise RuntimeError(
+                f"{MAX_CONSECUTIVE_FAILURES} неудач подряд — аварийная остановка "
+                "(сеть/сайт недоступны или блокировка)."
+            )
+
+    def get_article_html(self, section: str, art_id: str, url: str) -> str | None:
+        """Кэш статьи (resume-safe): если файл есть - читаем, иначе качаем и кэшируем."""
+        cache = HTML_CACHE_DIR / section / f"{art_id}.html"
+        if cache.exists():
+            logger.debug("Кэш-хит статьи {}/{}", section, art_id)
+            return cache.read_text(encoding="utf-8", errors="replace")
+        html = self.get(url)
+        if html is not None:
+            cache.parent.mkdir(parents=True, exist_ok=True)
+            tmp = cache.with_name(cache.name + ".tmp")
+            tmp.write_text(html, encoding="utf-8")
+            os.replace(tmp, cache)
+        return html
+
+
+# Разбор листингов и статей
+def discover_year_rubrics(soup: BeautifulSoup, slug: str) -> dict[int, str]:
+    """Собрать {год: абсолютный_url_рубрики} из year-filter ссылок на странице раздела."""
+    out: dict[int, str] = {}
+    needle = f"/{slug}/rubrics/"
+    for a in soup.find_all("a", href=True):
+        href = a["href"]
+        if needle not in href:
+            continue
+        txt = clean_ws(a.get_text(" ", strip=True))
+        if re.fullmatch(r"20\d{2}", txt):
+            year = int(txt)
+            out.setdefault(year, urljoin(BASE, href))
+    return out
+
+
+def parse_listing(html: str) -> list[dict]:
+    """Из HTML страницы-листинга вернуть список item'ов: {id, url, title, list_date}."""
+    soup = make_soup(html)
+    items: list[dict] = []
+    seen: set[str] = set()
+    containers = soup.find_all("div", class_="posts__item")
+    if not containers:
+        # Нет ни одного posts__item -> это не страница-листинг (пусто/шелл/сменился шаблон).
+        return items
+    for box in containers:
+        link = None
+        for a in box.find_all("a", href=True):
+            m = _ART_LINK_RE.search(a["href"])
+            if m and m.group(1) in ARTICLE_SECTIONS:
+                link = a
+                art_id = m.group(2)
+                break
+        if link is None:
+            continue
+        if art_id in seen:
+            continue
+        seen.add(art_id)
+        box_text = clean_ws(box.get_text(" ", strip=True))
+        dm = _DATE_DDMMYYYY_RE.search(box_text)
+        list_date = None
+        if dm:
+            try:
+                list_date = datetime.strptime(dm.group(1), "%d.%m.%Y").date()
+            except ValueError:
+                list_date = None
+        # title = текст ссылки, без хвостовой даты
+        title = clean_ws(link.get_text(" ", strip=True))
+        if dm:
+            title = title.replace(dm.group(1), "").strip()
+        items.append({
+            "id": art_id,
+            "url": urljoin(BASE, link["href"]),
+            "title": title,
+            "list_date": list_date,
+        })
+    return items
+
+
+def _meta(soup: BeautifulSoup, prop: str) -> str | None:
+    m = soup.find("meta", attrs={"property": prop}) or soup.find("meta", attrs={"name": prop})
+    if m and m.get("content"):
+        return m["content"].strip()
+    return None
+
+
+def parse_article(html: str, section: str, art_id: str, fetched_url: str) -> dict | None:
+    """
+    Извлечь из HTML статьи: заголовок, чистое тело, og-время (локальное Алматы),
+    pdf-ссылку, ru/kz URL. Возвращает dict или None, если тела нет.
+    """
+    soup = make_soup(html)
+    published_local = _meta(soup, "og:article:published_time")
+    og_title = _meta(soup, "og:title")
+    og_url = _meta(soup, "og:url")
+
+    body_el = (soup.find("div", class_="post__content-text")
+               or soup.find("div", class_="post__content")
+               or soup.find(class_="formatted-body")
+               or soup.find("article", class_="post"))
+    body = clean_ws(body_el.get_text(" ", strip=True)) if body_el else ""
+
+    pdf_url = None
+    for a in soup.find_all("a", href=True):
+        if "/file/download/" in a["href"]:
+            pdf_url = urljoin(BASE, a["href"])
+            break
+
+    ru_rel = og_url if (og_url and og_url.startswith("/")) else fetched_url
+    ru_url = urljoin(BASE, ru_rel)
+    # kz-версия того же id: первый сегмент пути /ru/ -> /kz/ (для raw_metadata.kz_url)
+    kz_rel = re.sub(r"^/ru/", "/kz/", ru_rel) if ru_rel.startswith("/ru/") else ru_rel
+    kz_url = urljoin(BASE, kz_rel)
+
+    title = og_title or (body[:120] if body else None)
+    return {
+        "title": title,
+        "body": body,
+        "published_local": published_local,
+        "pdf_url": pdf_url,
+        "ru_url": ru_url,
+        "kz_url": kz_url,
+    }
+
+
+def to_utc_iso(published_local: str | None, list_date: date | None) -> tuple[str | None, bool]:
+    """
+    og-время '2026-08-19 16:04:00' (локальное Алматы, UTC+5) -> ISO 8601 в UTC,
+    как в корпусе ('2026-05-25T11:40:07+00:00'). Возвращает (iso, used_fallback).
+    """
+    if published_local:
+        try:
+            dt = datetime.strptime(published_local, "%Y-%m-%d %H:%M:%S")
+            dt = dt.replace(tzinfo=ALMATY_TZ)
+            return dt.astimezone(timezone.utc).isoformat(), False
+        except ValueError:
+            logger.warning("Не распознал og:published_time '{}', фолбэк на дату листинга", published_local)
+    if list_date is not None:
+        # Полдень по Алматы: при сдвиге -5ч в UTC календарный день сохраняется
+        # (00:00 местного ушло бы на предыдущий день -> систематический сдвиг -1 день).
+        dt = datetime(list_date.year, list_date.month, list_date.day, 12, 0, 0, tzinfo=ALMATY_TZ)
+        return dt.astimezone(timezone.utc).isoformat(), True
+    return None, True
+
+
+# Сбор кандидатов по разделам
+def collect_candidates(
+    fetcher: Fetcher, sections: list[str], d_from: date, d_to: date, max_pages: int | None
+) -> tuple[list[dict], dict]:
+    """
+    Пройти листинги нужных разделов/годов, вернуть кандидатов (id,url,section,list_date,title),
+    у которых дата листинга в окне [from-1д; to+1д] (запас на сдвиг TZ; точный фильтр - по UTC позже).
+    """
+    margin_lo = d_from - timedelta(days=1)
+    margin_hi = d_to + timedelta(days=1)
+    needed_years = list(range(d_from.year, d_to.year + 1))
+
+    candidates: dict[str, dict] = {}   # id -> candidate (глобально уникальный id -> дедуп между разделами)
+    diag: dict = {"pages_fetched": {}, "items_found": {}, "items_in_window": {}}
+
+    for slug in sections:
+        diag["pages_fetched"][slug] = 0
+        diag["items_found"][slug] = 0
+        diag["items_in_window"][slug] = 0
+
+        base_html = fetcher.get(f"{BASE}/ru/news/{slug}")
+        if base_html is None:
+            logger.error("Раздел {}: не получил страницу раздела — пропускаю", slug)
+            continue
+        year_map = discover_year_rubrics(make_soup(base_html), slug)
+        # фолбэк к известным рубрикам
+        for y, rid in ARTICLE_SECTIONS[slug]["known_rubrics"].items():
+            year_map.setdefault(y, f"{BASE}/ru/news/{slug}/rubrics/{rid}")
+        logger.info("Раздел {} ({}): рубрики по годам обнаружены: {}",
+                    slug, ARTICLE_SECTIONS[slug]["name"],
+                    {y: year_map[y] for y in sorted(year_map)})
+
+        for year in needed_years:
+            rubric_url = year_map.get(year)
+            if not rubric_url:
+                logger.warning("Раздел {}: рубрика за {} не найдена — пропускаю год", slug, year)
+                continue
+            page = 1
+            while True:
+                if max_pages is not None and page > max_pages:
+                    logger.info("Раздел {} год {}: достигнут --max-pages={}", slug, year, max_pages)
+                    break
+                page_url = rubric_url if page == 1 else f"{rubric_url}?page={page}"
+                html = fetcher.get(page_url)
+                if html is None:
+                    break
+                diag["pages_fetched"][slug] += 1
+                items = parse_listing(html)
+                if not items:
+                    logger.debug("Раздел {} год {} стр {}: пусто — стоп пагинации", slug, year, page)
+                    break
+                diag["items_found"][slug] += len(items)
+
+                # ранняя остановка: если все item'ы старше окна (листинг новые->старые)
+                dates_present = [it["list_date"] for it in items if it["list_date"]]
+                all_older = bool(dates_present) and all(d < margin_lo for d in dates_present)
+
+                for it in items:
+                    ld = it["list_date"]
+                    if ld is not None and not (margin_lo <= ld <= margin_hi):
+                        continue
+                    diag["items_in_window"][slug] += 1
+                    if it["id"] not in candidates:
+                        candidates[it["id"]] = {**it, "section": slug}
+
+                # определить, есть ли следующая страница (по пагинации листинга)
+                soup = make_soup(html)
+                page_nums = {int(m.group(1))
+                             for a in soup.find_all("a", href=True)
+                             for m in [re.search(r"[?&]page=(\d+)", a["href"])] if m}
+                last_page = max(page_nums) if page_nums else page
+                if all_older:
+                    logger.info("Раздел {} год {}: страница {} целиком старше окна, стоп", slug, year, page)
+                    break
+                if page >= last_page:
+                    break
+                page += 1
+
+    return list(candidates.values()), diag
+
+
+def build_rows(
+    fetcher: Fetcher, candidates: list[dict], d_from: date, d_to: date,
+    rx_ru, rx_kz,
+) -> tuple[list[dict], dict]:
+    """Скачать/распарсить статьи кандидатов, собрать строки в схеме v1 + диагностику."""
+    from_s = d_from.isoformat()
+    to_s = d_to.isoformat()
+    rows: list[dict] = []
+    diag = {"fetched": 0, "no_body": 0, "no_timestamp_fallback": 0,
+            "out_of_window_utc": 0, "in_window": 0}
+
+    for c in candidates:
+        html = fetcher.get_article_html(c["section"], c["id"], c["url"])
+        if html is None:
+            continue
+        diag["fetched"] += 1
+        art = parse_article(html, c["section"], c["id"], c["url"])
+        if not art or not art["body"]:
+            diag["no_body"] += 1
+            logger.warning("Статья {}/{}: пустое тело, пропускаю (сюрприз)", c["section"], c["id"])
+            continue
+
+        utc_iso, used_fallback = to_utc_iso(art["published_local"], c["list_date"])
+        if used_fallback:
+            diag["no_timestamp_fallback"] += 1
+        if utc_iso is None:
+            logger.warning("Статья {}/{}: нет даты вообще, пропускаю", c["section"], c["id"])
+            continue
+
+        day = utc_iso[:10]
+        if not (from_s <= day <= to_s):
+            diag["out_of_window_utc"] += 1
+            continue
+        diag["in_window"] += 1
+
+        text = art["body"][:fa.MAX_CHARS]
+        ru_kw = fa.matched_keywords(text, rx_ru)
+        kz_kw = fa.matched_keywords(text, rx_kz)
+        lang, codeswitched = fa.detect_language(text)
+
+        meta = {
+            "title": art["title"],
+            "url": art["ru_url"],
+            "kz_url": art["kz_url"],
+            "pdf_url": art["pdf_url"],
+            "section": c["section"],
+            "published_time_local": art["published_local"],
+            "platform_id": c["id"],
+            "source_file": OUT_RAW.name,
+        }
+        rows.append({
+            "doc_id": f"{DOC_ID_PREFIX}_{c['id']}",
+            "source": SOURCE,
+            "source_id": str(c["id"]),
+            "channel_or_portal": CHANNEL,
+            "actor_type": ACTOR,
+            "date": utc_iso,
+            "text": text,
+            "language": lang,
+            "is_codeswitched": bool(codeswitched),
+            "matched_keywords_ru": ru_kw,
+            "matched_keywords_kz": kz_kw,
+            "char_length": len(text),
+            "word_count": len(text.split()),
+            "raw_metadata": json.dumps(meta, ensure_ascii=False),
+            # диагностические поля (в raw-слой; не в схему при слиянии)
+            "passes_minlen": len(text.strip()) >= fa.MIN_CHARS,
+            "passes_keyword": bool(ru_kw or kz_kw),
+            "_hash": text_hash(text),
+        })
+    return rows, diag
+
+
+# Валидация / Валидация (встроенные ассерты)
+def validate_rows(rows: list[dict], d_from: date, d_to: date) -> None:
+    """Ассерты: окно, уникальность doc_id, непустой текст, язык, пересчёт word_count."""
+    from_s, to_s = d_from.isoformat(), d_to.isoformat()
+    doc_ids = set()
+    valid_langs = {"ru", "kz", "mixed", "other"}
+    for r in rows:
+        assert from_s <= r["date"][:10] <= to_s, f"date вне окна: {r['date']} ({r['doc_id']})"
+        assert r["doc_id"] not in doc_ids, f"дубль doc_id: {r['doc_id']}"
+        doc_ids.add(r["doc_id"])
+        assert r["text"] and r["text"].strip(), f"пустой text: {r['doc_id']}"
+        assert r["language"] in valid_langs, f"язык вне набора: {r['language']} ({r['doc_id']})"
+    # пересчёт word_count на случайной подвыборке
+    sample = rows if len(rows) <= 20 else random.sample(rows, 20)
+    for r in sample:
+        assert r["word_count"] == len(r["text"].split()), f"word_count расходится: {r['doc_id']}"
+    logger.info("Валидация пройдена: {} строк, {} уникальных doc_id", len(rows), len(doc_ids))
+
+
+# Плотность S_gov
+def _day_counts(dates, start_s: str, end_s: str) -> Counter:
+    c: Counter = Counter()
+    for d in dates:
+        day = str(d)[:10]
+        if start_s <= day <= end_s:
+            c[day] += 1
+    return c
+
+
+def _density(counts: Counter, start: date, end: date) -> dict:
+    days = [(start + timedelta(days=k)).isoformat() for k in range((end - start).days + 1)]
+    zero = one = two_plus = 0
+    for day in days:
+        n = counts.get(day, 0)
+        if n == 0:
+            zero += 1
+        elif n == 1:
+            one += 1
+        else:
+            two_plus += 1
+    return {"total_days": len(days), "days_zero": zero, "days_exactly_1": one,
+            "days_2plus": two_plus, "days_covered": one + two_plus,
+            "total_gov_documents": int(sum(counts.get(d, 0) for d in days))}
+
+
+# Слияние + отчёт
+def merge_and_report(
+    rows: list[dict], diag_collect: dict, diag_build: dict,
+    d_from: date, d_to: date, sections: list[str], do_merge: bool,
+) -> dict:
+    """Фильтры слияния, дедуп vs base, атомарная запись v2, проверка v1, отчёт."""
+    assert OUT_V2 != V1_FROZEN, "Защита: v2 не должен указывать на замороженный v1"
+
+    v1 = fa.safe_read_parquet(V1_FROZEN)
+    if v1 is None:
+        raise FileNotFoundError(f"Не найден замороженный v1: {V1_FROZEN}")
+    v1_hash_before = file_sha256(V1_FROZEN)
+
+    # --- фильтры слияния: minlen + keyword (логируем дропы) ---
+    n_in_window = len(rows)
+    after_minlen = [r for r in rows if r["passes_minlen"]]
+    dropped_minlen = n_in_window - len(after_minlen)
+    kept = [r for r in after_minlen if r["passes_keyword"]]
+    dropped_keyword = len(after_minlen) - len(kept)
+    logger.info("Фильтры слияния: in-window {} → −minlen {} → −no-keyword {} → кандидатов {}",
+                n_in_window, dropped_minlen, dropped_keyword, len(kept))
+
+    # --- база слияния: прежний v2, иначе v1 ---
+    base_path = OUT_V2 if OUT_V2.exists() else V1_FROZEN
+    base = fa.safe_read_parquet(base_path)
+    if base is None:
+        raise FileNotFoundError(f"Не читается база слияния: {base_path}")
+    logger.info("База слияния: {} ({} строк)", base_path.name, len(base))
+
+    base_source_ids = set(base["source_id"].astype(str))
+    base_hashes = {text_hash(str(t)) for t in base["text"].fillna("")}
+    base_doc_ids = set(base["doc_id"].astype(str))
+
+    # --- дедуп новых vs base И внутри батча (по source_id или хэшу текста) ---
+    seen_ids: set[str] = set()
+    seen_hash: set[str] = set()
+    final_new: list[dict] = []
+    dup_source_id = dup_text_hash = 0
+    for r in kept:
+        sid, h = r["source_id"], r["_hash"]
+        if sid in base_source_ids or sid in seen_ids or r["doc_id"] in base_doc_ids:
+            dup_source_id += 1
+            continue
+        if h in base_hashes or h in seen_hash:
+            dup_text_hash += 1
+            continue
+        seen_ids.add(sid)
+        seen_hash.add(h)
+        final_new.append(r)
+    logger.info("Дедуп vs base+батч: −source_id {}, −text_hash {}, к добавлению {}",
+                dup_source_id, dup_text_hash, len(final_new))
+
+    validate_rows(final_new, d_from, d_to)
+
+    new_df = pd.DataFrame(
+        [{k: r[k] for k in SCHEMA_COLUMNS} for r in final_new],
+        columns=SCHEMA_COLUMNS,
+    )
+    # Пустой добор -> у new_df все колонки object; pd.concat поднял бы base до object и
+    # исказил бы схему v2 (large_string->string). Поэтому пустой добор = base как есть;
+    merged_candidate = base.copy() if new_df.empty else pd.concat([base, new_df], ignore_index=True)
+
+    merged_df = None
+    v1_hash_after = v1_hash_before
+    if do_merge:
+        atomic_write_v2(merged_candidate)
+        merged_df = pd.read_parquet(OUT_V2)   # перечитываем ровно как записано (схема v1)
+        v1_hash_after = file_sha256(V1_FROZEN)
+        logger.success("Слияние записано: {} = {} (база) + {} (новые) → {}",
+                       len(merged_df), len(base), len(new_df), OUT_V2.name)
+        if v1_hash_after != v1_hash_before:
+            raise RuntimeError("ЦЕЛОСТНОСТЬ v1 НАРУШЕНА! sha256 изменился: прерываю.")
+        if not pq.read_schema(OUT_V2).remove_metadata().equals(
+                pq.read_schema(V1_FROZEN).remove_metadata()):
+            raise RuntimeError("Схема v2 (arrow) отличается от v1: прерываю.")
+        logger.success("v1 неизменен (sha256 совпал) и схема v2 ≡ v1 ✓ ({}…)", v1_hash_before[:16])
+    else:
+        logger.info("--merge не задан: v2 не пишу (проекция «после» считается от base+добор)")
+
+    # S_gov density: аналитическое окно (фикс) + расширенное [from; to]
+    # before = v1 (government); after = финальный v2 government (или base+добор, если без merge)
+    a_start = cfg.ANALYSIS_START.date()
+    a_end = cfg.ANALYSIS_END.date()
+    a_start_s, a_end_s = a_start.isoformat(), a_end.isoformat()
+
+    v1_gov_dates = list(v1[v1["actor_type"] == ACTOR]["date"])
+    if merged_df is not None:
+        after_gov_dates = list(merged_df[merged_df["actor_type"] == ACTOR]["date"])
+    else:
+        # Проекция без записи: «после» = government базы слияния (v2, если уже есть, иначе v1)
+        # + новые. Не от v1 напрямую - иначе уже добранные в v2 строки не были бы учтены.
+        base_gov_dates = list(base[base["actor_type"] == ACTOR]["date"])
+        after_gov_dates = base_gov_dates + [r["date"] for r in final_new]
+    added_dates = [r["date"] for r in final_new]
+
+    # --- Контроль: baseline v1 в аналит. окне должен дать 58 covered / 56 empty ---
+    before_analysis = _density(_day_counts(v1_gov_dates, a_start_s, a_end_s), a_start, a_end)
+    if not (before_analysis["days_covered"] == 58 and before_analysis["days_zero"] == 56):
+        raise RuntimeError(
+            f"Baseline v1 не воспроизводит 58/56 (получено covered="
+            f"{before_analysis['days_covered']}, empty={before_analysis['days_zero']}). Останов — разобраться."
+        )
+    logger.success("Baseline v1 воспроизведён: 58 covered / 56 empty ✓")
+
+    after_analysis = _density(_day_counts(after_gov_dates, a_start_s, a_end_s), a_start, a_end)
+    before_ext = _density(_day_counts(v1_gov_dates, d_from.isoformat(), d_to.isoformat()), d_from, d_to)
+    after_ext = _density(_day_counts(after_gov_dates, d_from.isoformat(), d_to.isoformat()), d_from, d_to)
+
+    added_per_day = dict(sorted(_day_counts(added_dates, d_from.isoformat(), d_to.isoformat()).items()))
+    added_per_month = dict(sorted(Counter(d[:7] for d in added_dates).items()))
+    distinct_days = sorted({d[:10] for d in added_dates})
+    by_detected_lang = Counter(r["language"] for r in final_new)
+    by_section = Counter(json.loads(r["raw_metadata"])["section"] for r in final_new)
+
+    report = {
+        "generated_for": "S_gov(t) densification via National Bank of KZ web archive (HTML sections)",
+        "run": {
+            "from": d_from.isoformat(), "to": d_to.isoformat(),
+            "sections_harvested": sections,
+            "sections_excluded": EXCLUDED_SECTIONS,
+            "merged": do_merge,
+            "http_requests": None,  # заполним в run()
+        },
+        "analysis_window": {"start": a_start_s, "end": a_end_s, "total_days": before_analysis["total_days"]},
+        "extended_window": {"start": d_from.isoformat(), "end": d_to.isoformat(),
+                            "total_days": before_ext["total_days"]},
+        "listing_diagnostics": {
+            "pages_fetched": diag_collect["pages_fetched"],
+            "items_found": diag_collect["items_found"],
+            "items_in_window_by_listing_date": diag_collect["items_in_window"],
+        },
+        "pipeline_counts": {
+            "articles_fetched": diag_build["fetched"],
+            "articles_no_body": diag_build["no_body"],
+            "articles_timestamp_fallback": diag_build["no_timestamp_fallback"],
+            "out_of_window_utc": diag_build["out_of_window_utc"],
+            "in_window_rows": diag_build["in_window"],
+            "dropped_by_minlen": dropped_minlen,
+            "dropped_no_keyword": dropped_keyword,
+            "candidates_after_filters": len(kept),
+            "duplicates_removed": {"by_source_id": dup_source_id, "by_text_hash": dup_text_hash},
+            "new_government_rows_added": len(final_new),
+        },
+        "added_by_section": dict(by_section),
+        "added_by_detected_language": dict(by_detected_lang),
+        "added_per_month": added_per_month,
+        "added_per_day": added_per_day,
+        "added_distinct_release_days": distinct_days,
+        "added_distinct_release_day_count": len(distinct_days),
+        "s_gov_density": {
+            "analysis_window": {"before": before_analysis, "after": after_analysis},
+            "extended_window": {"before": before_ext, "after": after_ext},
+        },
+        "s_gov_density_delta": {
+            "analysis_window_empty_days_closed":
+                before_analysis["days_zero"] - after_analysis["days_zero"],
+            "extended_window_empty_days_closed":
+                before_ext["days_zero"] - after_ext["days_zero"],
+            "documents_added_in_extended_window": int(sum(added_per_day.values())),
+        },
+        "v1_integrity": {
+            "path": str(V1_FROZEN.relative_to(PROJECT_ROOT)),
+            "sha256_before": v1_hash_before,
+            "sha256_after": v1_hash_after,
+            "unchanged": v1_hash_before == v1_hash_after,
+        },
+        "outputs": {
+            "raw_web_parquet": str(OUT_RAW.relative_to(PROJECT_ROOT)),
+            "merged_corpus_v2_parquet": str(OUT_V2.relative_to(PROJECT_ROOT)),
+            "frozen_v1_untouched": str(V1_FROZEN.relative_to(PROJECT_ROOT)),
+        },
+    }
+    return report
+
+
+# Печать образцов (self-verification)
+def print_samples(rows: list[dict], n: int = 3) -> None:
+    line = "=" * 72
+    print(f"\n{line}\nОБРАЗЦЫ РАЗБОРА (self-verification) — первые {n}\n{line}")
+    for r in rows[:n]:
+        meta = json.loads(r["raw_metadata"])
+        print(f"\n  doc_id      : {r['doc_id']}   source_id={r['source_id']}   section={meta['section']}")
+        print(f"  title       : {meta['title']}")
+        print(f"  local time  : {meta['published_time_local']}  (Asia/Almaty, UTC+5)")
+        print(f"  UTC date    : {r['date']}")
+        print(f"  language    : {r['language']}   codeswitched={r['is_codeswitched']}   "
+              f"chars={r['char_length']} words={r['word_count']}")
+        print(f"  kw_ru       : {r['matched_keywords_ru']}")
+        print(f"  kw_kz       : {r['matched_keywords_kz']}")
+        print(f"  pdf_url     : {meta['pdf_url']}")
+        print(f"  kz_url      : {meta['kz_url']}")
+        print(f"  text[:300]  : {r['text'][:300]}")
+    print(f"\n{line}")
+
+
+def print_report_summary(rep: dict) -> None:
+    line = "=" * 72
+    print(f"\n{line}\nДОБОР GOVERNMENT (Нацбанк РК — веб-архив) — ИТОГ\n{line}")
+    print(f"  Разделы: {rep['run']['sections_harvested']}  | merge={rep['run']['merged']}")
+    print(f"  Окно прогона: {rep['run']['from']} … {rep['run']['to']}")
+    pc = rep["pipeline_counts"]
+    print(f"  Воронка: статей скачано {pc['articles_fetched']} → в окне(UTC) {pc['in_window_rows']} "
+          f"→ −minlen {pc['dropped_by_minlen']} → −no-keyword {pc['dropped_no_keyword']} "
+          f"→ −дубли(sid {pc['duplicates_removed']['by_source_id']}, txt {pc['duplicates_removed']['by_text_hash']}) "
+          f"→ ДОБАВЛЕНО {pc['new_government_rows_added']}")
+    print(f"  По разделам: {rep['added_by_section']}   по языку: {rep['added_by_detected_language']}")
+    print(f"  Добор по месяцам: {rep['added_per_month']}")
+    print(f"  Уникальных дней-релизов добрано: {rep['added_distinct_release_day_count']}")
+    aw = rep["s_gov_density"]["analysis_window"]
+    print(f"\n  S_gov в АНАЛИТ. окне ({rep['analysis_window']['start']}…{rep['analysis_window']['end']}, "
+          f"{aw['before']['total_days']} дн):")
+    print(f"    ДО:    покрыто {aw['before']['days_covered']:>3} | пусто {aw['before']['days_zero']:>3}  "
+          f"(док {aw['before']['total_gov_documents']})")
+    print(f"    ПОСЛЕ: покрыто {aw['after']['days_covered']:>3} | пусто {aw['after']['days_zero']:>3}  "
+          f"(док {aw['after']['total_gov_documents']})")
+    ew = rep["s_gov_density"]["extended_window"]
+    print(f"  S_gov в РАСШИР. окне ({rep['extended_window']['start']}…{rep['extended_window']['end']}, "
+          f"{ew['before']['total_days']} дн):")
+    print(f"    ДО:    покрыто {ew['before']['days_covered']:>3} | пусто {ew['before']['days_zero']:>3}")
+    print(f"    ПОСЛЕ: покрыто {ew['after']['days_covered']:>3} | пусто {ew['after']['days_zero']:>3}  "
+          f"(закрыто пустых: {rep['s_gov_density_delta']['extended_window_empty_days_closed']})")
+    vi = rep["v1_integrity"]
+    print(f"\n  v1 целостность: unchanged={vi['unchanged']}  sha256={vi['sha256_before'][:16]}…")
+    print(line)
+
+
+# main
+def parse_args(argv=None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(description="Парсер веб-архива Нацбанка РК (S_gov добор).")
+    p.add_argument("--from", dest="d_from", default="2026-02-01", help="начало окна YYYY-MM-DD")
+    p.add_argument("--to", dest="d_to", default=datetime.now().strftime("%Y-%m-%d"),
+                   help="конец окна YYYY-MM-DD (по умолчанию сегодня)")
+    p.add_argument("--sections", default="all",
+                   help="'all' или список slug через запятую (informacionnye-soobshcheniya,press-relizy)")
+    p.add_argument("--dry-run", action="store_true", help="парсить и показать образцы, без записи на диск")
+    p.add_argument("--max-pages", type=int, default=None, help="лимит страниц-листингов на рубрику")
+    p.add_argument("--merge", action="store_true", help="слить в all_documents_v2.parquet")
+    p.add_argument("--report-only", action="store_true",
+                   help="только пересчитать отчёт из существующих parquet (без сети)")
+    return p.parse_args(argv)
+
+
+def resolve_sections(arg: str) -> list[str]:
+    if arg.strip().lower() == "all":
+        return list(ARTICLE_SECTIONS.keys())
+    out: list[str] = []
+    for s in arg.split(","):
+        s = s.strip()
+        if not s:
+            continue
+        if s in ARTICLE_SECTIONS:
+            out.append(s)
+        elif s in EXCLUDED_SECTIONS:
+            logger.warning("Раздел '{}' исключён: {}, пропускаю", s, EXCLUDED_SECTIONS[s])
+        else:
+            logger.warning("Неизвестный раздел '{}': пропускаю", s)
+    return out
+
+
+def run(args: argparse.Namespace) -> dict:
+    RAW_NEWS_DIR.mkdir(parents=True, exist_ok=True)
+    FILTERED_DIR.mkdir(parents=True, exist_ok=True)
+
+    d_from = datetime.strptime(args.d_from, "%Y-%m-%d").date()
+    d_to = datetime.strptime(args.d_to, "%Y-%m-%d").date()
+    if d_from > d_to:
+        raise SystemExit(f"--from {d_from} позже --to {d_to}")
+    sections = resolve_sections(args.sections)
+    if not sections:
+        raise SystemExit("Нет валидных разделов для обхода.")
+    logger.info("Окно: {} … {} | разделы: {} | max_pages={} | dry_run={} | merge={}",
+                d_from, d_to, sections, args.max_pages, args.dry_run, args.merge)
+
+    if args.report_only:
+        return report_only(d_from, d_to, sections)
+
+    ru_keywords, kz_keywords = fa.load_keywords()
+    rx_ru = fa.build_matcher(ru_keywords)
+    rx_kz = fa.build_matcher(kz_keywords)
+
+    fetcher = Fetcher()
+    candidates, diag_collect = collect_candidates(fetcher, sections, d_from, d_to, args.max_pages)
+    logger.info("Кандидатов (по дате листинга, с запасом ±1д): {}", len(candidates))
+
+    rows, diag_build = build_rows(fetcher, candidates, d_from, d_to, rx_ru, rx_kz)
+    logger.info("Строк в точном окне UTC [{}; {}]: {}", d_from, d_to, len(rows))
+
+    # Валидация всех in-window строк (не только добавляемых).
+    validate_rows(rows, d_from, d_to)
+
+    if args.dry_run:
+        print_samples(rows, n=3)
+        logger.info("DRY-RUN: на диск ничего не пишу (кроме кэша HTML). HTTP-запросов: {}", fetcher.n_requests)
+        return {"dry_run": True, "rows": len(rows), "http_requests": fetcher.n_requests}
+
+    # --- сырой слой: все in-window строки (до фильтров слияния) ---
+    raw_cols = SCHEMA_COLUMNS + ["passes_minlen", "passes_keyword"]
+    raw_df = pd.DataFrame([{k: r[k] for k in raw_cols} for r in rows], columns=raw_cols)
+    atomic_to_parquet(raw_df, OUT_RAW)
+    logger.success("Сырой слой: {} строк → {}", len(raw_df), OUT_RAW.name)
+
+    report = merge_and_report(rows, diag_collect, diag_build, d_from, d_to, sections, args.merge)
+    report["run"]["http_requests"] = fetcher.n_requests
+    atomic_write_text(json.dumps(report, ensure_ascii=False, indent=2), OUT_REPORT)
+    logger.success("Отчёт → {}", OUT_REPORT.name)
+    return report
+
+
+def report_only(d_from: date, d_to: date, sections: list[str]) -> dict:
+    """Пересчёт отчёта из существующих parquet (raw + v2/v1), без сети."""
+    raw = fa.safe_read_parquet(OUT_RAW)
+    if raw is None:
+        raise FileNotFoundError(f"Нет сырого слоя {OUT_RAW} — сначала обычный прогон.")
+    rows = []
+    for rec in raw.to_dict("records"):
+        rec["_hash"] = text_hash(str(rec["text"]))
+        if "passes_minlen" not in rec:
+            rec["passes_minlen"] = len(str(rec["text"]).strip()) >= fa.MIN_CHARS
+        if "passes_keyword" not in rec:
+            rec["passes_keyword"] = bool(len(rec.get("matched_keywords_ru", []))
+                                         or len(rec.get("matched_keywords_kz", [])))
+        rows.append(rec)
+    diag = {"pages_fetched": {}, "items_found": {}, "items_in_window": {}}
+    dbuild = {"fetched": len(rows), "no_body": 0, "no_timestamp_fallback": 0,
+              "out_of_window_utc": 0, "in_window": len(rows)}
+    rep = merge_and_report(rows, diag, dbuild, d_from, d_to, sections, do_merge=False)
+    rep["run"]["http_requests"] = 0
+    atomic_write_text(json.dumps(rep, ensure_ascii=False, indent=2), OUT_REPORT)
+    return rep
+
+
+if __name__ == "__main__":
+    setup_logging()
+    _args = parse_args()
+    _rep = run(_args)
+    if not _rep.get("dry_run"):
+        print_report_summary(_rep)

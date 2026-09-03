@@ -1,0 +1,250 @@
+{
+  "generated_for": "S_gov(t) densification via National Bank of KZ web archive (HTML sections)",
+  "run": {
+    "from": "2026-02-01",
+    "to": "2026-08-23",
+    "sections_harvested": [
+      "informacionnye-soobshcheniya",
+      "press-relizy"
+    ],
+    "sections_excluded": {
+      "daydzhest-novostey-finansovogo-rynka-": "robots.txt Disallow (раздел запрещён к обходу)",
+      "doklady-i-vystupleniya": "библиотека PDF-файлов, HTML-тела нет; PDF не качаем"
+    },
+    "merged": true,
+    "http_requests": 144
+  },
+  "analysis_window": {
+    "start": "2026-02-01",
+    "end": "2026-05-25",
+    "total_days": 114
+  },
+  "extended_window": {
+    "start": "2026-02-01",
+    "end": "2026-08-23",
+    "total_days": 204
+  },
+  "listing_diagnostics": {
+    "pages_fetched": {
+      "informacionnye-soobshcheniya": 14,
+      "press-relizy": 2
+    },
+    "items_found": {
+      "informacionnye-soobshcheniya": 140,
+      "press-relizy": 11
+    },
+    "items_in_window_by_listing_date": {
+      "informacionnye-soobshcheniya": 126,
+      "press-relizy": 10
+    }
+  },
+  "pipeline_counts": {
+    "articles_fetched": 136,
+    "articles_no_body": 0,
+    "articles_timestamp_fallback": 0,
+    "out_of_window_utc": 1,
+    "in_window_rows": 135,
+    "dropped_by_minlen": 0,
+    "dropped_no_keyword": 46,
+    "candidates_after_filters": 89,
+    "duplicates_removed": {
+      "by_source_id": 0,
+      "by_text_hash": 0
+    },
+    "new_government_rows_added": 89
+  },
+  "added_by_section": {
+    "informacionnye-soobshcheniya": 79,
+    "press-relizy": 10
+  },
+  "added_by_detected_language": {
+    "ru": 88,
+    "mixed": 1
+  },
+  "added_per_month": {
+    "2026-02": 16,
+    "2026-03": 8,
+    "2026-04": 16,
+    "2026-05": 14,
+    "2026-06": 11,
+    "2026-07": 16,
+    "2026-08": 8
+  },
+  "added_per_day": {
+    "2026-02-02": 2,
+    "2026-02-04": 3,
+    "2026-02-17": 5,
+    "2026-02-18": 2,
+    "2026-02-19": 1,
+    "2026-02-21": 1,
+    "2026-02-27": 2,
+    "2026-03-02": 2,
+    "2026-03-06": 2,
+    "2026-03-11": 1,
+    "2026-03-18": 1,
+    "2026-03-26": 1,
+    "2026-03-30": 1,
+    "2026-04-01": 1,
+    "2026-04-07": 1,
+    "2026-04-09": 2,
+    "2026-04-14": 1,
+    "2026-04-16": 1,
+    "2026-04-17": 1,
+    "2026-04-24": 3,
+    "2026-04-27": 1,
+    "2026-04-29": 1,
+    "2026-04-30": 4,
+    "2026-05-04": 2,
+    "2026-05-08": 1,
+    "2026-05-12": 2,
+    "2026-05-20": 1,
+    "2026-05-22": 2,
+    "2026-05-25": 1,
+    "2026-05-28": 3,
+    "2026-05-29": 2,
+    "2026-06-01": 1,
+    "2026-06-02": 1,
+    "2026-06-04": 1,
+    "2026-06-05": 2,
+    "2026-06-10": 1,
+    "2026-06-16": 1,
+    "2026-06-20": 1,
+    "2026-06-24": 1,
+    "2026-06-26": 2,
+    "2026-07-01": 2,
+    "2026-07-03": 1,
+    "2026-07-07": 1,
+    "2026-07-08": 1,
+    "2026-07-16": 2,
+    "2026-07-17": 1,
+    "2026-07-22": 1,
+    "2026-07-23": 1,
+    "2026-07-24": 3,
+    "2026-07-28": 1,
+    "2026-07-30": 1,
+    "2026-07-31": 1,
+    "2026-08-03": 1,
+    "2026-08-04": 1,
+    "2026-08-07": 1,
+    "2026-08-13": 1,
+    "2026-08-17": 1,
+    "2026-08-18": 2,
+    "2026-08-22": 1
+  },
+  "added_distinct_release_days": [
+    "2026-02-02",
+    "2026-02-04",
+    "2026-02-17",
+    "2026-02-18",
+    "2026-02-19",
+    "2026-02-21",
+    "2026-02-27",
+    "2026-03-02",
+    "2026-03-06",
+    "2026-03-11",
+    "2026-03-18",
+    "2026-03-26",
+    "2026-03-30",
+    "2026-04-01",
+    "2026-04-07",
+    "2026-04-09",
+    "2026-04-14",
+    "2026-04-16",
+    "2026-04-17",
+    "2026-04-24",
+    "2026-04-27",
+    "2026-04-29",
+    "2026-04-30",
+    "2026-05-04",
+    "2026-05-08",
+    "2026-05-12",
+    "2026-05-20",
+    "2026-05-22",
+    "2026-05-25",
+    "2026-05-28",
+    "2026-05-29",
+    "2026-06-01",
+    "2026-06-02",
+    "2026-06-04",
+    "2026-06-05",
+    "2026-06-10",
+    "2026-06-16",
+    "2026-06-20",
+    "2026-06-24",
+    "2026-06-26",
+    "2026-07-01",
+    "2026-07-03",
+    "2026-07-07",
+    "2026-07-08",
+    "2026-07-16",
+    "2026-07-17",
+    "2026-07-22",
+    "2026-07-23",
+    "2026-07-24",
+    "2026-07-28",
+    "2026-07-30",
+    "2026-07-31",
+    "2026-08-03",
+    "2026-08-04",
+    "2026-08-07",
+    "2026-08-13",
+    "2026-08-17",
+    "2026-08-18",
+    "2026-08-22"
+  ],
+  "added_distinct_release_day_count": 59,
+  "s_gov_density": {
+    "analysis_window": {
+      "before": {
+        "total_days": 114,
+        "days_zero": 56,
+        "days_exactly_1": 17,
+        "days_2plus": 41,
+        "days_covered": 58,
+        "total_gov_documents": 501
+      },
+      "after": {
+        "total_days": 114,
+        "days_zero": 49,
+        "days_exactly_1": 14,
+        "days_2plus": 51,
+        "days_covered": 65,
+        "total_gov_documents": 550
+      }
+    },
+    "extended_window": {
+      "before": {
+        "total_days": 204,
+        "days_zero": 146,
+        "days_exactly_1": 17,
+        "days_2plus": 41,
+        "days_covered": 58,
+        "total_gov_documents": 501
+      },
+      "after": {
+        "total_days": 204,
+        "days_zero": 109,
+        "days_exactly_1": 36,
+        "days_2plus": 59,
+        "days_covered": 95,
+        "total_gov_documents": 590
+      }
+    }
+  },
+  "s_gov_density_delta": {
+    "analysis_window_empty_days_closed": 7,
+    "extended_window_empty_days_closed": 37,
+    "documents_added_in_extended_window": 89
+  },
+  "v1_integrity": {
+    "path": "data\\filtered\\all_documents.parquet",
+    "sha256_before": "5b24b8ceccbf47e6ec9e51a6f330dced4e061c7d756b9d1b9e9db115ac9f048e",
+    "sha256_after": "5b24b8ceccbf47e6ec9e51a6f330dced4e061c7d756b9d1b9e9db115ac9f048e",
+    "unchanged": true
+  },
+  "outputs": {
+    "raw_web_parquet": "data\\raw\\news\\nationalbank_web.parquet",
+    "merged_corpus_v2_parquet": "data\\filtered\\all_documents_v2.parquet",
+    "frozen_v1_untouched": "data\\filtered\\all_documents.parquet"
+  }
+}

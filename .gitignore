@@ -1,0 +1,18 @@
+# Секреты и сессии Telegram
+.env
+*.session
+*.session-journal
+
+# Сырые данные с потенциальным PII - не коммитим
+data/raw/
+logs/
+
+# Python
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Локальные бэкапы и снапшоты
+backups/

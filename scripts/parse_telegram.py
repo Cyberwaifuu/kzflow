@@ -1,0 +1,833 @@
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import sys
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import pandas as pd  # noqa: E402
+from loguru import logger  # noqa: E402
+from telethon import TelegramClient  # noqa: E402
+from telethon.errors import FloodWaitError  # noqa: E402
+from telethon.tl.functions.channels import GetFullChannelRequest  # noqa: E402
+from telethon.tl.types import Message  # noqa: E402
+from tqdm.asyncio import tqdm  # noqa: E402
+
+import config as cfg  # noqa: E402
+from utils import (  # noqa: E402
+    hash_user,
+    in_window,
+    load_existing_ids,
+    load_sources,
+    sanitize_handle,
+    save_records,
+    setup_logging,
+)
+
+
+# Выбор каналов
+def build_channel_list(
+    sources: dict[str, Any],
+    which: str,
+    only: str | None,
+    *,
+    include_news: bool = False,
+) -> list[tuple[dict[str, Any], str]]:
+
+    categories: list[str] = []
+    if which in ("gov", "both"):
+        categories.append("government")
+    if which in ("blogger", "both"):
+        categories.append("bloggers")
+
+    chosen: list[tuple[dict[str, Any], str]] = []
+    for category in categories:
+        actor_type = cfg.CATEGORY_TO_ACTOR[category]
+        for channel_cfg in sources["actor_categories"][category]["telegram_channels"]:
+            chosen.append((channel_cfg, actor_type))
+
+    if include_news:
+        mass_section = sources.get("actor_categories", {}).get("mass", {})
+        news_channels = mass_section.get(cfg.MASS_NEWS_SECTION, [])
+        if not news_channels:
+            logger.warning(
+                f"Секция actor_categories.mass.{cfg.MASS_NEWS_SECTION} пуста или "
+                f"отсутствует — новостные каналы не добавлены. / "
+                f"Бөлім бос немесе жоқ — жаңалық арналары қосылмады."
+            )
+        for channel_cfg in news_channels:
+            chosen.append((channel_cfg, cfg.MASS_NEWS_ACTOR))
+
+    if only:
+        only_norm = only.strip().lower().lstrip("@")
+        filtered = [
+            (c, a) for (c, a) in chosen if c["handle"].lower().lstrip("@") == only_norm
+        ]
+        if not filtered:
+            # Handle нет в sources.json - собираем «вручную» (для произвольного теста).
+            # sources.json-да жоқ handle - «қолмен» жинаймыз (еркін тест үшін).
+            logger.warning(f"{only} нет в sources.json — беру как одиночный канал.")
+            filtered = [({"handle": only}, cfg.CATEGORY_TO_ACTOR["government"])]
+        return filtered
+
+    return chosen
+
+
+# Верификация каналов / Арналарды тексеру
+async def verify_channels(client: TelegramClient, handles: list[str]) -> dict[str, dict[str, Any]]:
+    """Проверить существование и доступность каждого handle перед сбором."""
+    results: dict[str, dict[str, Any]] = {}
+
+    for handle in handles:
+        try:
+            entity = await client.get_entity(handle)
+            title = getattr(entity, "title", None) or getattr(entity, "username", None)
+
+            # Число подписчиков доступно только через GetFullChannel.
+            # Жазылушылар саны тек GetFullChannel арқылы қолжетімді.
+            subscribers: int | None = getattr(entity, "participants_count", None)
+            try:
+                full = await client(GetFullChannelRequest(channel=entity))
+                subscribers = getattr(full.full_chat, "participants_count", subscribers)
+            except Exception:
+                pass  # не критично - оставляем то, что есть / маңызды емес
+
+            results[handle] = {
+                "handle": handle,
+                "exists": True,
+                "title": title,
+                "subscribers": subscribers,
+            }
+            logger.info(f"✓ {handle}: «{title}», подписчиков/жазылушылар: {subscribers}")
+
+        except FloodWaitError as exc:
+            # Сервер просит подождать - ждём и пробуем этот handle ещё раз.
+            # Сервер күтуді сұрайды - күтіп, осы handle-ды қайта тексереміз.
+            logger.warning(f"FloodWait {exc.seconds}s на верификации {handle}; ждём / күтеміз…")
+            await asyncio.sleep(exc.seconds + 1)
+            try:
+                entity = await client.get_entity(handle)
+                results[handle] = {
+                    "handle": handle,
+                    "exists": True,
+                    "title": getattr(entity, "title", None),
+                    "subscribers": getattr(entity, "participants_count", None),
+                }
+                logger.info(f"✓ {handle}: подтверждён после ожидания / күтуден кейін расталды")
+            except Exception as exc2:
+                results[handle] = {"handle": handle, "exists": False, "title": None, "subscribers": None}
+                logger.warning(f"✗ {handle}: не найден после ожидания ({type(exc2).__name__}).")
+
+        except Exception as exc:
+            # UsernameNotOccupied, ChannelPrivate, и т. п. - помечаем null, идём дальше.
+            # UsernameNotOccupied, ChannelPrivate т.б. - null деп белгілеп, әрі қарай.
+            results[handle] = {"handle": handle, "exists": False, "title": None, "subscribers": None}
+            logger.warning(f"✗ {handle}: недоступен/жоқ ({type(exc).__name__}: {exc}).")
+
+    return results
+
+
+# Преобразование сообщений в записи
+def _post_to_record(msg: Message, channel: str, actor_type: str) -> dict[str, Any]:
+    """Один пост -> словарь по схеме POST_COLUMNS."""
+    replies_count = msg.replies.replies if msg.replies else 0
+    return {
+        "id": msg.id,
+        "channel": channel,
+        "date": msg.date.isoformat(),        # ISO 8601 с timezone / timezone-мен
+        "text": msg.message,
+        "actor_type": actor_type,
+        "views": getattr(msg, "views", None),
+        "forwards": getattr(msg, "forwards", None),
+        "replies_count": replies_count,
+    }
+
+
+def _comment_to_record(reply: Message, post_id: int, channel: str, salt: str) -> dict[str, Any]:
+    """Один комментарий -> словарь по схеме COMMENT_COLUMNS (с хэшем автора)."""
+    sender = reply.sender  # property: вернёт кэш или None, без запроса / кэш не None
+    username = getattr(sender, "username", None)
+    return {
+        "id": reply.id,
+        "parent_post_id": post_id,
+        "channel": channel,
+        "date": reply.date.isoformat(),
+        "text": reply.message,
+        "actor_type": "mass",
+        "user_hash": hash_user(username, reply.sender_id, salt),
+    }
+
+
+# Отчёт об обходе канала
+def new_walk_report(
+    handle: str,
+    actor_type: str,
+    *,
+    post_limit: int,
+    comment_limit: int,
+) -> dict[str, Any]:
+    """Пустая карточка обхода канала - заполняется по ходу сбора."""
+    return {
+        "handle": handle,
+        "actor_type": actor_type,
+        "post_limit": post_limit,
+        "comment_limit": comment_limit,
+        "window_start": cfg.COLLECTION_START,
+        "window_end": cfg.COLLECTION_END,
+        "posts_collected": 0,
+        "messages_walked": 0,           # всего сообщений пройдено / барлығы аралады
+        "skipped_existing": 0,          # уже собраны ранее / бұрын жиналған
+        "skipped_no_text": 0,           # медиа без текста / мәтінсіз медиа
+        "oldest_date_reached": None,    # докуда дошёл обход / аралау қайда жетті
+        "oldest_post_collected": None,  # дата самого старого собранного поста
+        "days_not_covered": None,       # разрыв до COLLECTION_START в днях
+        "stop_reason": "not_started",
+        "truncated": False,
+        "posts_with_comment_cap_hit": 0,
+        "comments_truncated": False,
+        "error": None,
+    }
+
+
+def _log_walk_outcome(report: dict[str, Any]) -> None:
+    """Громко сообщить, чем закончился обход канала, и досчитать разрыв в днях."""
+    handle = report["handle"]
+    oldest = report["oldest_date_reached"]
+    start_str = f"{cfg.COLLECTION_START:%Y-%m-%d}"
+    oldest_str = f"{oldest:%Y-%m-%d}" if oldest is not None else "—"
+    gap = None if oldest is None else max(0, (oldest - cfg.COLLECTION_START).days)
+    report["days_not_covered"] = gap
+    n_posts = report["posts_collected"]
+    reason = report["stop_reason"]
+
+    if reason == "reached_start":
+        report["truncated"] = False
+        logger.success(
+            f"{handle}: пройдено до начала окна ({n_posts} постов) / "
+            f"терезе басына дейін толық араланды ({n_posts} пост)"
+        )
+        return
+
+    if reason == "limit_exhausted":
+        report["truncated"] = True
+        if gap:
+            logger.warning(
+                f"{handle}: ИСЧЕРПАН ЛИМИТ {report['post_limit']} — дошли только до {oldest_str}, "
+                f"не покрыто {gap} дн. до {start_str}. Данные УСЕЧЕНЫ. / "
+                f"ЛИМИТ ТАУСЫЛДЫ {report['post_limit']}: тек {oldest_str} дейін жеттік, "
+                f"{start_str} дейін {gap} күн қамтылмады. Деректер ҚИЫЛҒАН."
+            )
+        else:
+            logger.warning(
+                f"{handle}: ИСЧЕРПАН ЛИМИТ {report['post_limit']} ровно на границе окна ({start_str}) — "
+                f"бюджет израсходован полностью, полнота НЕ доказана; поднимите --limit-per-channel. / "
+                f"ЛИМИТ {report['post_limit']} дәл терезе шекарасында ТАУСЫЛДЫ — "
+                f"--limit-per-channel мәнін көтеріңіз."
+            )
+        return
+
+    if reason == "channel_exhausted":
+        # Не наш бюджет, а конец истории канала: собрано всё, что есть, но окно
+        # покрыто не целиком - это тоже должно быть видно, а не молча.
+        report["truncated"] = False
+        if oldest is None:
+            logger.warning(
+                f"{handle}: НИ ОДНОГО сообщения не получено (канал пуст, недоступен или "
+                f"handle не тот); собрано 0 постов. / Бірде-бір хабарлама алынбады — "
+                f"арна бос, қолжетімсіз немесе handle қате."
+            )
+        else:
+            logger.warning(
+                f"{handle}: сообщения канала кончились на {oldest_str}, не дойдя до {start_str} "
+                f"(не покрыто {gap} дн.); собрано {n_posts} постов. "
+                f"Причина: история канала короче окна. / "
+                f"Арна хабарламалары {oldest_str} күні бітті — арна тарихы терезеден қысқа."
+            )
+        return
+
+    report["truncated"] = False
+    detail = f" ({report['error']})" if report.get("error") else ""
+    reached = (
+        f"дошли до {oldest_str} (не покрыто {gap} дн. до {start_str})"
+        if oldest is not None
+        else "ни одного сообщения пройти не успели"
+    )
+    logger.warning(
+        f"{handle}: обход прерван, причина: {reason}{detail}; собрано {n_posts} постов, "
+        f"{reached}. / Аралау үзілді ({reason}): {n_posts} пост жиналды."
+    )
+
+
+# Сбор постов / Посттарды жинау
+async def fetch_channel_posts(
+    client: TelegramClient,
+    handle: str,
+    actor_type: str,
+    *,
+    limit: int,
+    skip_ids: set[int],
+    report: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Скачать посты канала в окне дат, новые -> старые, с обработкой FloodWaitError."""
+    posts: list[dict[str, Any]] = []
+    offset_id = 0          # 0 = с самого свежего / ең жаңасынан
+    remaining = limit      # бюджет = число собранных постов / жиналған пост саны
+    reached_start = False  # дошли до начала окна / терезе басына жеттік
+    exhausted = False      # у канала кончились сообщения / арнада хабарлама бітті
+    oldest_seen: datetime | None = None
+
+    with tqdm(total=limit, desc=f"📥 {handle} posts", unit="post", leave=False) as pbar:
+        while remaining > 0 and not reached_start:
+            try:
+                # offset_date=END -> API сразу отдаёт сообщения не новее конца окна.
+                async for msg in client.iter_messages(
+                    handle,
+                    limit=None,
+                    offset_date=cfg.COLLECTION_END,
+                    offset_id=offset_id,
+                ):
+                    offset_id = msg.id          # запоминаем для резюме после FloodWait
+                    report["messages_walked"] += 1
+
+                    # Докуда дошёл обход - фиксируем по любому сообщению, включая
+                    # служебные: это фактическая граница пройденного.
+                    msg_date = getattr(msg, "date", None)
+                    if msg_date is not None and (oldest_seen is None or msg_date < oldest_seen):
+                        oldest_seen = msg_date
+
+                    if not isinstance(msg, Message):
+                        continue
+                    if msg.date < cfg.COLLECTION_START:
+                        reached_start = True    # старее окна - дальше можно не идти
+                        break
+                    if msg.date > cfg.COLLECTION_END:
+                        continue                # подстраховка по верхней границе
+                    if msg.id in skip_ids:
+                        report["skipped_existing"] += 1
+                        continue                # уже скачано ранее - бюджет не тратим
+                    if not (msg.message or "").strip():
+                        report["skipped_no_text"] += 1
+                        continue                # медиа без текста пропускаем / мәтінсіз медиа
+
+                    posts.append(_post_to_record(msg, handle, actor_type))
+                    remaining -= 1              # бюджет тратим только на собранное
+                    pbar.update(1)
+                    if remaining <= 0:
+                        break                   # лимит исчерпан / лимит таусылды
+                else:
+                    # async-for исчерпался сам -> у канала больше нет сообщений.
+                    # async-for өзі таусылды -> арнада хабарлама қалмады.
+                    exhausted = True
+                    break
+                # сюда попадаем при break по reached_start или по исчерпании лимита
+            except FloodWaitError as exc:
+                wait = exc.seconds + 1
+                logger.warning(f"FloodWait {wait}s на {handle} (посты); ждём / күтеміз…")
+                await asyncio.sleep(wait)
+                continue  # повтор с тем же offset_id -> без потерь и дублей
+
+    report["posts_collected"] = len(posts)
+    report["oldest_date_reached"] = oldest_seen
+    report["oldest_post_collected"] = min(
+        (datetime.fromisoformat(p["date"]) for p in posts), default=None
+    )
+    if reached_start:
+        report["stop_reason"] = "reached_start"
+    elif remaining <= 0:
+        report["stop_reason"] = "limit_exhausted"
+    elif exhausted:
+        report["stop_reason"] = "channel_exhausted"
+    else:
+        report["stop_reason"] = "unknown"
+    _log_walk_outcome(report)
+
+    logger.info(
+        f"{handle}: собрано {len(posts)} постов в окне / окне ішінде {len(posts)} пост "
+        f"(пройдено сообщений: {report['messages_walked']}, "
+        f"пропущено уже собранных: {report['skipped_existing']}, "
+        f"без текста: {report['skipped_no_text']})"
+    )
+    return posts
+
+
+# Сбор комментариев
+async def fetch_post_comments(
+    client: TelegramClient,
+    handle: str,
+    post_id: int,
+    *,
+    limit: int,
+    salt: str,
+    skip_ids: set[int],
+) -> tuple[list[dict[str, Any]], bool]:
+    """Скачать до `limit` комментариев под постом (mass-уровень) с фильтром по окну."""
+    comments: list[dict[str, Any]] = []
+    offset_id = 0
+    remaining = limit
+
+    while remaining > 0:
+        try:
+            async for reply in client.iter_messages(
+                handle,
+                reply_to=post_id,    # <- комментарии именно к этому посту
+                limit=remaining,
+                offset_id=offset_id,
+            ):
+                offset_id = reply.id
+                remaining -= 1
+
+                if not isinstance(reply, Message):
+                    continue
+                if not (reply.message or "").strip():
+                    continue
+                if not in_window(reply.date):
+                    continue
+                if reply.id in skip_ids:
+                    continue
+                comments.append(_comment_to_record(reply, post_id, handle, salt))
+            else:
+                break  # все комментарии прочитаны / барлық пікір оқылды
+        except FloodWaitError as exc:
+            wait = exc.seconds + 1
+            logger.warning(f"FloodWait {wait}s на {handle}#{post_id} (комменты); ждём / күтеміз…")
+            await asyncio.sleep(wait)
+            continue
+        except Exception as exc:
+            logger.warning(
+                f"{handle}#{post_id}: сбор комментариев прерван "
+                f"({type(exc).__name__}: {exc}); собрано {len(comments)} — ветка может быть неполной. / "
+                f"Пікірлерді жинау үзілді ({type(exc).__name__}): {len(comments)} жиналды, "
+                f"тармақ толық болмауы мүмкін."
+            )
+            break
+
+    # Бюджет израсходован до нуля -> ветка почти наверняка обрезана лимитом.
+    # Бюджет нөлге дейін жұмсалды -> тармақ шекпен қиылған болуы мүмкін.
+    cap_hit = remaining <= 0
+    if cap_hit:
+        logger.warning(
+            f"{handle}#{post_id}: УПЁРЛИСЬ В ЛИМИТ КОММЕНТАРИЕВ {limit} "
+            f"(в окно попало {len(comments)}) — ветка обсуждения УСЕЧЕНА; "
+            f"поднимите MAX_COMMENTS_PER_POST в config.py. / "
+            f"ПІКІР ШЕГІ {limit} ТАУСЫЛДЫ — талқылау тармағы ҚИЫЛҒАН."
+        )
+    return comments, cap_hit
+
+
+# Обработка одного канала
+async def process_channel(
+    client: TelegramClient,
+    channel_cfg: dict[str, Any],
+    actor_type: str,
+    *,
+    post_limit: int,
+    comment_limit: int,
+    semaphore: asyncio.Semaphore,
+    reports: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Полный цикл по каналу: посты -> комментарии -> запись двух Parquet-файлов."""
+    handle = channel_cfg["handle"]
+    safe = sanitize_handle(handle)
+    report = new_walk_report(
+        handle, actor_type, post_limit=post_limit, comment_limit=comment_limit
+    )
+    reports.append(report)
+
+    # Для mass-каналов (новостные агентства) посты - лишь «родители» комментов:
+    is_news_source = actor_type == cfg.MASS_NEWS_ACTOR
+    post_actor_type = cfg.NEWS_POST_ACTOR if is_news_source else actor_type
+    posts_filename = f"{safe}_news_posts.parquet" if is_news_source else f"{safe}_posts.parquet"
+    posts_path = cfg.TELEGRAM_OUT_DIR / posts_filename
+    comments_path = cfg.TELEGRAM_OUT_DIR / f"{safe}_comments.parquet"
+
+    async with semaphore:
+        try:
+            # Идемпотентность: что уже лежит на диске - не качаем заново.
+            # Идемпоттылық: дискіде барды қайта жүктемейміз.
+            existing_post_ids = load_existing_ids(posts_path)
+            existing_comment_ids = load_existing_ids(comments_path)
+            if existing_post_ids:
+                logger.info(f"{handle}: уже есть {len(existing_post_ids)} постов — пропущу их.")
+
+            # Для новостных каналов посты помечаются news_source (транзит к комментам).
+            # Жаңалық арналары үшін посттар news_source деп белгіленеді (транзит).
+            posts = await fetch_channel_posts(
+                client,
+                handle,
+                post_actor_type,
+                limit=post_limit,
+                skip_ids=existing_post_ids,
+                report=report,
+            )
+
+            # Комментарии тянем только под постами с replies.replies > 0.
+            # Тек replies.replies > 0 болатын посттардың пікірлерін жүктейміз.
+            posts_with_replies = [p for p in posts if (p["replies_count"] or 0) > 0]
+            all_comments: list[dict[str, Any]] = []
+
+            if posts_with_replies:
+                for post in tqdm(
+                    posts_with_replies,
+                    desc=f"💬 {handle} comments",
+                    unit="post",
+                    leave=False,
+                ):
+                    post_comments, cap_hit = await fetch_post_comments(
+                        client,
+                        handle,
+                        post["id"],
+                        limit=comment_limit,
+                        salt=cfg.HASH_SALT,
+                        skip_ids=existing_comment_ids,
+                    )
+                    all_comments.extend(post_comments)
+                    if cap_hit:
+                        report["posts_with_comment_cap_hit"] += 1
+                        report["comments_truncated"] = True
+
+            # Сохраняем атомарно в конце канала (посты и комменты вместе).
+            # Арна соңында атомарлы сақтаймыз (посттар мен пікірлер бірге).
+            df_posts = save_records(posts, posts_path, cfg.POST_COLUMNS)
+            df_comments = save_records(all_comments, comments_path, cfg.COMMENT_COLUMNS)
+
+            posts_label = "news_source-постов" if is_news_source else "постов"
+            logger.success(
+                f"{handle}: всего {len(df_posts)} {posts_label} / {len(df_comments)} комментариев "
+                f"(+{len(posts)} новых постов, +{len(all_comments)} новых комментов)"
+            )
+            return {
+                "handle": handle,
+                "actor_type": actor_type,
+                "is_news_source": is_news_source,
+                "posts_path": posts_path,
+                "comments_path": comments_path,
+                "n_posts": len(df_posts),
+                "n_comments": len(df_comments),
+            }
+
+        except Exception as exc:
+            report["error"] = f"{type(exc).__name__}: {exc}"
+            if report["stop_reason"] in ("not_started", "unknown"):
+                # Обход постов не дошёл до собственного финала - фиксируем причину
+                # здесь, иначе канал молча исчезнет из сводки.
+                report["stop_reason"] = f"error: {type(exc).__name__}"
+                _log_walk_outcome(report)
+            logger.error(f"{handle}: канал упал, пропускаю / арна құлады, өткіземін — {type(exc).__name__}: {exc}")
+            return None
+
+
+# Оркестрация / Оркестрация
+async def run_collection(
+    channels: list[tuple[dict[str, Any], str]],
+    *,
+    post_limit: int,
+    comment_limit: int,
+    skip_verify: bool,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Подключиться к Telegram, верифицировать каналы и собрать их конкурентно."""
+    reports: list[dict[str, Any]] = []
+    if not cfg.HASH_SALT:
+        logger.warning(
+            "HASH_SALT пуст в .env: псевдонимизация ослаблена! "
+            "Задайте длинную случайную строку. / HASH_SALT бос: ұзын кездейсоқ жол қойыңыз."
+        )
+
+    client = TelegramClient(cfg.session_path(), cfg.API_ID, cfg.API_HASH)
+    # Telethon сам ждёт при FloodWait <= порога; выше - бросает, и ловим мы.
+    # Telethon FloodWait <= шектен сам күтеді; одан жоғары - лақтырады, біз ұстаймыз.
+    client.flood_sleep_threshold = cfg.FLOOD_SLEEP_THRESHOLD
+
+    async with client:
+        # --- Верификация / Тексеру ---
+        if not skip_verify:
+            handles = [c["handle"] for c, _ in channels]
+            logger.info(f"Верификация {len(handles)} каналов / {len(handles)} арнаны тексеру…")
+            verification = await verify_channels(client, handles)
+            cfg.VERIFICATION_PATH.parent.mkdir(parents=True, exist_ok=True)
+            with open(cfg.VERIFICATION_PATH, "w", encoding="utf-8") as f:
+                json.dump(verification, f, ensure_ascii=False, indent=2)
+            logger.info(f"Результат верификации → {cfg.VERIFICATION_PATH}")
+
+            # Оставляем только существующие каналы / Тек бар арналарды қалдырамыз.
+            channels = [
+                (c, a) for (c, a) in channels if verification.get(c["handle"], {}).get("exists")
+            ]
+            if not channels:
+                logger.error("Ни один канал не подтверждён: нечего собирать / расталған арна жоқ.")
+                return [], reports
+
+        # --- Конкурентный сбор (<= MAX_CONCURRENT_CHANNELS) ---
+        semaphore = asyncio.Semaphore(cfg.MAX_CONCURRENT_CHANNELS)
+        tasks = [
+            process_channel(
+                client,
+                channel_cfg,
+                actor_type,
+                post_limit=post_limit,
+                comment_limit=comment_limit,
+                semaphore=semaphore,
+                reports=reports,
+            )
+            for channel_cfg, actor_type in channels
+        ]
+        # return_exceptions=True - падение одной задачи не отменяет остальные.
+        # return_exceptions=True - бір тапсырманың құлауы қалғанын тоқтатпайды.
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+
+    # Отфильтровываем None и исключения / None мен қателерді сүзіп тастаймыз.
+    return [r for r in results if isinstance(r, dict)], reports
+
+
+def _json_default(value: Any) -> str:
+    """Сериализация datetime в ISO 8601 для JSON-сводки (как в записях постов)."""
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return str(value)
+
+
+def summarize_truncation(
+    reports: list[dict[str, Any]],
+    *,
+    out_path: Path | None = None,
+) -> Path | None:
+    """Итог по усечению за прогон: блок в лог + logs/truncation_summary_<дата>.json."""
+    if not reports:
+        logger.info("Сводка об усечении: каналы не обходились / арналар араланбады.")
+        return None
+
+    truncated = [r for r in reports if r["truncated"]]
+    comment_capped = [r for r in reports if r["comments_truncated"]]
+    failed = [r for r in reports if r.get("error")]
+    short_history = [r for r in reports if r["stop_reason"] == "channel_exhausted"]
+    stale = [r for r in reports if r["stop_reason"] in ("not_started", "unknown")]
+    # Полноту доказывает только reached_start. Всё остальное - лимит, конец истории
+    incomplete = [r for r in reports if r["stop_reason"] != "reached_start"]
+
+    logger.info("=" * 78)
+    logger.info(
+        f"СВОДКА ОБ УСЕЧЕНИИ / ҚИЫЛУ ЖИЫНТЫҒЫ — каналов: {len(reports)}, "
+        f"окно {cfg.COLLECTION_START:%Y-%m-%d} … {cfg.COLLECTION_END:%Y-%m-%d}"
+    )
+
+    if not incomplete and not comment_capped:
+        logger.success(
+            f"УСЕЧЕНИЯ НЕТ: все {len(reports)} каналов пройдены до начала окна "
+            f"{cfg.COLLECTION_START:%Y-%m-%d}. / ҚИЫЛУ ЖОҚ: барлық {len(reports)} арна "
+            f"терезе басына дейін толық араланды."
+        )
+    else:
+        if incomplete:
+            logger.warning(
+                f"ПОЛНОТА НЕ ПОДТВЕРЖДЕНА: {len(incomplete)} из {len(reports)} каналов не дошли "
+                f"до начала окна {cfg.COLLECTION_START:%Y-%m-%d}. / ТОЛЫҚТЫҒЫ РАСТАЛМАДЫ: "
+                f"{len(reports)} арнаның {len(incomplete)}-і терезе басына жеткен жоқ."
+            )
+        if truncated:
+            logger.warning(
+                f"УСЕЧЕНО ЛИМИТОМ ПОСТОВ / пост шегімен ҚИЫЛҒАН: {len(truncated)} из {len(reports)}"
+            )
+            for r in sorted(truncated, key=lambda x: -(x["days_not_covered"] or 0)):
+                oldest = r["oldest_date_reached"]
+                oldest_str = f"{oldest:%Y-%m-%d}" if oldest is not None else "—"
+                logger.warning(
+                    f"  • {r['handle']:<24} лимит {r['post_limit']}, собрано {r['posts_collected']}, "
+                    f"дошли до {oldest_str}, не покрыто {r['days_not_covered']} дн."
+                )
+        if short_history:
+            # Не наш лимит, но окно всё равно не закрыто - молчать об этом нельзя.
+            # Біздің шек емес, бірақ терезе бәрібір жабылмаған.
+            logger.warning(
+                f"НЕ ДОШЛИ ДО НАЧАЛА ОКНА ({len(short_history)} из {len(reports)}), лимит ни при чём: "
+                f"кончилась история канала или канал пуст / "
+                f"арна тарихы бітті немесе арна бос"
+            )
+            for r in sorted(short_history, key=lambda x: -(x["days_not_covered"] or 0)):
+                oldest = r["oldest_date_reached"]
+                oldest_str = f"{oldest:%Y-%m-%d}" if oldest is not None else "—"
+                gap = r["days_not_covered"]
+                logger.warning(
+                    f"  • {r['handle']:<24} собрано {r['posts_collected']}, дошли до {oldest_str}, "
+                    f"не покрыто {gap if gap is not None else '?'} дн."
+                )
+        if comment_capped:
+            logger.warning(
+                f"УСЕЧЕНЫ ВЕТКИ КОММЕНТАРИЕВ / пікір тармақтары ҚИЫЛҒАН: {len(comment_capped)} каналов"
+            )
+            for r in sorted(comment_capped, key=lambda x: -x["posts_with_comment_cap_hit"]):
+                logger.warning(
+                    f"  • {r['handle']:<24} постов с упором в лимит {r['comment_limit']}: "
+                    f"{r['posts_with_comment_cap_hit']}"
+                )
+        if failed:
+            logger.warning(f"КАНАЛЫ С ОШИБКОЙ / қатемен аяқталған арналар: {len(failed)}")
+            for r in failed:
+                logger.warning(f"  • {r['handle']:<24} {r['error']}")
+        if stale:
+            # Обход не дошёл до собственного финала (прерван снаружи) - состояние
+            # неизвестно, и выдавать его за полноту нельзя.
+            logger.warning(
+                f"ОБХОД НЕ ЗАВЕРШЁН (прерван извне), состояние неизвестно / аралау аяқталмады: "
+                f"{', '.join(r['handle'] for r in stale)}"
+            )
+        if not truncated and not comment_capped:
+            logger.info(
+                "Лимиты постов и комментариев нигде не исчерпаны / "
+                "пост және пікір шектері еш жерде таусылмады."
+            )
+
+    out_path = out_path or (cfg.LOGS_DIR / f"truncation_summary_{datetime.now():%Y-%m-%d}.json")
+    payload = {
+        "generated_at": datetime.now().isoformat(),
+        "window_start": cfg.COLLECTION_START,
+        "window_end": cfg.COLLECTION_END,
+        "channels_total": len(reports),
+        "channels_truncated_by_post_limit": len(truncated),
+        "channels_with_comment_cap_hit": len(comment_capped),
+        "channels_failed": len(failed),
+        "channels_not_reaching_window_start": len(incomplete),
+        "any_truncation": bool(truncated or comment_capped),
+        # Полнота окна подтверждается только тем, что каждый канал дошёл до его начала.
+        # Терезенің толықтығын әр арнаның басына жетуі ғана растайды.
+        "all_channels_reached_window_start": not incomplete,
+        "channels": reports,
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False, indent=2, default=_json_default)
+    logger.info(f"Сводка об усечении → {out_path}")
+    logger.info("=" * 78)
+    return out_path
+
+
+def show_heads(results: list[dict[str, Any]]) -> None:
+    """Вывести head() собранных Parquet для визуальной проверки (через логгер)."""
+    for res in results:
+        for kind, path in (("POSTS", res["posts_path"]), ("COMMENTS", res["comments_path"])):
+            try:
+                df = pd.read_parquet(path)
+                preview = df.head().to_string(max_colwidth=60)
+                logger.info(f"\n=== {res['handle']} {kind} ({len(df)} строк) — {path.name} ===\n{preview}\n")
+            except Exception as exc:
+                logger.warning(f"Не смог показать {path}: {exc}")
+
+
+# CLI
+def parse_args() -> argparse.Namespace:
+    """Разбор аргументов командной строки. / Командалық жол аргументтерін талдау."""
+    parser = argparse.ArgumentParser(
+        description="Telegram-парсер корпуса экономического дискурса РК (Telethon).",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Показать план сбора без подключения к Telegram / қосылмай тек жоспарды көрсету.",
+    )
+    parser.add_argument(
+        "--channels",
+        choices=["gov", "blogger", "both"],
+        default="both",
+        help="Какие категории собирать / қай категорияларды жинау (default: both).",
+    )
+    parser.add_argument(
+        "--limit-per-channel",
+        type=int,
+        default=cfg.DEFAULT_POST_LIMIT,
+        help=f"Потолок постов на канал / арнадағы пост шегі (default: {cfg.DEFAULT_POST_LIMIT}).",
+    )
+    parser.add_argument(
+        "--channel",
+        "--only",
+        dest="only",
+        default=None,
+        help="Собрать только один handle, напр. @KZgovernment (для теста) / бір ғана handle.",
+    )
+    parser.add_argument(
+        "--skip-verify",
+        action="store_true",
+        help="Пропустить шаг верификации каналов / тексеру қадамын өткізу.",
+    )
+    parser.add_argument(
+        "--include-news",
+        action="store_true",
+        help=(
+            "Также собирать высокоохватные новостные каналы (mass) РАДИ КОММЕНТАРИЕВ; "
+            "их посты пишутся отдельно как news_source и НЕ смешиваются с S_bloggers. "
+            "/ Жаңалық арналарын да жинау (пікірлер үшін). Default: off."
+        ),
+    )
+    return parser.parse_args()
+
+
+def main() -> None:
+    """Точка входа. / Кіру нүктесі."""
+    setup_logging()
+    args = parse_args()
+
+    sources = load_sources()
+    channels = build_channel_list(
+        sources, args.channels, args.only, include_news=args.include_news
+    )
+
+    logger.info(
+        f"Окно сбора / Жинау терезесі: "
+        f"{cfg.COLLECTION_START:%Y-%m-%d} … {cfg.COLLECTION_END:%Y-%m-%d}"
+    )
+    logger.info(
+        f"К сбору запланировано каналов / жоспарланған арналар: {len(channels)} "
+        f"(категории: {args.channels}, новостные/жаңалықтар: {args.include_news}, "
+        f"лимит/канал: {args.limit_per_channel})"
+    )
+    for channel_cfg, actor_type in channels:
+        if actor_type == cfg.MASS_NEWS_ACTOR:
+            # Новостной канал: комментарии=mass, посты пишутся отдельно как news_source.
+            # Жаңалық арнасы: пікірлер=mass, посттар бөлек news_source ретінде.
+            logger.info(
+                f"  • {channel_cfg['handle']:<22} → actor_type={actor_type} "
+                f"(комментарии=mass; посты → {cfg.NEWS_POST_ACTOR}, отдельный файл)"
+            )
+        else:
+            logger.info(f"  • {channel_cfg['handle']:<22} → actor_type={actor_type}")
+
+    # --- DRY-RUN: ничего не качаем, только показываем план ---
+    if args.dry_run:
+        logger.info("DRY-RUN: подключения к Telegram нет, файлы не пишутся / қосылым жоқ.")
+        return
+
+    if not cfg.credentials_present():
+        logger.error(
+            f"Заданы не все ключи. Создайте .env c {cfg.ENV_API_ID} и {cfg.ENV_API_HASH} "
+            f"(получить на https://my.telegram.org). / .env файлын толтырыңыз."
+        )
+        return
+
+    results, reports = asyncio.run(
+        run_collection(
+            channels,
+            post_limit=args.limit_per_channel,
+            comment_limit=cfg.MAX_COMMENTS_PER_POST,
+            skip_verify=args.skip_verify,
+        )
+    )
+
+    if results:
+        total_posts = sum(r["n_posts"] for r in results)
+        total_comments = sum(r["n_comments"] for r in results)
+        logger.success(
+            f"Готово / Дайын: {len(results)} каналов, "
+            f"{total_posts} постов, {total_comments} комментариев."
+        )
+        show_heads(results)
+    else:
+        logger.warning("Ничего не собрано / Ештеңе жиналмады.")
+
+    # Сводка - последней, чтобы её было видно в хвосте лога / соңында шығарамыз.
+    summarize_truncation(reports)
+
+
+if __name__ == "__main__":
+    main()

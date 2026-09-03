@@ -1,0 +1,452 @@
+from __future__ import annotations
+
+import sys
+import time
+from datetime import datetime
+from pathlib import Path
+
+import streamlit as st
+from loguru import logger
+
+# Импортируем helpers устойчиво к cwd: streamlit запускает файл напрямую,
+# поэтому добавляем папку scripts/ в путь, как в остальных модулях проекта.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import annotation_helpers as H  # noqa: E402
+
+st.set_page_config(page_title="Разметка тональности", page_icon="📝", layout="wide")
+
+# Опциональные hot-keys (бонус, не требование)
+# streamlit-shortcuts капризен и зависит от версии. Поэтому: импорт в try, а сам
+# JS-инжект включается только по галочке в сайдбаре. Базовый путь - мышь.
+try:
+    from streamlit_shortcuts import add_keyboard_shortcuts  # type: ignore
+    _SHORTCUTS_AVAILABLE = True
+except Exception:  # noqa: BLE001 - любой сбой импорта = просто нет hot-keys
+    _SHORTCUTS_AVAILABLE = False
+
+# Подписи кнопок тональности (используются и для hot-keys по тексту кнопки).
+SENT_LABELS = {1: "⊕ Позитив (+1)", 0: "○ Нейтрал (0)", -1: "⊖ Негатив (−1)"}
+SAVE_LABEL = "Сохранить и далее →"
+
+
+# Инициализация сессии / Сессияны баптау
+def init_session() -> None:
+    """Один раз на сессию: читаем parquet, ставим точку возобновления, таймеры."""
+    if "df" in st.session_state:
+        return
+    now = datetime.now()
+    st.session_state.session_ts = now.strftime("%Y%m%d_%H%M%S")
+    st.session_state.session_date = now.strftime("%Y-%m-%d")
+    H.setup_logging(st.session_state.session_date)
+
+    df = H.load_dataframe()
+    st.session_state.df = df
+    st.session_state.order = list(range(len(df)))          # порядок обхода (фильтры меняют)
+    st.session_state.filter_name = "все"
+
+    start = H.first_unlabeled_pos(df)
+    st.session_state.ptr = start if start is not None else len(df) - 1
+    st.session_state.loaded_pos = -1                       # форсируем загрузку строки в модель
+
+    st.session_state.session_backup_done = False
+    st.session_state.session_labeled_ids = set()           # размечено в этой сессии (по doc_id)
+    st.session_state.time_samples = []                     # секунды на документ (первый проход)
+    st.session_state.doc_start_time = time.time()
+    st.session_state.annotator = H.DEFAULT_ANNOTATOR
+    st.session_state.flash = None                          # (level, message)
+
+    logger.info(
+        "Сессия запущена: {} строк, размечено {}, старт с позиции {}",
+        len(df), H.count_labeled(df), st.session_state.ptr,
+    )
+
+
+def current_abs_pos() -> int:
+    """Абсолютная позиция текущего документа в df (через order/ptr)."""
+    return st.session_state.order[st.session_state.ptr]
+
+
+# Загрузка значений строки в «модель» виджетов
+def load_row_into_model(row) -> None:
+    """Кладёт сохранённые значения документа в session_state до отрисовки виджетов."""
+    st.session_state.w_sentiment = H.to_int_or_none(row["label_sentiment"])
+    st.session_state.w_topics = H.parse_topics(row["label_topic"])
+    st.session_state.w_confidence = H.to_int_or_none(row["label_confidence"])
+    st.session_state.w_notes = "" if H.is_missing(row["notes"]) else str(row["notes"])
+
+    assigned_confirm = H.normalize_assigned_actor(row["actor_type"])
+    confirmed = row["label_actor_confirmed"]
+    if H.is_missing(confirmed):
+        st.session_state.w_actor_ok = None
+        st.session_state.w_actor_fix = None
+    else:
+        confirmed = str(confirmed)
+        if confirmed == assigned_confirm:
+            st.session_state.w_actor_ok = "Да"
+            st.session_state.w_actor_fix = None
+        else:
+            st.session_state.w_actor_ok = "Нет"
+            st.session_state.w_actor_fix = confirmed
+
+
+# Колбэки выбора
+def _set_choice(state_key: str, value) -> None:
+    """on_click-колбэк одиночного выбора. Колбэк выполняется до тела скрипта,"""
+    st.session_state[state_key] = value
+
+
+# Навигация / Навигация
+def advance() -> None:
+    """Перейти к следующему документу в наборе (в конце - остаёмся на месте;"""
+    if st.session_state.ptr < len(st.session_state.order) - 1:
+        st.session_state.ptr += 1
+
+
+def go_back() -> None:
+    if st.session_state.ptr > 0:
+        st.session_state.ptr -= 1
+
+
+def validate() -> list[str]:
+    """Проверка обязательных полей перед сохранением. Возвращает список проблем."""
+    problems: list[str] = []
+    topics = st.session_state.w_topics or []
+    if st.session_state.w_sentiment is None:
+        problems.append("выберите ТОНАЛЬНОСТЬ (+1 / 0 / −1)")
+    if not topics:
+        problems.append("выберите хотя бы одну ТЕМУ")
+    if st.session_state.w_confidence is None:
+        problems.append("выберите УВЕРЕННОСТЬ (1 / 2 / 3)")
+    if st.session_state.w_actor_ok is None:
+        problems.append("ответьте, верен ли ACTOR-TYPE")
+    if st.session_state.w_actor_ok == "Нет" and not st.session_state.w_actor_fix:
+        problems.append("укажите правильный actor (gov / blogger / mass)")
+    # off_topic - не экономика: единственная тема и тональность Нейтрал(0),
+    # чтобы downstream исключал её по теме, а живая статистика тона не плыла.
+    if "off_topic" in topics:
+        if len(topics) > 1:
+            problems.append("off_topic не комбинируется с другими темами")
+        if st.session_state.w_sentiment not in (None, 0):
+            problems.append("для off_topic тональность должна быть Нейтрал (0)")
+    return problems
+
+
+def ensure_backup() -> None:
+    """Один раз за сессию - резервная копия перед первой записью."""
+    if not st.session_state.session_backup_done:
+        H.make_session_backup(st.session_state.session_ts)
+        st.session_state.session_backup_done = True
+
+
+def _record_session_progress(doc_id) -> None:
+    """Счётчик «в этой сессии» и среднее время - по первому сохранению документа
+    (повторное сохранение через «Назад» не искажает среднее время)."""
+    if doc_id in st.session_state.session_labeled_ids:
+        return
+    st.session_state.session_labeled_ids.add(doc_id)
+    dt = time.time() - st.session_state.doc_start_time
+    if 0 < dt < 3600:
+        st.session_state.time_samples.append(dt)
+
+
+def save_and_next() -> None:
+    """on_click: валидирует, пишет строку, атомарно сохраняет всю таблицу, идёт
+    дальше. При ошибке валидации - flash и остаёмся на документе (ввод цел)."""
+    problems = validate()
+    if problems:
+        st.session_state.flash = ("error", "Нельзя сохранить: " + "; ".join(problems) + ".")
+        return
+
+    abs_pos = current_abs_pos()
+    df = st.session_state.df
+    row = df.iloc[abs_pos]
+
+    assigned_confirm = H.normalize_assigned_actor(row["actor_type"])
+    if st.session_state.w_actor_ok == "Да":
+        confirmed = assigned_confirm
+    else:
+        confirmed = st.session_state.w_actor_fix
+
+    notes = (st.session_state.w_notes or "").strip()
+    # Конфликт-обнаружение: разметчик сменил actor -> автопометка в notes.
+    if confirmed != assigned_confirm:
+        tag = f"[actor изменён: {row['actor_type']}→{confirmed}]"
+        if tag not in notes:
+            notes = (notes + " " + tag).strip()
+
+    ensure_backup()
+    now_iso = datetime.now().isoformat(timespec="seconds")
+    df.at[abs_pos, "label_sentiment"] = int(st.session_state.w_sentiment)
+    df.at[abs_pos, "label_topic"] = H.dump_topics(st.session_state.w_topics)
+    df.at[abs_pos, "label_confidence"] = int(st.session_state.w_confidence)
+    df.at[abs_pos, "label_actor_confirmed"] = confirmed
+    df.at[abs_pos, "labeled_by"] = st.session_state.annotator
+    df.at[abs_pos, "labeled_at"] = now_iso
+    df.at[abs_pos, "notes"] = notes
+    H.atomic_save(df)
+
+    _record_session_progress(row["doc_id"])
+    logger.info(
+        "Сохранён doc_id={} sentiment={} topics={} conf={} actor={}",
+        row["doc_id"], st.session_state.w_sentiment, st.session_state.w_topics,
+        st.session_state.w_confidence, confirmed,
+    )
+    st.session_state.flash = ("success", f"Сохранено (doc_id={row['doc_id']}).")
+    advance()
+
+
+def skip_doc() -> None:
+    """
+    on_click «Пропустить»: помечает skip в notes, sentiment остаётся None (чтобы
+    вернуться позже), сохраняет и идёт дальше. Валидация не требуется.
+    """
+    abs_pos = current_abs_pos()
+    df = st.session_state.df
+    row = df.iloc[abs_pos]
+    ensure_backup()
+    now_iso = datetime.now().isoformat(timespec="seconds")
+    notes = (st.session_state.w_notes or "").strip()
+    if "[ПРОПУЩЕН" not in notes:
+        notes = (notes + f" [ПРОПУЩЕН {now_iso}]").strip()
+    df.at[abs_pos, "notes"] = notes
+    H.atomic_save(df)
+    logger.info("Пропущен doc_id={}", row["doc_id"])
+    st.session_state.flash = ("info", f"Пропущено (doc_id={row['doc_id']}). Вернётесь позже.")
+    advance()
+
+
+# Фильтры
+def set_filter(name: str) -> None:
+    """on_click: меняет набор обхода (order) и сбрасывает указатель."""
+    df = st.session_state.df
+    if name == "unlabeled":
+        flags = df["label_sentiment"].map(H.is_missing).tolist()
+        order = [i for i, m in enumerate(flags) if m]
+    elif name == "low_conf":
+        order = [i for i, c in enumerate(df["label_confidence"]) if H.to_int_or_none(c) == 1]
+    elif name.startswith("stratum:"):
+        target = name.split(":", 1)[1]
+        order = [i for i, s in enumerate(df["stratum_id"].astype(str)) if s == target]
+    else:  # "все"
+        order = list(range(len(df)))
+    st.session_state.order = order
+    st.session_state.filter_name = (
+        f"стратум {name.split(':', 1)[1]}" if name.startswith("stratum:") else name
+    )
+    st.session_state.ptr = 0
+    st.session_state.loaded_pos = -1
+
+
+def set_filter_from_stratum() -> None:
+    """on_click для кнопки фильтра по выбранному стратуму."""
+    chosen = st.session_state.get("stratum_select", "—")
+    if chosen and chosen != "—":
+        set_filter(f"stratum:{chosen}")
+
+
+# Группа кнопок одиночного выбора
+def choice_buttons(state_key: str, options: list, labels: dict) -> None:
+    """Кнопки одиночного выбора вместо st.radio. Так надёжнее: «нет выбора по"""
+    cur = st.session_state.get(state_key)
+    cols = st.columns(len(options))
+    for col, opt in zip(cols, options):
+        col.button(
+            labels[opt],
+            key=f"btn_{state_key}_{opt}",
+            type=("primary" if cur == opt else "secondary"),
+            use_container_width=True,
+            on_click=_set_choice,
+            args=(state_key, opt),
+        )
+
+
+# Сайдбар: статистика и фильтры
+def render_sidebar() -> None:
+    df = st.session_state.df
+    stats = H.compute_stats(df)
+    with st.sidebar:
+        st.header("Сессия")
+        st.metric("Размечено в этой сессии", len(st.session_state.session_labeled_ids))
+        c1, c2 = st.columns(2)
+        c1.metric("Всего размечено", stats["labeled"])
+        c2.metric("Осталось", stats["remaining"])
+
+        samples = st.session_state.time_samples
+        if samples:
+            avg = sum(samples) / len(samples)
+            st.metric("Среднее время / документ", f"{avg:.0f} сек")
+        else:
+            st.caption("Среднее время появится после первого сохранения в сессии.")
+
+        st.subheader("Распределение тональности")
+        d = stats["sentiment_dist"]
+        st.write(f"⊕ +1: **{d[1]}**  ·  ○ 0: **{d[0]}**  ·  ⊖ −1: **{d[-1]}**")
+        st.caption("(off_topic не учитывается — исключается downstream по теме)")
+        st.caption(f"confidence = 1 (на повторный проход): **{stats['low_confidence']}**")
+
+        st.divider()
+        st.subheader("Фильтр набора")
+        st.caption(f"Текущий: «{st.session_state.filter_name}» — {len(st.session_state.order)} док.")
+        st.button("Все документы", use_container_width=True,
+                  on_click=set_filter, args=("все",))
+        st.button("Только неразмеченные", use_container_width=True,
+                  on_click=set_filter, args=("unlabeled",))
+        st.button("Только confidence = 1", use_container_width=True,
+                  on_click=set_filter, args=("low_conf",))
+        strata = sorted(df["stratum_id"].astype(str).unique().tolist())
+        st.selectbox("По стратуму", ["—"] + strata, key="stratum_select")
+        st.button("Показать стратум", use_container_width=True,
+                  on_click=set_filter_from_stratum)
+
+        st.divider()
+        st.text_input("Разметчик (labeled_by)", key="annotator")
+
+        st.divider()
+        st.subheader("Hot-keys (β)")
+        if _SHORTCUTS_AVAILABLE:
+            st.checkbox(
+                "Включить 1/2/3 + Enter", key="use_hotkeys",
+                help="1=Позитив, 2=Нейтрал, 3=Негатив, Enter=Сохранить. Бета — если мешает, выключите.",
+            )
+        else:
+            st.session_state.use_hotkeys = False
+            st.caption("streamlit-shortcuts не установлен — работаем мышью. "
+                       "Установить: pip install streamlit-shortcuts")
+
+
+# Основной экран документа
+def render_document() -> None:
+    df = st.session_state.df
+    total = len(df)
+    order = st.session_state.order
+
+    # Пустой набор под фильтр.
+    if not order:
+        st.warning("Под текущий фильтр нет документов. Сбросьте фильтр в сайдбаре.")
+        st.button("← Вернуть «Все документы»", on_click=set_filter, args=("все",))
+        st.stop()
+
+    # Защита указателя от выхода за границы (на случай смены набора).
+    st.session_state.ptr = max(0, min(st.session_state.ptr, len(order) - 1))
+    abs_pos = current_abs_pos()
+
+    # Смена документа -> загрузить его значения в модель и перезапустить таймер.
+    if st.session_state.loaded_pos != abs_pos:
+        load_row_into_model(df.iloc[abs_pos])
+        st.session_state.loaded_pos = abs_pos
+        st.session_state.doc_start_time = time.time()
+
+    row = df.iloc[abs_pos]
+    labeled = H.count_labeled(df)
+
+    # --- Прогресс ---
+    st.progress(labeled / total if total else 0.0)
+    at_last = st.session_state.ptr >= len(order) - 1
+    st.markdown(
+        f"**Размечено: {labeled} / {total}** &nbsp;·&nbsp; осталось {total - labeled} "
+        f"&nbsp;·&nbsp; позиция {st.session_state.ptr + 1} из {len(order)} "
+        f"в наборе «{st.session_state.filter_name}»"
+    )
+
+    # --- Flash-сообщение прошлого действия (не затирается концом набора) ---
+    flash = st.session_state.flash
+    if flash:
+        level, msg = flash
+        getattr(st, level if level in ("success", "error", "info", "warning") else "info")(msg)
+        st.session_state.flash = None
+    if at_last:
+        st.caption("⟂ Это последний документ в текущем наборе.")
+
+    st.divider()
+    left, right = st.columns([3, 2], gap="large")
+
+    # --- Левая колонка: метаданные + текст ---
+    with left:
+        lang = str(row["language"])
+        st.markdown(
+            f"**doc_id:** `{row['doc_id']}`  \n"
+            f"**Источник / канал:** `{row['channel_or_portal']}`  \n"
+            f"**Дата:** {str(row['date'])[:10]}  \n"
+            f"**Длина:** {int(row['word_count'])} слов / {int(row['char_length'])} симв.  \n"
+            f"**Actor-type (присвоено):** `{row['actor_type']}`  \n"
+            f"**Язык (авто):** `{lang}` — *автоопределение, может ошибаться*  \n"
+            f"**Стратум:** `{row['stratum_id']}`"
+        )
+        st.markdown("**ТЕКСТ:**")
+        # Прокручиваемый контейнер фиксированной высоты - длинные тексты (до
+        # ~280 слов) не обрезаются, а пролистываются.
+        with st.container(height=320, border=True):
+            st.markdown(str(row["text"]).replace("\n", "  \n"))
+
+    # --- Правая колонка: разметка ---
+    with right:
+        # Тональность - кнопки (обязательно). Подсказок тона нет.
+        st.markdown("**ТОНАЛЬНОСТЬ** (обязательно)")
+        choice_buttons("w_sentiment", [1, 0, -1], SENT_LABELS)
+
+        # Тема - мульти-выбор. Keyed: состояние держит сам виджет (надёжно),
+        # значение для документа кладётся в session_state до отрисовки.
+        st.multiselect(
+            "ТЕМА (обязательно ≥ 1; можно несколько)",
+            options=H.TOPICS,
+            key="w_topics",
+            format_func=lambda t: H.TOPIC_LABELS_RU.get(t, t),
+        )
+
+        # Уверенность - кнопки (обязательно).
+        st.markdown("**УВЕРЕННОСТЬ** (обязательно)")
+        choice_buttons("w_confidence", [1, 2, 3],
+                       {1: "1 — low", 2: "2 — med", 3: "3 — high"})
+
+        # ACTOR-TYPE верный? - кнопки Да/Нет; при «Нет» - выбор правильного.
+        assigned_confirm = H.normalize_assigned_actor(row["actor_type"])
+        st.markdown(
+            f"**ACTOR-TYPE верный?** (присвоено: `{row['actor_type']}` → `{assigned_confirm}`)"
+        )
+        choice_buttons("w_actor_ok", ["Да", "Нет"], {"Да": "✓ Да", "Нет": "✗ Нет"})
+        if st.session_state.w_actor_ok == "Нет":
+            st.caption("Правильный actor:")
+            choice_buttons("w_actor_fix", H.ACTOR_CONFIRM_OPTIONS,
+                           {"gov": "gov", "blogger": "blogger", "mass": "mass"})
+        else:
+            # «Да»/нет ответа -> правильный actor совпадает с присвоенным.
+            st.session_state.w_actor_fix = None
+
+        # Примечания - keyed textarea. Принимает кириллицу и казахские буквы.
+        st.text_area(
+            "ПРИМЕЧАНИЯ (опционально)",
+            key="w_notes",
+            height=90,
+            help="Кириллица и казахские буквы (ә ғ қ ң ө ұ ү і һ) поддерживаются.",
+        )
+
+    # --- Кнопки навигации (on_click - без st.rerun) ---
+    st.divider()
+    b1, b2, b3 = st.columns([1, 2, 1])
+    b1.button("← Назад", key="nav_back", use_container_width=True,
+              disabled=st.session_state.ptr == 0, on_click=go_back)
+    b2.button(SAVE_LABEL, key="nav_save", type="primary",
+              use_container_width=True, on_click=save_and_next)
+    b3.button("Пропустить", key="nav_skip", use_container_width=True, on_click=skip_doc)
+
+    # Опциональные hot-keys: связываем клавиши с кнопками по тексту.
+    if st.session_state.get("use_hotkeys") and _SHORTCUTS_AVAILABLE:
+        try:
+            add_keyboard_shortcuts({
+                "1": SENT_LABELS[1],
+                "2": SENT_LABELS[0],
+                "3": SENT_LABELS[-1],
+                "Enter": SAVE_LABEL,
+            })
+        except Exception:  # noqa: BLE001 - hot-keys необязательны, рендер не ломаем
+            pass
+
+
+def main() -> None:
+    init_session()
+    st.title("Ручная разметка тональности")
+    render_sidebar()
+    render_document()
+
+
+main()
