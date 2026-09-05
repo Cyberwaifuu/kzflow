@@ -1,0 +1,234 @@
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+import sys
+import tempfile
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+
+import pandas as pd  # noqa: E402
+import pyarrow.parquet as pq  # noqa: E402
+from loguru import logger  # noqa: E402
+
+import annotation_helpers as ah  # noqa: E402
+
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8")
+    except (AttributeError, ValueError):
+        pass
+
+OUT_DIR = (
+    Path(sys.argv[1]).resolve()
+    if len(sys.argv) > 1
+    else Path(tempfile.mkdtemp(prefix="annotation_schema_"))
+)
+
+CAPTURED: list[tuple[str, str]] = []
+FAILURES: list[str] = []
+
+
+def _setup() -> None:
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    CAPTURED.clear()
+    FAILURES.clear()
+    logger.remove()
+    logger.add(
+        lambda m: CAPTURED.append((m.record["level"].name, m.record["message"])),
+        level="DEBUG",
+    )
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        FAILURES.append(label)
+    print(f"  [{'PASS' if condition else 'FAIL'}] {label}")
+
+
+def schema_of(path: Path) -> list[tuple[str, str]]:
+    s = pq.read_schema(path)
+    return [(n, str(s.field(n).type)) for n in s.names]
+
+
+def make_file(path: Path, *, labeled: bool) -> None:
+    """Файл в том же виде, в каком его создаёт сэмплер и ведёт интерфейс:"""
+    rows = []
+    for i in range(6):
+        rows.append({
+            "doc_id": f"tgpost_@a:{i}",
+            "actor_type": "mass",
+            "language": "ru",
+            "date": "2026-03-01T10:00:00+00:00",
+            "text": f"текст документа номер {i}",
+            "char_length": 20,
+            "word_count": 4,
+            "label_sentiment": (0 if labeled else None),
+            "label_topic": ('["inflation"]' if labeled else None),
+            "label_actor_confirmed": ("mass" if labeled else None),
+            "labeled_by": ("sabina" if labeled else None),
+            "labeled_at": ("2026-06-07T01:56:44" if labeled else None),
+            "label_confidence": (3 if labeled else None),
+            "notes": ("—" if labeled else None),
+        })
+    df = pd.DataFrame(rows)
+    if labeled:
+        for col in ("label_sentiment", "label_confidence"):
+            df[col] = df[col].astype("int64")
+    df.to_parquet(path, index=False)
+
+
+def labeling_session(path: Path, row: int, sentiment: int) -> None:
+    """Штатный путь интерфейса: прочитать, проставить метку, сохранить."""
+    df = ah.load_dataframe(path)
+    df.loc[row, "label_sentiment"] = sentiment
+    df.loc[row, "labeled_by"] = "sabina"
+    df.loc[row, "labeled_at"] = "2026-09-04T12:00:00"
+    ah.atomic_save(df, path)
+
+
+def e1_e2_session_keeps_schema() -> None:
+    print("\nE1/E2. Сессия разметки не меняет схему Arrow (находка 36)")
+    path = OUT_DIR / "labeled.parquet"
+    make_file(path, labeled=True)
+    before = schema_of(path)
+    before_df = pd.read_parquet(path)
+    str_cols = [n for n, t in before if t == "large_string"]
+    check(len(str_cols) >= 7, f"в исходном файле {len(str_cols)} колонок large_string")
+
+    labeling_session(path, row=2, sentiment=-1)
+    after = schema_of(path)
+    after_df = pd.read_parquet(path)
+
+    check(before == after, "схема ПОБАЙТОВО та же до и после сессии разметки")
+    if before != after:
+        for (n1, t1), (n2, t2) in zip(before, after):
+            if t1 != t2:
+                print(f"       дрейф: {n1}: {t1} -> {t2}")
+    check(len(after_df) == len(before_df), "число строк не изменилось")
+    check(int(after_df.loc[2, "label_sentiment"]) == -1, "новая метка записана")
+    check(after_df.loc[2, "labeled_at"] == "2026-09-04T12:00:00", "labeled_at обновлён")
+    numeric_labels = ("label_sentiment", "label_confidence")
+    changed = ("label_sentiment", "labeled_by", "labeled_at")
+    untouched = [c for c in before_df.columns if c not in changed]
+    check(all(before_df[c].equals(after_df[c])
+              for c in untouched if c not in numeric_labels),
+          "все не затронутые разметкой колонки идентичны")
+    check(all(before_df[c].tolist() == after_df[c].tolist()
+              for c in numeric_labels if c not in changed),
+          "числовые метки идентичны по значениям")
+    before_types = dict(before)
+    after_types = dict(after)
+    check(before_types["label_confidence"] == after_types["label_confidence"] == "int64",
+          "и их тип Arrow остался int64 (меняются только pandas-метаданные)")
+    check(before_df.loc[0, "labeled_at"] == after_df.loc[0, "labeled_at"],
+          "чужие метки не тронуты")
+
+
+def e3_repeated_sessions() -> None:
+    print("\nE3. Десять сессий подряд — медленного дрейфа нет")
+    path = OUT_DIR / "repeat.parquet"
+    make_file(path, labeled=True)
+    schema0 = schema_of(path)
+    drift_at = None
+    for k in range(10):
+        labeling_session(path, row=k % 6, sentiment=(k % 3) - 1)
+        if schema_of(path) != schema0 and drift_at is None:
+            drift_at = k + 1
+    check(drift_at is None,
+          "схема не изменилась ни на одной из 10 сессий"
+          + ("" if drift_at is None else f" — дрейф на сессии {drift_at}"))
+    check(len(pd.read_parquet(path)) == 6, "строки на месте после 10 сессий")
+
+
+def e4_new_column() -> None:
+    print("\nE4. Добавление колонки не двигает типы прежних")
+    path = OUT_DIR / "newcol.parquet"
+    make_file(path, labeled=True)
+    before = dict(schema_of(path))
+
+    df = pd.read_parquet(path)
+    df.insert(1, "doc_id_v3", df["doc_id"].astype(df["doc_id"].dtype))
+    ah.atomic_save(df, path)
+
+    after = dict(schema_of(path))
+    check("doc_id_v3" in after, "новая колонка появилась")
+    check(after.get("doc_id_v3") == after.get("doc_id"),
+          f"её тип выведен так же, как у doc_id ({after.get('doc_id_v3')})")
+    check(all(after[c] == t for c, t in before.items()),
+          "типы всех прежних колонок не изменились")
+
+
+def e5_null_typed_prior() -> None:
+    print("\nE5. Прежний файл с пустыми метками (тип null) не блокирует запись")
+    path = OUT_DIR / "unlabeled.parquet"
+    make_file(path, labeled=False)
+    before = dict(schema_of(path))
+    check(before["label_sentiment"] == "null",
+          f"в неразмеченном файле label_sentiment имеет тип {before['label_sentiment']}")
+
+    labeling_session(path, row=0, sentiment=1)
+    after = dict(schema_of(path))
+    back = pd.read_parquet(path)
+    check(after["label_sentiment"] != "null",
+          f"после первой метки тип стал {after['label_sentiment']}, а не остался null")
+    check(int(back.loc[0, "label_sentiment"]) == 1, "первая метка записана")
+    check(after["doc_id"] == before["doc_id"], "строковые колонки при этом не дрейфнули")
+
+
+def e6_no_prior_file() -> None:
+    print("\nE6. Файла ещё нет — запись проходит")
+    path = OUT_DIR / "brand_new.parquet"
+    df = pd.DataFrame([{"doc_id": "tgpost_@a:1", "label_sentiment": None, "notes": None}])
+    ah.atomic_save(df, path)
+    check(path.exists() and len(pd.read_parquet(path)) == 1, "файл создан")
+
+
+def e7_incompatible_prior_falls_back() -> None:
+    print("\nE7. Несовместимая прежняя схема — откат на вывод типов, но вслух")
+    path = OUT_DIR / "incompatible.parquet"
+    pd.DataFrame([{"doc_id": "a", "value": 1}]).to_parquet(path, index=False)
+    mark = len(CAPTURED)
+    # Та же колонка стала текстовой - прежний int64 не подойдёт.
+    ah.atomic_save(pd.DataFrame([{"doc_id": "a", "value": "теперь строка"}]), path)
+    back = pd.read_parquet(path)
+    check(str(back.loc[0, "value"]) == "теперь строка", "запись всё равно выполнена")
+    check(any(lvl == "WARNING" and "не подошла" in t for lvl, t in CAPTURED[mark:]),
+          "о невозможности сохранить прежнюю схему сказано WARNING")
+
+
+def main() -> None:
+    _setup()
+    print("=" * 78)
+    print("Регрессия находки 36 (дрейф схемы Arrow при сохранении разметки)")
+    print(f"Артефакты: {OUT_DIR}")
+    print("=" * 78)
+
+    e1_e2_session_keeps_schema()
+    e3_repeated_sessions()
+    e4_new_column()
+    e5_null_typed_prior()
+    e6_no_prior_file()
+    e7_incompatible_prior_falls_back()
+
+    print("\n" + "=" * 78)
+    if FAILURES:
+        for f in FAILURES:
+            print(f"  x {f}")
+        raise AssertionError(f"провалено проверок / тексеру сәтсіз: {len(FAILURES)}")
+    print("ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")
+    print("=" * 78)
+
+
+def test_annotation_schema_stability() -> None:
+    """Точка входа для pytest. / pytest үшін кіру нүктесі."""
+    main()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except AssertionError as exc:
+        print(exc)
+        sys.exit(1)

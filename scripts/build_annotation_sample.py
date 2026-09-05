@@ -6,6 +6,7 @@ import random
 import re
 import sys
 from collections import Counter, defaultdict
+from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
@@ -15,6 +16,11 @@ from loguru import logger
 # sys.path, чтобы import работал независимо от cwd (как в filter_and_annotate.py).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config as cfg  # noqa: E402
+from annotation_helpers import make_session_backup  # noqa: E402
+
+
+class AnnotationOverwriteError(RuntimeError):
+    """Целевой файл содержит готовую разметку, а --force не задан."""
 
 # Пути проекта / Жоба жолдары
 SCRIPTS_DIR: Path = Path(__file__).resolve().parent
@@ -24,9 +30,15 @@ FILTERED_DIR: Path = DATA_DIR / "filtered"
 ANNOTATION_DIR: Path = DATA_DIR / "annotation"
 LOGS_DIR: Path = PROJECT_ROOT / "logs"
 
-IN_PARQUET: Path = FILTERED_DIR / "all_documents.parquet"
-OUT_PARQUET: Path = ANNOTATION_DIR / "sample_for_labeling.parquet"
-OUT_REPORT: Path = ANNOTATION_DIR / "sampling_report.json"
+# Значения по умолчанию. Раньше вход был жёстко
+DEFAULT_IN_PARQUET: Path = FILTERED_DIR / "all_documents.parquet"
+DEFAULT_OUT_PARQUET: Path = ANNOTATION_DIR / "sample_for_labeling.parquet"
+DEFAULT_OUT_REPORT: Path = ANNOTATION_DIR / "sampling_report.json"
+
+# Совместимость с прежними именами (их читают старые скрипты/ноутбуки).
+IN_PARQUET: Path = DEFAULT_IN_PARQUET
+OUT_PARQUET: Path = DEFAULT_OUT_PARQUET
+OUT_REPORT: Path = DEFAULT_OUT_REPORT
 
 # Параметры стратификации
 # Доли по actor_type (смягчённый баланс, не сырое распределение).
@@ -428,28 +440,107 @@ def build_report(sample: pd.DataFrame, meta: dict, diag: dict, elig: pd.DataFram
     return report
 
 
-def run(target_size: int, seed: int, output: Path) -> dict:
+def derive_report_path(output: Path) -> Path:
+    """Путь отчёта рядом с выборкой. Историческое имя сохраняем для пути по умолчанию."""
+    if output.resolve() == DEFAULT_OUT_PARQUET.resolve():
+        return DEFAULT_OUT_REPORT
+    return output.with_name(f"{output.stem}_sampling_report.json")
+
+
+def check_output_safe(output: Path, *, force: bool) -> None:
+    """Отказаться писать поверх файла, в котором есть готовая разметка."""
+    if not output.exists():
+        return
+
+    try:
+        existing = pd.read_parquet(output)
+    except Exception as exc:  # noqa: BLE001
+        raise AnnotationOverwriteError(
+            f"{output} существует, но не читается ({type(exc).__name__}: {exc}). "
+            f"Пока не доказано, что разметки в нём нет, перезаписывать нельзя. "
+            f"Разберите файл вручную или укажите другой --output."
+        ) from exc
+
+    if "label_sentiment" not in existing.columns:
+        raise AnnotationOverwriteError(
+            f"{output} существует, но в нём нет колонки label_sentiment — это не "
+            f"файл разметки нашего формата. Перезапись отменена: укажите другой "
+            f"--output или удалите файл осознанно."
+        )
+
+    n_labeled = int(existing["label_sentiment"].notna().sum())
+    if n_labeled == 0:
+        logger.warning(
+            "{} существует, но разметки в нём нет (0 из {} строк): перезаписываю. "
+            "/ Файл бар, бірақ белгілеу жоқ: қайта жазылады.",
+            output, len(existing),
+        )
+        return
+
+    if not force:
+        raise AnnotationOverwriteError(
+            f"{output} содержит ГОТОВУЮ РАЗМЕТКУ: {n_labeled} из {len(existing)} "
+            f"строк с непустым label_sentiment. Каждая строка, которую пишет этот "
+            f"скрипт, обнуляет поля разметки, поэтому запись ОТМЕНЕНА и файл не "
+            f"тронут.\n"
+            f"    Пишите в другой путь: --output <новый файл>\n"
+            f"    Либо подтвердите потерю разметки флагом --force (перед записью "
+            f"будет сделана резервная копия в data/annotation/backups/).\n"
+            f"    / Файлда {n_labeled} дайын белгі бар — жазу тоқтатылды."
+        )
+
+    logger.warning(
+        "--force: перезаписываю {} с {} готовыми метками. Резервная копия будет "
+        "сделана перед записью. / --force: {} дайын белгі басып жазылады.",
+        output, n_labeled, n_labeled,
+    )
+
+
+def run(
+    target_size: int,
+    seed: int,
+    output: Path,
+    *,
+    input_path: Path = DEFAULT_IN_PARQUET,
+    force: bool = False,
+) -> dict:
     """Точка входа / Кіру нүктесі."""
     ANNOTATION_DIR.mkdir(parents=True, exist_ok=True)
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
     logger.add(LOGS_DIR / "build_annotation_sample.log", rotation="5 MB", encoding="utf-8")
 
-    elig, diag = load_eligible(IN_PARQUET)
+    report_path = derive_report_path(output)
+    logger.info("Вход:   {}", input_path)
+    logger.info("Выход:  {}", output)
+    logger.info("Отчёт:  {}", report_path)
+
+    # Проверяем до всей работы: незачем считать выборку, если писать её некуда.
+    # Барлық жұмысқа дейін тексереміз.
+    check_output_safe(output, force=force)
+
+    elig, diag = load_eligible(input_path)
     sample, meta = build_sample(elig, target_size, seed)
 
-    global OUT_PARQUET
-    OUT_PARQUET = output
+    # Резервная копия - перед записью, как это делает annotation_ui за сессию.
+    # Жазуға дейін резервтік көшірме.
+    backup = make_session_backup(
+        datetime.now().strftime("%Y%m%d_%H%M%S"), src=output
+    )
+    if backup is not None:
+        logger.info("Резервная копия прежнего файла: {}", backup)
+
     sample.to_parquet(output, index=False)
     logger.info("Выборка сохранена: {} ({} строк)", output, len(sample))
 
-    report = build_report(sample, meta, diag, elig, IN_PARQUET, target_size, seed)
+    report = build_report(sample, meta, diag, elig, input_path, target_size, seed)
     import json
-    OUT_REPORT.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    logger.info("Отчёт сохранён: {}", OUT_REPORT)
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    logger.info("Отчёт сохранён: {}", report_path)
     return report
 
 
-def main() -> None:
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Разбор аргументов / Аргументтерді талдау."""
     parser = argparse.ArgumentParser(
         description="Стратифицированная выборка для ручной разметки тональности "
                     "/ Стратификацияланған таңдама.",
@@ -458,11 +549,40 @@ def main() -> None:
                         help="Целевой размер выборки (по умолчанию 500; спринт-минимум 300).")
     parser.add_argument("--seed", type=int, default=42,
                         help="Seed воспроизводимости (по умолчанию 42).")
-    parser.add_argument("--output", type=Path, default=OUT_PARQUET,
+    parser.add_argument("--input", dest="input_path", type=Path, default=DEFAULT_IN_PARQUET,
+                        help=(
+                            "Корпус, из которого рисуем выборку. Без него сэмплер мог "
+                            "читать ТОЛЬКО all_documents.parquet и не видел актуальную "
+                            "версию (аудит 2026-09-04, находка 32). / Таңдама алынатын корпус "
+                            f"(default: {DEFAULT_IN_PARQUET.name})."
+                        ))
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUT_PARQUET,
                         help="Путь к выходному Parquet (по умолчанию data/annotation/sample_for_labeling.parquet).")
-    args = parser.parse_args()
-    run(target_size=args.target_size, seed=args.seed, output=args.output)
+    parser.add_argument("--force", action="store_true",
+                        help=(
+                            "Разрешить перезапись файла с ГОТОВОЙ разметкой. Без него "
+                            "такая запись отменяется (находка 3). / Дайын белгілеуі бар "
+                            "файлды басып жазуға рұқсат."
+                        ))
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Точка входа / Кіру нүктесі."""
+    args = parse_args(argv)
+    try:
+        run(
+            target_size=args.target_size,
+            seed=args.seed,
+            output=args.output,
+            input_path=args.input_path,
+            force=args.force,
+        )
+    except AnnotationOverwriteError as exc:
+        logger.error(str(exc))
+        return 2
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

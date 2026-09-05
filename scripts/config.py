@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -27,12 +27,50 @@ COLLECTION_START: datetime = datetime(2025, 12, 1, 0, 0, 0, tzinfo=timezone.utc)
 # Конец окна - включительно весь день 4 сентября / 4 қыркүйектің соңына дейін қоса.
 COLLECTION_END: datetime = datetime(2026, 9, 4, 23, 59, 59, tzinfo=timezone.utc)
 
+# Часовой пояс дневной агрегации
+LOCAL_TZ_NAME: str = "Asia/Almaty"
+LOCAL_TZ: timezone = timezone(timedelta(hours=5))
+
+
+def local_day(dt: datetime) -> str:
+    """Календарный день Астаны (YYYY-MM-DD) для UTC-момента."""
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(LOCAL_TZ).strftime("%Y-%m-%d")
+
+
 # Аналитическое окно
 # Сбор шёл с COLLECTION_START (декабрь), но за дек-янв набирается ~142 документа
 # против ~8000 за март-май. Причина этой разреженности - не Telegram API:
 ANALYSIS_START: datetime = datetime(2026, 2, 1, 0, 0, 0, tzinfo=timezone.utc)
 # Конец окна - включительно весь день 25 мая / 25 мамырдың соңына дейін қоса.
 ANALYSIS_END: datetime = datetime(2026, 5, 25, 23, 59, 59, tzinfo=timezone.utc)
+
+# Единственный источник истины для членства в окне: календарные дни Астаны.
+# Терезеге кірудің жалғыз ақиқат көзі: Астананың күнтізбелік күндері.
+ANALYSIS_START_LOCAL_DAY: str = ANALYSIS_START.strftime("%Y-%m-%d")   # 2026-02-01
+ANALYSIS_END_LOCAL_DAY: str = ANALYSIS_END.strftime("%Y-%m-%d")       # 2026-05-25
+
+
+def analysis_local_day_bounds() -> tuple[str, str]:
+    """Границы аналитического окна как календарные дни Астаны (обе включительно)."""
+    return ANALYSIS_START_LOCAL_DAY, ANALYSIS_END_LOCAL_DAY
+
+
+def analysis_window_days() -> int:
+    """Сколько полных местных суток в аналитическом окне (ожидается 114)."""
+    d0 = datetime.strptime(ANALYSIS_START_LOCAL_DAY, "%Y-%m-%d").date()
+    d1 = datetime.strptime(ANALYSIS_END_LOCAL_DAY, "%Y-%m-%d").date()
+    return (d1 - d0).days + 1
+
+
+def analysis_utc_instants() -> tuple[datetime, datetime]:
+    """Те же границы как точные UTC-моменты (для логов и сверок, не для фильтра)."""
+    d0 = datetime.strptime(ANALYSIS_START_LOCAL_DAY, "%Y-%m-%d").replace(tzinfo=LOCAL_TZ)
+    d1 = datetime.strptime(ANALYSIS_END_LOCAL_DAY, "%Y-%m-%d").replace(
+        hour=23, minute=59, second=59, microsecond=999999, tzinfo=LOCAL_TZ
+    )
+    return d0.astimezone(timezone.utc), d1.astimezone(timezone.utc)
 
 # Параметры сбора
 MAX_CONCURRENT_CHANNELS: int = 3      # <= 5 каналов одновременно / бір уақытта <= 5 арна

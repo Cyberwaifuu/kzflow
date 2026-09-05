@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import re
 import sys
 import uuid
-from collections import Counter, defaultdict
+from collections import Counter
+from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
@@ -17,6 +19,15 @@ from lingua import Language, LanguageDetectorBuilder
 # sys.path, чтобы import работал независимо от cwd (как в parse_telegram.py).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config as cfg  # noqa: E402
+from utils import atomic_write_json, atomic_write_parquet  # noqa: E402
+
+
+class UnreadableInputError(RuntimeError):
+    """Хотя бы один входной parquet не прочитан. / Кемінде бір кіріс файл оқылмады."""
+
+
+class OutputExistsError(RuntimeError):
+    """Целевой файл уже существует, а --force не задан."""
 
 # Пути проекта / Жоба жолдары
 # Модуль лежит в scripts/, корень проекта - на уровень выше (не зависим от cwd).
@@ -28,13 +39,16 @@ FILTERED_DIR: Path = DATA_DIR / "filtered"
 LOGS_DIR: Path = PROJECT_ROOT / "logs"
 KEYWORDS_PATH: Path = DATA_DIR / "keywords_economic_discourse.json"
 
-OUT_PARQUET: Path = FILTERED_DIR / "all_documents.parquet"               # суженный (рабочий)
-OUT_PARQUET_FULL: Path = FILTERED_DIR / "all_documents_full_window.parquet"  # полное окно (контекст)
-OUT_REPORT: Path = FILTERED_DIR / "filter_report.json"
+# Замороженный корпус v1 - в него никогда не пишем по умолчанию.
+# Мұздатылған v1 корпусы - әдепкіде оған ешқашан жазбаймыз.
+FROZEN_V1: Path = FILTERED_DIR / "all_documents.parquet"
+
+# Путь вывода по умолчанию - новая версия.
+DEFAULT_OUT_PARQUET: Path = FILTERED_DIR / "all_documents_v3.parquet"
 
 # Константы фильтрации
 MIN_CHARS: int = 10        # документы короче - отсеять / қысқа құжаттарды алып тастау
-MAX_CHARS: int = 5000      # длиннее - обрезать (лимит токенов mBERT) / шектен қию
+MAX_CHARS: int = 20000     # длиннее - обрезать (с запасом над наблюдённым максимумом)
 SHORT_KEY_LEN: int = 3     # ключи <= этой длины матчатся по полной границе слова
 
 # Ключи, которые длиннее SHORT_KEY_LEN, но всё равно требуют полной границы слова.
@@ -55,6 +69,12 @@ NEWS_POST_ACTOR: str = "news_source"
 SOURCE_LABELS: dict[str, str] = {
     "posts": "telegram_post",
     "comments": "telegram_comment",
+}
+
+# Префикс doc_id по источнику - как nbweb_<id> в parse_nationalbank_web.py.
+DOC_ID_PREFIX: dict[str, str] = {
+    "telegram_post": "tgpost",
+    "telegram_comment": "tgcomment",
 }
 
 # Казахско-специфичные кириллические буквы (для эвристики code-switching).
@@ -103,23 +123,25 @@ def matched_keywords(text: str, matcher: re.Pattern) -> list[str]:
     return sorted({m.group(0).lower() for m in matcher.finditer(text)})
 
 
-def collapse_keyword_families(counts: Counter, all_keys: list[str]) -> Counter:
+# Как устроены семейства ключей - явно, потому что от этого зависит публикуемая
+# таблица. / Кілт семьялары қалай құрылады - ашық жазылған.
+def build_family_map(all_keys: list[str]) -> dict[str, str]:
+    """Карта «ключ -> корень семейства» (см. пояснение выше)."""
     roots = {k for k in all_keys if " " not in k and len(k) >= 4}
-    cache: dict[str, str] = {}
-
-    def root_of(key: str) -> str:
+    family_map: dict[str, str] = {}
+    for key in all_keys:
         best, best_len = key, len(key)
         for r in roots:
             if r != key and len(r) < best_len and key.startswith(r):
                 best, best_len = r, len(r)
-        return best
+        family_map[key] = best
+    return family_map
 
-    families: Counter = Counter()
-    for key, cnt in counts.items():
-        if key not in cache:
-            cache[key] = root_of(key)
-        families[cache[key]] += cnt
-    return families
+
+def make_doc_id(source: str, source_id: str) -> str:
+    """Детерминированный doc_id из (source, source_id): «tgpost_@zakonkz:15836»."""
+    prefix = DOC_ID_PREFIX.get(source, source)
+    return f"{prefix}_{source_id}"
 
 
 # 2. Детекция языка и code-switching
@@ -206,17 +228,31 @@ def classify_file(name: str) -> str | None:
     return None
 
 
-def safe_read_parquet(path: Path) -> pd.DataFrame | None:
-    """Чтение с защитой от повреждённых файлов / бүлінген файлдан қорғаныс."""
+def safe_read_parquet(
+    path: Path,
+    failures: list[dict] | None = None,
+    *,
+    role: str = "content",
+) -> pd.DataFrame | None:
+    """Чтение с регистрацией сбоя / оқу, ақаулықты тіркеп отырып."""
     try:
         return pd.read_parquet(path)
     except Exception as exc:  # noqa: BLE001 - намеренно широкий перехват
-        logger.warning("Повреждён/нечитаем, пропускаю {}: {}", path.name, exc)
+        logger.error(
+            "НЕ ПРОЧИТАН {} ({}): {}. Прогон будет остановлен до записи. / "
+            "ОҚЫЛМАДЫ: жазуға дейін прогон тоқтатылады.",
+            path.name, role, exc,
+        )
+        if failures is not None:
+            failures.append({"file": path.name, "role": role, "error": f"{type(exc).__name__}: {exc}"})
         return None
 
 
 def build_parent_index(
-    files: list[Path], econ_matcher_ru: re.Pattern, econ_matcher_kz: re.Pattern
+    files: list[Path],
+    econ_matcher_ru: re.Pattern,
+    econ_matcher_kz: re.Pattern,
+    failures: list[dict] | None = None,
 ) -> tuple[dict[tuple[str, int], bool], int]:
     """Индекс родительских постов: (channel, post_id) -> проходит ли пост keyword-фильтр."""
     index: dict[tuple[str, int], bool] = {}
@@ -225,7 +261,9 @@ def build_parent_index(
         kind = classify_file(path.name)
         if kind not in ("posts", "news_posts"):
             continue
-        df = safe_read_parquet(path)
+        df = safe_read_parquet(
+            path, failures, role="parent_index" if kind == "news_posts" else "content"
+        )
         if df is None or df.empty:
             continue
         if kind == "news_posts":
@@ -237,6 +275,64 @@ def build_parent_index(
     return index, n_news_rows
 
 
+# 3-bis. Идентичность прогона и пути вывода
+def derive_output_paths(output: Path) -> tuple[Path, Path, Path]:
+    """Три артефакта одного прогона выводятся из --output и живут рядом."""
+    full = output.with_name(f"{output.stem}_collection_window{output.suffix}")
+    report = output.with_name(f"{output.stem}_report.json")
+    return output, full, report
+
+
+def input_inventory(files: list[Path]) -> tuple[list[dict], str]:
+    """Опись входных файлов (имя + число строк) и её короткий хэш."""
+    inventory: list[dict] = []
+    for path in files:
+        kind = classify_file(path.name)
+        try:
+            rows = len(pd.read_parquet(path, columns=["id"]))
+        except Exception as exc:  # noqa: BLE001
+            rows = -1
+            logger.warning("Опись: не смог сосчитать строки в {}: {}", path.name, exc)
+        inventory.append({"file": path.name, "kind": kind, "rows": rows})
+    payload = "\n".join(f"{item['file']}:{item['rows']}" for item in inventory)
+    fingerprint = hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
+    return inventory, fingerprint
+
+
+def check_outputs_free(paths: list[Path], *, force: bool) -> None:
+    """Отказаться писать поверх существующих артефактов без --force."""
+    for path in paths:
+        if path.resolve() == FROZEN_V1.resolve():
+            logger.warning(
+                "ЦЕЛЬ: ЗАМОРОЖЕННЫЙ КОРПУС v1 ({}). Он служит ключом соединения "
+                "для 500 размеченных документов, и doc_id при пересборке НЕ "
+                "воспроизводятся (находка 2): восстановить связь после перезаписи "
+                "нельзя, только откатить файл из git. / МҰЗДАТЫЛҒАН v1 корпусы.",
+                path.name,
+            )
+    existing = [p for p in paths if p.exists()]
+    if not existing:
+        return
+    if force:
+        logger.warning(
+            "--force: перезаписываю существующие файлы: {} / бар файлдар басып жазылады.",
+            ", ".join(p.name for p in existing),
+        )
+        return
+    raise OutputExistsError(
+        "\n".join(
+            ["ЦЕЛЕВЫЕ ФАЙЛЫ УЖЕ СУЩЕСТВУЮТ: ничего не записано:"]
+            + [f"    • {p}" for p in existing]
+            + [
+                "    Укажите другой --output (по умолчанию версии нумеруются: v3, v4, …)",
+                "    или подтвердите перезапись флагом --force.",
+                "    / МАҚСАТ ФАЙЛДАР БАР — ештеңе жазылмады; --output өзгертіңіз "
+                "немесе --force қосыңыз.",
+            ]
+        )
+    )
+
+
 # 4. Основной конвейер
 def normalize_for_hash(text: str) -> str:
     """lower-case + удаление пунктуации + схлопывание пробелов (для near-dup)."""
@@ -246,41 +342,99 @@ def normalize_for_hash(text: str) -> str:
     return t
 
 
-def run() -> dict:
-    FILTERED_DIR.mkdir(parents=True, exist_ok=True)
-    LOGS_DIR.mkdir(parents=True, exist_ok=True)
-    logger.add(LOGS_DIR / "filter_and_annotate.log", rotation="5 MB", encoding="utf-8")
+def _json_default(value):
+    """Сериализация numpy/pandas-скаляров в JSON. / numpy скалярларын JSON-ға."""
+    item = getattr(value, "item", None)
+    if callable(item):
+        try:
+            return item()
+        except Exception:  # noqa: BLE001
+            pass
+    return str(value)
+
+
+def run(
+    *,
+    input_dir: Path = RAW_TG_DIR,
+    output: Path = DEFAULT_OUT_PARQUET,
+    dry_run: bool = False,
+    force: bool = False,
+    argv: list[str] | None = None,
+) -> dict:
+    """Полный конвейер: чтение -> фильтр -> дедуп -> аннотация -> три артефакта."""
+    started_at = datetime.now()
+    run_id = f"{started_at:%Y-%m-%d_%H%M%S}_{uuid.uuid4().hex[:6]}"
+    out_parquet, out_collection, out_report = derive_output_paths(output)
+
+    logger.info("ПРОГОН ФИЛЬТРАЦИИ / СҮЗУ ПРОГОНЫ: id {}", run_id)
+    logger.info("  вход / кіріс:        {}", input_dir)
+    logger.info("  корпус / корпус:     {}", out_parquet)
+    logger.info("  окно сбора:          {}", out_collection)
+    logger.info("  отчёт / есеп:        {}", out_report)
+    _a_start, _a_end = cfg.analysis_local_day_bounds()
+    _i_start, _i_end = cfg.analysis_utc_instants()
+    logger.info(
+        "  окно анализа:        {} … {}, {} полных суток по календарю {} (UTC+5)",
+        _a_start, _a_end, cfg.analysis_window_days(), cfg.LOCAL_TZ_NAME,
+    )
+    logger.info(
+        "  то же в UTC:         {} … {} (членство И корзины, по местному дню; "
+        "сами даты хранятся в UTC)",
+        _i_start.isoformat(), _i_end.isoformat(),
+    )
+    logger.info("  MIN_CHARS={}, MAX_CHARS={}", MIN_CHARS, MAX_CHARS)
+
+    # --- Коллизии целевых файлов проверяем до любой работы ---
+    if dry_run:
+        clash = [p for p in (out_parquet, out_collection, out_report) if p.exists()]
+        if clash:
+            logger.warning(
+                "DRY-RUN: уже существуют и без --force записаны НЕ будут: {} / "
+                "бұл файлдар бар, --force-сыз жазылмайды.",
+                ", ".join(p.name for p in clash),
+            )
+    else:
+        check_outputs_free([out_parquet, out_collection, out_report], force=force)
+        out_parquet.parent.mkdir(parents=True, exist_ok=True)
 
     ru_keywords, kz_keywords = load_keywords()
     rx_ru = build_matcher(ru_keywords)
     rx_kz = build_matcher(kz_keywords)
     logger.info("Словарь: {} ru-ключей, {} kz-ключей", len(ru_keywords), len(kz_keywords))
 
-    files = sorted(RAW_TG_DIR.glob("*.parquet"))
-    logger.info("Найдено {} parquet-файлов в {}", len(files), RAW_TG_DIR)
+    files = sorted(input_dir.glob("*.parquet"))
+    logger.info("Найдено {} parquet-файлов в {}", len(files), input_dir)
+    inventory, fingerprint = input_inventory(files)
+    logger.info("Отпечаток входа / кіріс таңбасы: {}", fingerprint)
+
+    # Нечитаемые файлы копим и падаем до записи.
+    read_failures: list[dict] = []
 
     # Индекс родителей строим из постов + news-постов.
     logger.info("Строю индекс родительских постов (posts + news_posts)…")
-    parent_econ, news_reference = build_parent_index(files, rx_ru, rx_kz)
-    logger.info("В индексе {} постов-родителей; news_source-постов прочитано {} (справочник, не контент)",
-                len(parent_econ), news_reference)
+    parent_econ, news_reference = build_parent_index(files, rx_ru, rx_kz, read_failures)
+    logger.info(
+        "В индексе {} постов-родителей; news_source-постов прочитано {} (справочник, не контент)",
+        len(parent_econ), news_reference,
+    )
 
     # --- Счётчики отчёта / Есеп санауыштары ---
     total_raw = 0            # контент-кандидаты (posts + comments), без news_posts
     after_minlen = 0
     after_keyword = 0
-    # Диагностика: сколько комментариев встретилось без найденного родителя
-    # (структурное свойство данных, до дедупа). Само удержание сирот считается
     orphan_comments_encountered = 0
+    truncated_docs: list[dict] = []   # Обрезка перестала быть молчаливой
 
     candidates: list[dict] = []  # пережившие keyword-фильтр (до дедупа)
 
     content_files = [f for f in files if classify_file(f.name) in ("posts", "comments")]
     for path in tqdm(content_files, desc="Чтение и фильтрация", unit="file"):
         kind = classify_file(path.name)
-        df = safe_read_parquet(path)
+        df = safe_read_parquet(path, read_failures, role="content")
         if df is None or df.empty:
             continue
+
+        df = df.assign(parsed_ts=pd.to_datetime(df["date"], utc=True, errors="coerce"))
 
         for row in df.itertuples(index=False):
             raw_text = str(getattr(row, "text", "") or "")
@@ -292,7 +446,9 @@ def run() -> dict:
             after_minlen += 1
 
             # (6) максимальная длина - обрезаем перед матчингом и сохранением
+            original_chars = len(raw_text)
             text = raw_text[:MAX_CHARS]
+            was_truncated = original_chars > MAX_CHARS
 
             channel = str(getattr(row, "channel", "") or "")
             src_id = str(getattr(row, "id", ""))
@@ -332,6 +488,23 @@ def run() -> dict:
                 continue
             after_keyword += 1
 
+            if was_truncated:
+                truncated_docs.append({
+                    "source_id": f"{channel}:{src_id}",
+                    "channel": channel,
+                    "source_file": path.name,
+                    "original_chars": original_chars,
+                    "stored_chars": len(text),
+                })
+                logger.warning(
+                    "ОБРЕЗАН по MAX_CHARS={}: {}:{}, {} символов → {}. Истинная длина "
+                    "сохранена в char_length_original. / MAX_CHARS бойынша қиылды.",
+                    MAX_CHARS, channel, src_id, original_chars, len(text),
+                )
+
+            ts = getattr(row, "parsed_ts", None)
+            day_local = None if ts is None or pd.isna(ts) else cfg.local_day(ts)
+
             # --- raw_metadata (исходные поля платформы) -> JSON-строка ---
             meta = {
                 "platform_id": src_id,
@@ -360,68 +533,182 @@ def run() -> dict:
                     "channel_or_portal": channel,
                     "actor_type": actor,
                     "date": str(getattr(row, "date", "")),
+                    "local_day": day_local,
                     "text": text,
                     "matched_keywords_ru": self_ru,
                     "matched_keywords_kz": self_kz,
+                    "char_length_original": original_chars,
                     "raw_metadata": json.dumps(meta, ensure_ascii=False),
                 }
             )
 
-    # --- (7) Дедупликация / Дедупликация ---
+    # --- Нечитаемый вход = остановка прогона, до всякой записи ---
+    if read_failures:
+        # Один файл может не прочитаться дважды (индекс родителей + контент) -
+        # в отчёт он должен попасть один раз.
+        read_failures = list({f["file"]: f for f in read_failures}.values())
+        listing = "; ".join(f"{f['file']} [{f['role']}] {f['error']}" for f in read_failures)
+        logger.error(
+            "ПРОГОН ОСТАНОВЛЕН: не прочитано входных файлов, {}. Ничего не записано. "
+            "Пропуск такого файла молча выкидывает канал из корпуса (или превращает "
+            "его комментарии в сирот), а отчёт при этом остаётся внутренне "
+            "непротиворечивым. Список: {} / ПРОГОН ТОҚТАТЫЛДЫ: {} файл оқылмады.",
+            len(read_failures), listing, len(read_failures),
+        )
+        raise UnreadableInputError(
+            f"не прочитано {len(read_failures)} входных файлов: {listing}"
+        )
+
+    if truncated_docs:
+        logger.warning(
+            "Обрезано по MAX_CHARS={}: {} документов (максимум {} символов). / "
+            "MAX_CHARS бойынша {} құжат қиылды.",
+            MAX_CHARS, len(truncated_docs),
+            max(d["original_chars"] for d in truncated_docs), len(truncated_docs),
+        )
+    else:
+        logger.info("Обрезки по MAX_CHARS={} не было / MAX_CHARS бойынша қиылу болған жоқ.", MAX_CHARS)
+
+    # (7) Дедупликация / Дедупликация
+    # (source, source_id) - глобально, как и было: id платформы уникальны, эта
+    # проверка ловит только буквальное двойное чтение одной записи.
     logger.info("Дедупликация {} кандидатов…", len(candidates))
     seen_pair: set[tuple[str, str]] = set()
-    seen_hash: set[str] = set()
+    seen_post_hash: set[tuple[str, str, str]] = set()
+    seen_comment_hash: set[str] = set()   # только считаем, ничего не удаляем
     deduped: list[dict] = []
-    dup_pair = dup_hash = 0
+    dup_pair = 0
+    dup_hash_posts = 0
+    comment_text_repeats = 0
     for doc in candidates:
         pair = (doc["source"], doc["source_id"])
         if pair in seen_pair:
             dup_pair += 1
             continue
         seen_pair.add(pair)
+
         h = hashlib.sha1(normalize_for_hash(doc["text"]).encode("utf-8")).hexdigest()
-        if h in seen_hash:
-            dup_hash += 1
-            continue
-        seen_hash.add(h)
+        if doc["source"] == "telegram_post":
+            key = (doc["channel_or_portal"], doc["local_day"] or "NaT", h)
+            if key in seen_post_hash:
+                dup_hash_posts += 1
+                continue
+            seen_post_hash.add(key)
+        else:
+            # Комментарии не дедуплицируются по тексту. Повторы считаем, чтобы
+            if h in seen_comment_hash:
+                comment_text_repeats += 1
+            else:
+                seen_comment_hash.add(h)
         deduped.append(doc)
-    logger.info("Удалено дублей: {} по (source,id), {} по хэшу текста", dup_pair, dup_hash)
+    logger.info(
+        "Удалено дублей: {} по (source,id); {} постов по хэшу текста внутри "
+        "(канал, местный день). Комментариев с повторяющимся текстом СОХРАНЕНО: {}",
+        dup_pair, dup_hash_posts, comment_text_repeats,
+    )
 
     # --- Аннотация языка + финальные поля (на выживших) / Тілді аннотациялау ---
     logger.info("Детекция языка для {} документов…", len(deduped))
     for doc in tqdm(deduped, desc="Детекция языка", unit="doc"):
         lang, codeswitched = detect_language(doc["text"])
-        doc["doc_id"] = str(uuid.uuid4())
+        doc["doc_id"] = make_doc_id(doc["source"], doc["source_id"])
+        doc["build_run_id"] = run_id
         doc["language"] = lang
         doc["is_codeswitched"] = codeswitched
         doc["char_length"] = len(doc["text"])
         doc["word_count"] = len(doc["text"].split())
 
-    # --- Сборка DataFrame в порядке унифицированной схемы ---
     columns = [
         "doc_id", "source", "source_id", "channel_or_portal", "actor_type",
-        "date", "text", "language", "is_codeswitched",
+        "date", "local_day", "text", "language", "is_codeswitched",
         "matched_keywords_ru", "matched_keywords_kz",
-        "char_length", "word_count", "raw_metadata",
+        "char_length", "char_length_original", "word_count",
+        "build_run_id", "raw_metadata",
     ]
-    full_df = pd.DataFrame(deduped, columns=columns)
+    collection_df = pd.DataFrame(deduped, columns=columns)
 
-    # --- Полное окно сбора: сохраняем целиком (контекст дек-янв на всякий случай) ---
-    # Сырьё (data/raw/) не трогаем; этот файл - полный пройденный фильтр корпус.
-    full_df.to_parquet(OUT_PARQUET_FULL, index=False)
-    logger.success("Полное окно сбора: {} документов → {}", len(full_df), OUT_PARQUET_FULL)
+    # doc_id теперь детерминирован, поэтому его уникальность - проверяемый
+    # инвариант, а не свойство генератора случайных чисел.
+    n_dup_ids = int(collection_df["doc_id"].duplicated().sum())
+    if n_dup_ids:
+        example = collection_df.loc[collection_df["doc_id"].duplicated(keep=False), "doc_id"].head(3).tolist()
+        logger.error(
+            "НЕУНИКАЛЬНЫЕ doc_id: {} повторов, например {}. Ничего не записано, "
+            "doc_id служит ключом соединения с разметкой. / doc_id бірегей емес: "
+            "{} қайталау, ештеңе жазылмады.",
+            n_dup_ids, example, n_dup_ids,
+        )
+        raise RuntimeError(f"неуникальных doc_id: {n_dup_ids}")
 
-    a_start = cfg.ANALYSIS_START.strftime("%Y-%m-%d")
-    a_end = cfg.ANALYSIS_END.strftime("%Y-%m-%d")
-    day_prefix = full_df["date"].astype(str).str.slice(0, 10)
-    in_window = (day_prefix >= a_start) & (day_prefix <= a_end)
-    out_df = full_df[in_window].reset_index(drop=True)
-    n_full = len(full_df)
-    dropped_outside = n_full - len(out_df)
-    out_df.to_parquet(OUT_PARQUET, index=False)
+    # Аналитическое окно: членство по календарному дню Астаны
+    # Раньше членство считалось по UTC-моменту, а корзины - по местному дню.
+    ts_series = pd.to_datetime(collection_df["date"], utc=True, errors="coerce")
+    unparseable_dates = int(ts_series.isna().sum())
+    if unparseable_dates:
+        logger.warning(
+            "НЕПАРСИМЫХ ДАТ: {}, эти документы НЕ попадут в аналитическое окно и "
+            "считаются отдельно от честного «вне окна» (находка 26). / {} құжаттың "
+            "күні талданбады.",
+            unparseable_dates, unparseable_dates,
+        )
+
+    a_start, a_end = cfg.analysis_local_day_bounds()
+    expected_days = cfg.analysis_window_days()
+    # "" вместо пропуска: строковое сравнение с None бросает, а пустая строка
+    # заведомо меньше любой даты и сама собой выпадает из окна.
+    local_days_all = collection_df["local_day"].fillna("")
+    in_window = (local_days_all >= a_start) & (local_days_all <= a_end)
+
+    # Перекрёстная проверка: те же границы как точные UTC-моменты обязаны дать
+    # То же множество. Расхождение означало бы рассинхрон local_day и date.
+    i_start, i_end = cfg.analysis_utc_instants()
+    instant_window = ts_series.notna() & (ts_series >= i_start) & (ts_series <= i_end)
+    mismatch = int((instant_window != in_window).sum())
+    if mismatch:
+        logger.error(
+            "РАССИНХРОН ГРАНИЦ: отбор по местному дню и отбор по UTC-моменту "
+            "({} … {}) разошлись на {} документов. Ничего не записано. / "
+            "Шекаралар сәйкес келмеді: {} құжат.",
+            i_start.isoformat(), i_end.isoformat(), mismatch, mismatch,
+        )
+        raise RuntimeError(f"границы окна разошлись на {mismatch} документов")
+
+    # Что изменилось против прежнего, UTC-моментного членства - по каждому краю.
+    # Бұрынғы UTC-мүшелікпен салыстырғанда әр шетте не өзгерді.
+    prev_window = (
+        ts_series.notna()
+        & (ts_series >= cfg.ANALYSIS_START)
+        & (ts_series <= cfg.ANALYSIS_END)
+    )
+    entered = in_window & ~prev_window
+    left = prev_window & ~in_window
+    boundary = {
+        "entered_at_start": int((entered & (local_days_all == a_start)).sum()),
+        "entered_at_end": int((entered & (local_days_all == a_end)).sum()),
+        "entered_total": int(entered.sum()),
+        "left_at_start": int((left & (local_days_all < a_start)).sum()),
+        "left_at_end": int((left & (local_days_all > a_end)).sum()),
+        "left_total": int(left.sum()),
+    }
+    boundary["net_change"] = boundary["entered_total"] - boundary["left_total"]
+
+    out_df = collection_df[in_window].reset_index(drop=True)
+    ts_out = ts_series[in_window].reset_index(drop=True)
+    n_collection = len(collection_df)
+    n_final = len(out_df)
+    dropped_outside = int((ts_series.notna() & ~in_window).sum())
     logger.success(
-        "Аналитическое окно [{} … {}]: {} из {} документов (отброшено {}) → {}",
-        a_start, a_end, len(out_df), n_full, dropped_outside, OUT_PARQUET,
+        "Аналитическое окно [{} … {}] по календарю Астаны, {} полных суток: "
+        "{} из {} документов (вне окна {}, непарсимых дат {})",
+        a_start, a_end, expected_days, n_final, n_collection,
+        dropped_outside, unparseable_dates,
+    )
+    logger.info(
+        "Смена системы координат окна: вошло {} (у начала {}, у конца {}), "
+        "вышло {} (у начала {}, у конца {}), нетто {:+d}",
+        boundary["entered_total"], boundary["entered_at_start"], boundary["entered_at_end"],
+        boundary["left_total"], boundary["left_at_start"], boundary["left_at_end"],
+        boundary["net_change"],
     )
 
     # 5. Отчёт / Есеп (по суженному корпусу out_df)
@@ -430,20 +717,30 @@ def run() -> dict:
     by_source = Counter(out_df["source"])
     by_channel = Counter(out_df["channel_or_portal"])
 
+    # Один документ - один голос за ключ. 14 ключей присутствуют в
     kw_counter: Counter = Counter()
+    # (Требование 2026-09-04) Семейства тоже считаются по документам: документ
+    # добавляет 1 к семейству независимо от того, сколько его ключей совпало.
+    family_map = build_family_map(ru_keywords + kz_keywords)
+    kw_families: Counter = Counter()
+    family_members: dict[str, set[str]] = {}
     for ru_list, kz_list in zip(out_df["matched_keywords_ru"], out_df["matched_keywords_kz"]):
-        kw_counter.update(ru_list)
-        kw_counter.update(kz_list)
-    # Семейства лемм: префиксный матчер дробит одну лемму на разные ключи
-    # (налог/налоги/налогообложение). Для отчёта схлопываем строго-префиксные
-    kw_families = collapse_keyword_families(kw_counter, ru_keywords + kz_keywords)
+        keys = set(ru_list) | set(kz_list)
+        kw_counter.update(keys)
+        fams = set()
+        for key in keys:
+            root = family_map.get(key, key)
+            fams.add(root)
+            family_members.setdefault(root, set()).add(key)
+        kw_families.update(fams)
 
-    by_day: Counter = Counter()
-    for d in out_df["date"]:
-        by_day[str(d)[:10]] += 1  # YYYY-MM-DD
+    # Дневные корзины - по календарю Астаны; UTC-версия рядом,
+    # чтобы разница была зафиксирована, а не осталась незамеченной.
+    by_day_local: Counter = Counter(d for d in out_df["local_day"] if d)
+    utc_days = ts_out.dt.strftime("%Y-%m-%d") if n_final else pd.Series([], dtype="object")
+    by_day_utc: Counter = Counter(utc_days)
+    shifted = int((utc_days != out_df["local_day"]).sum()) if n_final else 0
 
-    # Путь удержания комментариев - считаем на финальном корпусе из kept_reason:
-    # взаимоисключающие корзины, сумма == числу комментариев (сверяется с by_source).
     comment_reasons = Counter(
         json.loads(m).get("kept_reason")
         for src, m in zip(out_df["source"], out_df["raw_metadata"])
@@ -451,35 +748,118 @@ def run() -> dict:
     )
 
     codeswitched_n = int(out_df["is_codeswitched"].sum())
-    n_final = len(out_df)
 
     report = {
+        # Идентичность прогона - первым блоком: по нему корпус,
+        # отчёт и набор входных файлов связываются между собой.
+        "run_identity": {
+            "run_id": run_id,
+            "generated_at": started_at.isoformat(),
+            "finished_at": datetime.now().isoformat(),
+            "argv": list(sys.argv if argv is None else argv),
+            "dry_run": dry_run,
+            "force": force,
+            "input_dir": str(input_dir),
+            "input_fingerprint": fingerprint,
+            "input_files": inventory,
+            "input_files_total": len(inventory),
+            "input_rows_total": sum(i["rows"] for i in inventory if i["rows"] >= 0),
+            "outputs": {
+                "corpus": str(out_parquet),
+                "collection_window": str(out_collection),
+                "report": str(out_report),
+            },
+            "settings": {
+                "MIN_CHARS": MIN_CHARS,
+                "MAX_CHARS": MAX_CHARS,
+                "keywords_ru": len(ru_keywords),
+                "keywords_kz": len(kz_keywords),
+                "keywords_file": KEYWORDS_PATH.name,
+            },
+        },
+        "unreadable_input_files": read_failures,   # пусто: иначе прогон не дошёл бы сюда
         "total_raw": total_raw,
-        "news_reference_posts_excluded": news_reference,  # справочник тем, не контент
+        "news_reference_posts_excluded": news_reference,
         "after_minlen_filter": after_minlen,
         "after_keyword_filter": after_keyword,
-        "after_dedup": n_full,            # полное окно сбора, после дедупа
-        "after_analysis_window": n_final,  # суженный рабочий корпус (финал)
-        "dedup_removed": {"by_source_id": dup_pair, "by_text_hash": dup_hash},
-        # Окна: сбор (как собирали сырьё) vs анализ (как сужен итоговый корпус).
+        "after_dedup": n_collection,
+        "after_analysis_window": n_final,
+        # Две разные операции - два разных числа.
+        "dedup_removed": {
+            "by_source_id": dup_pair,
+            "by_text_hash_posts_within_channel_and_local_day": dup_hash_posts,
+            "comment_text_repeats_kept_on_purpose": comment_text_repeats,
+            "policy": (
+                "(source, source_id) — глобально. Хэш текста — только посты и только "
+                "внутри (канал, местный день). Комментарии по тексту НЕ "
+                "дедуплицируются: повтор реплики — отдельное наблюдение настроения."
+            ),
+        },
+        # Обрезка перестала быть молчаливой.
+        "truncation": {
+            "max_chars": MAX_CHARS,
+            "documents_truncated": len(truncated_docs),
+            "longest_original_chars": (
+                max(d["original_chars"] for d in truncated_docs) if truncated_docs else None
+            ),
+            "documents": truncated_docs[:50],
+            "note": (
+                "char_length — длина СОХРАНЁННОГО текста; char_length_original — "
+                "истинная длина до обрезки."
+            ),
+        },
+        # Часовой пояс дневной агрегации - явно и с ценой решения.
+        "day_bucketing": {
+            "timezone": f"{cfg.LOCAL_TZ_NAME} (UTC+5)",
+            "storage": "даты хранятся в UTC и не преобразуются",
+            "canonical_column": "local_day",
+            "distinct_days_local": len(by_day_local),
+            "distinct_days_utc": len(by_day_utc),
+            "documents_on_different_day_vs_utc": shifted,
+            "note": (
+                "Вечерняя активность после 19:00 UTC — уже следующий день в "
+                "Казахстане; по UTC она приписывалась предыдущему."
+            ),
+        },
         "analysis_window": {
             "collection": {
                 "start": cfg.COLLECTION_START.strftime("%Y-%m-%d"),
                 "end": cfg.COLLECTION_END.strftime("%Y-%m-%d"),
             },
             "analysis": {"start": a_start, "end": a_end},
-            "full_window_documents": n_full,        # после дедупа, всё окно сбора
-            "analysis_window_documents": n_final,   # суженный рабочий корпус
+            "filter_basis": (
+                "КАЛЕНДАРНЫЙ ДЕНЬ АСТАНЫ (UTC+5), обе границы включительно — то же "
+                "основание, что и у дневных корзин, поэтому неполных суток по краям "
+                "окна нет. Даты в корпусе остаются в UTC."
+            ),
+            "local_days_in_window": expected_days,
+            "utc_instants": [i_start.isoformat(), i_end.isoformat()],
+            # Что дала смена основания членства с UTC-момента на местный день.
+            # Мүшелік негізін ауыстыру нәтижесі.
+            "boundary_migration_vs_utc_membership": boundary,
+            "collection_window_documents": n_collection,
+            "analysis_window_documents": n_final,
             "dropped_outside_analysis_window": dropped_outside,
-            "full_window_parquet": OUT_PARQUET_FULL.name,
+            "dropped_unparseable_date": unparseable_dates,
+            "collection_window_parquet": out_collection.name,
+            # Прежняя формулировка называла причиной Telegram API.
             "rationale": (
-                "Сбор с декабря, но плотность массовых комментариев до февраля "
-                "недостаточна для дневной агрегации H1 (Telegram API плохо отдаёт "
-                "старые ветки обсуждений): ~142 документа за дек–янв против ~8000 "
-                "за март–май."
+                "Сбор шёл с декабря, но за дек–янв набирается ~142 документа против "
+                "~8000 за март–май, и для дневной агрегации H1 ранняя часть слишком "
+                "разрежена. ПРИЧИНА разреженности — НЕ Telegram API: первая волна "
+                "сбора (2026-05-29) фактически шла с --limit-per-channel 500, обход "
+                "идёт назад от конца окна, поэтому у 23 из 25 каналов бюджет "
+                "кончался задолго до декабря и старая часть окна молча не "
+                "собиралась; вместе с постами пропали и их ветки комментариев. "
+                "Доказательство: @manualanomics и @ForbesKaz — два самых "
+                "малообъёмных канала, чья история целиком уместилась в 500 "
+                "сообщений, — вернули декабрь и январь нормально, через тот же API "
+                "и в том же прогоне (docs/TRUNCATION_CHECK_2026-08-31.md). "
+                "Деградация СТАРЫХ ВЕТОК ОБСУЖДЕНИЙ сама по себе НЕ проверялась — "
+                "на постах она не подтвердилась, на комментариях остаётся открытым "
+                "вопросом."
             ),
         },
-        # Взаимоисключающие корзины на финальном корпусе; сумма == by_source[telegram_comment].
         "comment_retention_path": {
             "kept_by_parent_only": comment_reasons.get("parent", 0),
             "kept_by_self_only": comment_reasons.get("self", 0),
@@ -498,32 +878,91 @@ def run() -> dict:
         },
         "top_keywords": kw_counter.most_common(20),
         "top_keyword_families": kw_families.most_common(20),
-        # Фактический охват суженного корпуса (не путать с config-окнами выше).
-        "corpus_window": {
-            "min_date": min(by_day) if by_day else None,
-            "max_date": max(by_day) if by_day else None,
-            "days_covered": len(by_day),
+        # Состав семейств из топа - чтобы читатель видел, что «тенге» и «теңге»
+        # стоят двумя строками, и почему.
+        "top_keyword_families_detail": [
+            {
+                "family": fam,
+                "documents": cnt,
+                "member_keys": sorted(family_members.get(fam, {fam})),
+            }
+            for fam, cnt in kw_families.most_common(20)
+        ],
+        "keyword_family_policy": {
+            "counting": (
+                "ПО ДОКУМЕНТАМ: документ добавляет 1 к семейству независимо от того, "
+                "сколько его ключей совпало (и 1 к каждому ключу — top_keywords)."
+            ),
+            "merged": (
+                "Строго-префиксные однословные ключи одного написания: "
+                "налог/налоги/налогообложение → налог; тариф/тарифы/тарифтер → тариф."
+            ),
+            "not_merged": (
+                "Пары «одно понятие, два языка, разное написание» — тенге/теңге, "
+                "курс/бағам, цены/бағалар, налог/салық — остаются РАЗНЫМИ семействами: "
+                "словарь не содержит сопоставления понятий между языками. Ключи с "
+                "ОДИНАКОВЫМ написанием в обоих словарях (доллар, бюджет, инфляция, "
+                "бензин, тариф, экономика — всего 14) образуют одно семейство."
+            ),
         },
-        "by_day": dict(sorted(by_day.items())),
+        "corpus_window": {
+            "min_local_day": min(by_day_local) if by_day_local else None,
+            "max_local_day": max(by_day_local) if by_day_local else None,
+            "days_covered_local": len(by_day_local),
+            "days_covered_utc": len(by_day_utc),
+        },
+        "by_day": dict(sorted(by_day_local.items())),          # канонические (Астана)
+        "by_day_utc": dict(sorted(by_day_utc.items())),        # для сверки, один раз
     }
 
-    OUT_REPORT.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    logger.success("Отчёт сохранён → {}", OUT_REPORT)
+    # --- Запись трёх артефактов / Үш артефактіні жазу ---
+    if dry_run:
+        logger.warning(
+            "DRY-RUN: НИЧЕГО НЕ ЗАПИСАНО. Были бы записаны: {} ({} строк), {} ({} строк), {}. "
+            "/ DRY-RUN: ештеңе жазылмады.",
+            out_parquet.name, n_final, out_collection.name, n_collection, out_report.name,
+        )
+    else:
+        atomic_write_parquet(collection_df, out_collection, columns, expected_rows=n_collection)
+        logger.success("Окно сбора: {} документов → {}", n_collection, out_collection)
+        atomic_write_parquet(out_df, out_parquet, columns, expected_rows=n_final)
+        logger.success("Аналитическое окно: {} документов → {}", n_final, out_parquet)
+        atomic_write_json(report, out_report, default=_json_default)
+        logger.success("Отчёт сохранён → {}", out_report)
     return report
 
 
 def _print_summary(report: dict) -> None:
     """Краткая консольная сводка / қысқа консольдік қорытынды."""
     line = "=" * 64
+    ident = report["run_identity"]
     print(f"\n{line}\nФИЛЬТРАЦИЯ ЗАВЕРШЕНА / СҮЗУ АЯҚТАЛДЫ\n{line}")
+    print(f"  прогон:  {ident['run_id']}"
+          f"{'   (DRY-RUN, ничего не записано)' if ident['dry_run'] else ''}")
+    print(f"  вход:    {ident['input_files_total']} файлов, "
+          f"{ident['input_rows_total']} строк, отпечаток {ident['input_fingerprint']}")
     print(f"  сырых контент-документов (posts+comments): {report['total_raw']}")
     print(f"  после minlen-фильтра:                      {report['after_minlen_filter']}")
     print(f"  после keyword/parent-фильтра:              {report['after_keyword_filter']}")
-    print(f"  после дедупликации (полное окно):          {report['after_dedup']}")
+    print(f"  после дедупликации (всё окно сбора):        {report['after_dedup']}")
     aw = report["analysis_window"]
     print(f"  аналитическое окно {aw['analysis']['start']} … {aw['analysis']['end']} "
           f"(ФИНАЛ):  {report['after_analysis_window']}  "
-          f"(отброшено вне окна: {aw['dropped_outside_analysis_window']})")
+          f"(вне окна: {aw['dropped_outside_analysis_window']}, "
+          f"непарсимых дат: {aw['dropped_unparseable_date']})")
+    dd = report["dedup_removed"]
+    print(f"  дедуп: по (source,id) {dd['by_source_id']}, "
+          f"постов по тексту в (канал,день) {dd['by_text_hash_posts_within_channel_and_local_day']}, "
+          f"повторов текста среди комментариев СОХРАНЕНО {dd['comment_text_repeats_kept_on_purpose']}")
+    tr = report["truncation"]
+    longest = tr["longest_original_chars"]
+    longest_note = f" (самый длинный: {longest} символов)" if longest else ""
+    print(f"  обрезано по MAX_CHARS={tr['max_chars']}: "
+          f"{tr['documents_truncated']}{longest_note}")
+    db = report["day_bucketing"]
+    print(f"  дни: {db['distinct_days_local']} местных ({db['timezone']}) / "
+          f"{db['distinct_days_utc']} по UTC; сдвинулось документов: "
+          f"{db['documents_on_different_day_vs_utc']}")
     print(f"  по actor_type:  {report['by_actor']}")
     print(f"  по source:      {report['by_source']}")
     print(f"  по языку:       {report['by_language']}")
@@ -535,14 +974,81 @@ def _print_summary(report: dict) -> None:
           f"сироты {cr['kept_by_orphan_self']}")
     print(f"  посты по ключу: {report['posts_kept_by_keyword']}")
     cw = report["corpus_window"]
-    print(f"  охват корпуса: {cw['min_date']} … {cw['max_date']} ({cw['days_covered']} дней)")
+    print(f"  охват корпуса: {cw['min_local_day']} … {cw['max_local_day']} "
+          f"({cw['days_covered_local']} местных дней)")
     print("  топ-10 ключевых слов (семейства лемм):")
     for kw, cnt in report["top_keyword_families"][:10]:
         print(f"      {kw:<24} {cnt}")
     print(line)
 
 
+# 6. CLI
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    """Разбор аргументов / Аргументтерді талдау."""
+    parser = argparse.ArgumentParser(
+        description=(
+            "Тематическая фильтрация и аннотация корпуса экономического дискурса РК. "
+            "По умолчанию пишет НОВУЮ версию корпуса и не трогает замороженный v1."
+        ),
+    )
+    parser.add_argument(
+        "--input-dir",
+        type=Path,
+        default=RAW_TG_DIR,
+        help=f"Каталог с сырыми parquet Telegram / шикі parquet каталогы (default: {RAW_TG_DIR}).",
+    )
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=DEFAULT_OUT_PARQUET,
+        help=(
+            "Куда писать корпус аналитического окна. Имена файла окна сбора и "
+            "отчёта выводятся отсюда же. / Корпус жолы (default: "
+            f"{DEFAULT_OUT_PARQUET.name})."
+        ),
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help=(
+            "Полный проход БЕЗ записи: показывает, что получилось бы. / "
+            "Жазусыз толық өту."
+        ),
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help=(
+            "Разрешить перезапись существующих целевых файлов. Без него прогон "
+            "отказывается их трогать. / Бар файлдарды басып жазуға рұқсат."
+        ),
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Точка входа / Кіру нүктесі."""
+    sys.stdout.reconfigure(encoding="utf-8")  # кириллица в Windows-консоли
+    args = parse_args(argv)
+    LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    logger.add(LOGS_DIR / "filter_and_annotate.log", rotation="5 MB", encoding="utf-8")
+    try:
+        report = run(
+            input_dir=args.input_dir,
+            output=args.output,
+            dry_run=args.dry_run,
+            force=args.force,
+            argv=sys.argv if argv is None else ["filter_and_annotate.py", *argv],
+        )
+    except OutputExistsError as exc:
+        logger.error(str(exc))
+        return 2
+    except UnreadableInputError as exc:
+        logger.error("Прогон остановлен: {}", exc)
+        return 3
+    _print_summary(report)
+    return 0
+
+
 if __name__ == "__main__":
-    sys.stdout.reconfigure(encoding="utf-8")  # корректный вывод кириллицы в Windows-консоли
-    _report = run()
-    _print_summary(_report)
+    sys.exit(main())

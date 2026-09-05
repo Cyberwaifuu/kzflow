@@ -1,0 +1,358 @@
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+
+import pandas as pd  # noqa: E402
+from loguru import logger  # noqa: E402
+
+import build_annotation_sample as bas  # noqa: E402
+import filter_and_annotate as fa  # noqa: E402
+
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8")
+    except (AttributeError, ValueError):
+        pass
+
+OUT_DIR = (
+    Path(sys.argv[1]).resolve()
+    if len(sys.argv) > 1
+    else Path(tempfile.mkdtemp(prefix="docid_sampler_fixes_"))
+)
+
+CAPTURED: list[tuple[str, str]] = []
+FAILURES: list[str] = []
+
+POST_COLS = ["id", "channel", "date", "text", "actor_type", "views", "forwards", "replies_count"]
+COMMENT_COLS = ["id", "parent_post_id", "channel", "date", "text", "actor_type", "user_hash"]
+
+
+def _setup() -> None:
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    CAPTURED.clear()
+    FAILURES.clear()
+    logger.remove()
+    logger.add(
+        lambda m: CAPTURED.append((m.record["level"].name, m.record["message"])),
+        level="DEBUG",
+    )
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        FAILURES.append(label)
+    print(f"  [{'PASS' if condition else 'FAIL'}] {label}")
+
+
+def mark() -> int:
+    return len(CAPTURED)
+
+
+def since(m: int) -> list[tuple[str, str]]:
+    return CAPTURED[m:]
+
+
+def case_dir(name: str) -> Path:
+    d = OUT_DIR / name
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+# D1. Детерминированный doc_id
+def build_corpus_input(d: Path) -> Path:
+    src = d / "raw"
+    src.mkdir(parents=True, exist_ok=True)
+    posts = [
+        {"id": 100, "channel": "@alpha", "date": f"2026-03-{k:02d}T09:00:00+00:00",
+         "text": f"Инфляция и тарифы: обзор номер {k} по экономике региона",
+         "actor_type": "government", "views": 1, "forwards": 0, "replies_count": 1}
+        for k in range(1, 10)
+    ]
+    # Пост и комментарий с одинаковым числовым id в одном канале: без префикса,
+    # кодирующего source, их doc_id совпали бы.
+    posts.append({"id": 777, "channel": "@alpha", "date": "2026-03-11T09:00:00+00:00",
+                  "text": "Курс тенге и цены на бензин обсудили сегодня подробно",
+                  "actor_type": "government", "views": 1, "forwards": 0, "replies_count": 1})
+    pd.DataFrame(posts, columns=POST_COLS).to_parquet(src / "alpha_posts.parquet", index=False)
+    pd.DataFrame(
+        [{"id": 777, "parent_post_id": 100, "channel": "@alpha",
+          "date": "2026-03-12T09:00:00+00:00",
+          "text": "Согласен, налоги и тарифы растут быстрее зарплаты",
+          "actor_type": "mass", "user_hash": "h1"}],
+        columns=COMMENT_COLS,
+    ).to_parquet(src / "alpha_comments.parquet", index=False)
+    return src
+
+
+def d1_deterministic_doc_id() -> None:
+    print("\nD1. doc_id детерминирован и не сталкивается (находка 2)")
+    check(fa.make_doc_id("telegram_post", "@a:1") == fa.make_doc_id("telegram_post", "@a:1"),
+          "одна и та же пара (source, source_id) даёт один и тот же id")
+    check(fa.make_doc_id("telegram_post", "@a:100") != fa.make_doc_id("telegram_comment", "@a:100"),
+          "пост и комментарий с одинаковым числовым id не сталкиваются")
+    check(fa.make_doc_id("telegram_post", "@zakonkz:15836") == "tgpost_@zakonkz:15836",
+          "формат читаем и повторяет nbweb_<id>: tgpost_@zakonkz:15836")
+    check(fa.make_doc_id("telegram_comment", "@q:9") == "tgcomment_@q:9",
+          "и для комментариев: tgcomment_@q:9")
+
+    d = case_dir("d1")
+    src = build_corpus_input(d)
+    first = fa.run(input_dir=src, output=d / "run1" / "c.parquet", argv=["t"])
+    second = fa.run(input_dir=src, output=d / "run2" / "c.parquet", argv=["t"])
+    a = pd.read_parquet(d / "run1" / "c.parquet")
+    b = pd.read_parquet(d / "run2" / "c.parquet")
+
+    check(len(a) > 0 and len(a) == len(b), f"оба прогона дали по {len(a)} документов")
+    check(list(a["doc_id"]) == list(b["doc_id"]),
+          "ПОВТОРНЫЙ ПРОГОН ДАЛ ТЕ ЖЕ doc_id (раньше uuid4 менял их полностью)")
+    check(first["run_identity"]["run_id"] != second["run_identity"]["run_id"],
+          "при этом run_id у прогонов разный — меняется прогон, а не ключ соединения")
+    check(a["doc_id"].is_unique, "doc_id уникальны")
+    check(not a["doc_id"].astype(str).str.match(r"^[0-9a-f-]{36}$").any(),
+          "ни один id больше не выглядит как uuid4")
+
+    ids = set(a["doc_id"])
+    check("tgpost_@alpha:777" in ids and "tgcomment_@alpha:777" in ids,
+          "пост 777 и комментарий 777 сосуществуют как разные документы")
+    # id обратим: из него читается источник и платформенный id.
+    row = a[a["doc_id"] == "tgpost_@alpha:777"].iloc[0]
+    check(row["source"] == "telegram_post" and row["source_id"] == "@alpha:777",
+          "id обратим в (source, source_id)")
+
+
+# D2. Сэмплер не затирает готовую разметку
+def labeled_frame(n_labeled: int, n_total: int = 5) -> pd.DataFrame:
+    rows = []
+    for i in range(n_total):
+        rows.append({
+            "doc_id": f"tgpost_@a:{i}",
+            "text": "текст",
+            "label_sentiment": (1 if i < n_labeled else None),
+            "labeled_by": ("sabina" if i < n_labeled else None),
+        })
+    return pd.DataFrame(rows)
+
+
+def d2_sampler_refuses_to_clobber_labels() -> None:
+    print("\nD2. Сэмплер не пишет поверх готовой разметки (находка 3)")
+    d = case_dir("d2")
+
+    fresh = d / "not_there_yet.parquet"
+    ok = True
+    try:
+        bas.check_output_safe(fresh, force=False)
+    except bas.AnnotationOverwriteError:
+        ok = False
+    check(ok, "несуществующий путь — записывать можно")
+
+    labeled = d / "labeled.parquet"
+    labeled_frame(5, 5).to_parquet(labeled, index=False)
+    before = labeled.read_bytes()
+    raised = None
+    try:
+        bas.check_output_safe(labeled, force=False)
+    except bas.AnnotationOverwriteError as exc:
+        raised = str(exc)
+    check(raised is not None, "файл с разметкой → AnnotationOverwriteError")
+    check(raised is not None and "5 из 5" in raised, "сообщение называет, сколько меток потеряется")
+    check(raised is not None and "--force" in raised and "--output" in raised,
+          "сообщение показывает оба выхода: другой путь или --force")
+    check(labeled.read_bytes() == before, "файл не тронут")
+
+    # Частичная разметка тоже защищена.
+    partial = d / "partial.parquet"
+    labeled_frame(1, 5).to_parquet(partial, index=False)
+    raised2 = None
+    try:
+        bas.check_output_safe(partial, force=False)
+    except bas.AnnotationOverwriteError as exc:
+        raised2 = str(exc)
+    check(raised2 is not None and "1 из 5" in raised2, "одна-единственная метка тоже защищает файл")
+
+    # Пустой (неразмеченный) файл перезаписывается, но громко.
+    empty = d / "empty_labels.parquet"
+    labeled_frame(0, 5).to_parquet(empty, index=False)
+    m = mark()
+    ok2 = True
+    try:
+        bas.check_output_safe(empty, force=False)
+    except bas.AnnotationOverwriteError:
+        ok2 = False
+    check(ok2, "файл без единой метки перезаписывается")
+    check(any(lvl == "WARNING" for lvl, _ in since(m)), "но об этом говорится вслух")
+
+    # Чужой формат - отказ, а не молчаливая перезапись.
+    alien = d / "alien.parquet"
+    pd.DataFrame([{"a": 1}]).to_parquet(alien, index=False)
+    raised3 = None
+    try:
+        bas.check_output_safe(alien, force=False)
+    except bas.AnnotationOverwriteError as exc:
+        raised3 = str(exc)
+    check(raised3 is not None and "label_sentiment" in raised3,
+          "файл без колонки label_sentiment — отказ")
+
+    # Нечитаемый файл - отказ (нельзя доказать, что разметки нет).
+    broken = d / "broken.parquet"
+    broken.write_bytes(b"not a parquet")
+    raised4 = None
+    try:
+        bas.check_output_safe(broken, force=False)
+    except bas.AnnotationOverwriteError as exc:
+        raised4 = str(exc)
+    check(raised4 is not None, "нечитаемый файл — отказ, а не перезапись вслепую")
+
+    # --force разрешает, но громко.
+    m = mark()
+    ok3 = True
+    try:
+        bas.check_output_safe(labeled, force=True)
+    except bas.AnnotationOverwriteError:
+        ok3 = False
+    check(ok3, "--force снимает запрет")
+    check(any(lvl == "WARNING" and "--force" in t for lvl, t in since(m)),
+          "и это отмечено WARNING")
+
+    check(bas.parse_args([]).force is False, "--force по умолчанию выключен")
+    check(bas.parse_args(["--force"]).force is True, "--force парсится")
+
+    # Живой файл разметки проекта защищён (только чтение, ничего не пишем).
+    live = bas.DEFAULT_OUT_PARQUET
+    if live.exists():
+        raised5 = None
+        try:
+            bas.check_output_safe(live, force=False)
+        except bas.AnnotationOverwriteError as exc:
+            raised5 = str(exc)
+        check(raised5 is not None and "500" in raised5,
+              "реальный sample_for_labeling.parquet (500 меток) защищён")
+    else:
+        check(True, "реального файла разметки нет — проверять нечего")
+
+
+def d2b_backup_before_write() -> None:
+    print("\nD2b. Перед перезаписью делается резервная копия (находка 3)")
+    d = case_dir("d2b")
+    calls: list[Path] = []
+
+    def stub_backup(timestamp: str, src: Path = None):
+        # Заглушка вместо настоящей: тест не должен писать в data/annotation/backups/.
+        calls.append(Path(src))
+        if src is None or not Path(src).exists():
+            return None
+        dst = d / f"backup_{timestamp}_{Path(src).name}"
+        shutil.copy2(src, dst)
+        return dst
+
+    target = d / "labeled.parquet"
+    labeled_frame(3, 5).to_parquet(target, index=False)
+    original = target.read_bytes()
+
+    real_backup, real_load, real_build, real_report = (
+        bas.make_session_backup, bas.load_eligible, bas.build_sample, bas.build_report,
+    )
+    bas.make_session_backup = stub_backup
+    bas.load_eligible = lambda p: (pd.DataFrame({"x": [1]}), {"stub": True})
+    bas.build_sample = lambda e, t, s: (
+        pd.DataFrame([{"doc_id": "tgpost_@a:1", "label_sentiment": None}]), {"strata": []},
+    )
+    bas.build_report = lambda *a, **k: {"stub": True}
+    try:
+        bas.run(target_size=1, seed=1, output=target, input_path=d / "in.parquet", force=True)
+    finally:
+        (bas.make_session_backup, bas.load_eligible,
+         bas.build_sample, bas.build_report) = (real_backup, real_load, real_build, real_report)
+
+    check(len(calls) == 1 and calls[0] == target,
+          "make_session_backup вызван ровно один раз и именно для целевого файла")
+    saved = list(d.glob("backup_*"))
+    check(len(saved) == 1, "резервная копия создана")
+    check(bool(saved) and saved[0].read_bytes() == original,
+          "в копии — ПРЕЖНЕЕ содержимое файла (снята ДО записи)")
+    check(target.read_bytes() != original, "а сам файл после этого перезаписан")
+
+
+# D3. --input и отсутствие мутации глобалов
+def d3_input_and_no_globals() -> None:
+    print("\nD3. Сэмплер умеет --input и не мутирует глобалы (находка 32)")
+    args = bas.parse_args([])
+    check(args.input_path == bas.DEFAULT_IN_PARQUET,
+          f"--input по умолчанию: {args.input_path.name}")
+    custom = bas.FILTERED_DIR / "all_documents_v3.parquet"
+    check(bas.parse_args(["--input", str(custom)]).input_path == custom,
+          "--input принимает актуальный корпус (v3)")
+    check(bas.parse_args(["--output", "x.parquet"]).output == Path("x.parquet"),
+          "--output по-прежнему работает")
+
+    src = open(PROJECT_ROOT / "scripts" / "build_annotation_sample.py", encoding="utf-8").read()
+    # Смотрим только на код: в комментариях старое поведение упоминается нарочно.
+    code = [ln for ln in src.splitlines() if not ln.lstrip().startswith("#")]
+    check(not any("global OUT_PARQUET" in ln for ln in code),
+          "в run() больше нет мутации global OUT_PARQUET")
+    check(not any("load_eligible(IN_PARQUET)" in ln for ln in code),
+          "вход больше не зашит в run() как модульная константа")
+    check("load_eligible(input_path)" in src, "run() читает корпус по переданному пути")
+
+    check(bas.derive_report_path(bas.DEFAULT_OUT_PARQUET) == bas.DEFAULT_OUT_REPORT,
+          "для пути по умолчанию имя отчёта историческое (sampling_report.json)")
+    other = bas.ANNOTATION_DIR / "sample_v3.parquet"
+    check(bas.derive_report_path(other).name == "sample_v3_sampling_report.json",
+          "для своего --output отчёт кладётся рядом и не затирает чужой")
+
+    before = (bas.IN_PARQUET, bas.OUT_PARQUET, bas.OUT_REPORT)
+    d = case_dir("d3")
+    real_load, real_build, real_report, real_backup = (
+        bas.load_eligible, bas.build_sample, bas.build_report, bas.make_session_backup,
+    )
+    bas.load_eligible = lambda p: (pd.DataFrame({"x": [1]}), {})
+    bas.build_sample = lambda e, t, s: (pd.DataFrame([{"doc_id": "d", "label_sentiment": None}]), {})
+    bas.build_report = lambda *a, **k: {}
+    bas.make_session_backup = lambda ts, src=None: None
+    try:
+        bas.run(target_size=1, seed=1, output=d / "out.parquet", input_path=d / "in.parquet")
+    finally:
+        (bas.load_eligible, bas.build_sample,
+         bas.build_report, bas.make_session_backup) = (real_load, real_build, real_report, real_backup)
+    check((bas.IN_PARQUET, bas.OUT_PARQUET, bas.OUT_REPORT) == before,
+          "после прогона модульные константы не изменились")
+
+
+def main() -> None:
+    _setup()
+    print("=" * 78)
+    print("Регрессия находок 2, 3, 32 (аудит 2026-09-04)")
+    print(f"Артефакты: {OUT_DIR}")
+    print("=" * 78)
+
+    d1_deterministic_doc_id()
+    d2_sampler_refuses_to_clobber_labels()
+    d2b_backup_before_write()
+    d3_input_and_no_globals()
+
+    print("\n" + "=" * 78)
+    if FAILURES:
+        for f in FAILURES:
+            print(f"  x {f}")
+        raise AssertionError(f"провалено проверок / тексеру сәтсіз: {len(FAILURES)}")
+    print("ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")
+    print("=" * 78)
+
+
+def test_docid_and_sampler_fixes() -> None:
+    """Точка входа для pytest. / pytest үшін кіру нүктесі."""
+    main()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except AssertionError as exc:
+        print(exc)
+        sys.exit(1)

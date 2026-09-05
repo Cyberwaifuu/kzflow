@@ -8,6 +8,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
 from loguru import logger
 
 # Пути проекта / Жоба жолдары
@@ -158,6 +160,29 @@ def _frame_for_disk(df: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def _pinned_schema(out: pd.DataFrame, path: Path) -> "pa.Schema | None":
+    """Схема Arrow прежнего файла для тех же колонок; новые колонки - по выводу."""
+    if not path.exists():
+        return None
+    try:
+        prev = pq.read_schema(path)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Не прочитал схему {}: {}. Пишу с выводом типов. / Схема оқылмады.",
+            path.name, exc,
+        )
+        return None
+
+    inferred = pa.Schema.from_pandas(out, preserve_index=False)
+    fields = []
+    for name in out.columns:
+        if name in prev.names and not pa.types.is_null(prev.field(name).type):
+            fields.append(prev.field(name).with_nullable(True))
+        else:
+            fields.append(inferred.field(name).with_nullable(True))
+    return pa.schema(fields)
+
+
 def atomic_save(df: pd.DataFrame, path: Path = SAMPLE_PARQUET) -> None:
     """
     Атомарная перезапись всей таблицы: пишем во временный файл рядом, затем
@@ -166,7 +191,22 @@ def atomic_save(df: pd.DataFrame, path: Path = SAMPLE_PARQUET) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     try:
-        _frame_for_disk(df).to_parquet(tmp, index=False)
+        out = _frame_for_disk(df)
+        schema = _pinned_schema(out, path)
+        table = None
+        if schema is not None:
+            try:
+                table = pa.Table.from_pandas(out, schema=schema, preserve_index=False)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "Схема прежнего {} не подошла ({}: {}), пишу с выводом типов. "
+                    "Проверьте, не изменился ли смысл колонок. / Ескі схема "
+                    "келмеді, типтер автоматты анықталады.",
+                    path.name, type(exc).__name__, exc,
+                )
+        if table is None:
+            table = pa.Table.from_pandas(out, preserve_index=False)
+        pq.write_table(table, tmp)
         os.replace(tmp, path)
     except BaseException:
         try:
