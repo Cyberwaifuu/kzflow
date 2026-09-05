@@ -8,6 +8,7 @@ import random
 import re
 import sys
 import time
+import uuid
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -54,6 +55,23 @@ SLEEP_MAX: float = 2.5
 MAX_RETRIES: int = 3             # ретраи на 5xx/timeout
 BACKOFF_BASE: float = 2.0        # экспоненциальный backoff: BACKOFF_BASE**attempt
 MAX_CONSECUTIVE_FAILURES: int = 10  # подряд неудач -> аварийная остановка
+
+# Валидация кэша статей
+# Кэш-файл принимается только если он похож на настоящую статью. Мягкий 404,
+MIN_CACHED_HTML_BYTES: int = 2000    # меньше - это не страница сайта
+MIN_CACHED_BODY_CHARS: int = 100     # меньше - тело не извлеклось по-настоящему
+# Много отказов подряд = скорее всего сменилась вёрстка, а не битый кэш.
+# Көп бас тарту = вёрстка өзгерген болуы мүмкін.
+CACHE_REJECT_ALARM: int = 10
+
+# Подвыборка для пересчёта word_count в validate_rows: фиксированный seed, чтобы
+# «валидация пройдена» означало одно и то же при повторном прогоне.
+VALIDATION_SAMPLE_SEED: int = 20260906
+VALIDATION_SAMPLE_SIZE: int = 20
+
+# Сколько элементов сайт кладёт на одну страницу листинга (замер по кэшу
+# 2026-09-06: 140 элементов на 14 страницах). Нужно, чтобы отличить «последняя
+LISTING_PAGE_SIZE: int = 10
 
 # Казахстан (Алматы) - фиксированный UTC+5 круглый год (DST отменён), как в RSS-доборе.
 ALMATY_TZ = timezone(timedelta(hours=5))
@@ -130,6 +148,34 @@ def clean_ws(text: str) -> str:
     return _WS_RE.sub(" ", text or "").strip()
 
 
+def find_body_element(soup: BeautifulSoup):
+    """Найти узел с телом статьи - единственное место, где перечислены селекторы."""
+    return (soup.find("div", class_="post__content-text")
+            or soup.find("div", class_="post__content")
+            or soup.find(class_="formatted-body")
+            or soup.find("article", class_="post"))
+
+
+def extract_body_text(soup: BeautifulSoup) -> str:
+    """Чистый текст тела статьи ('' если тела нет). Мақала денесінің таза мәтіні."""
+    el = find_body_element(soup)
+    return clean_ws(el.get_text(" ", strip=True)) if el else ""
+
+
+def validate_article_html(html: str | None) -> tuple[bool, str]:
+    """Похож ли HTML на настоящую статью? Возвращает (ok, причина_отказа)."""
+    if html is None:
+        return False, "нет содержимого"
+    if len(html) < MIN_CACHED_HTML_BYTES:
+        return False, f"слишком короткий HTML ({len(html)} б < {MIN_CACHED_HTML_BYTES})"
+    body = extract_body_text(make_soup(html))
+    if not body:
+        return False, "тело статьи не извлекается (нет ни одного известного селектора)"
+    if len(body) < MIN_CACHED_BODY_CHARS:
+        return False, f"тело подозрительно короткое ({len(body)} симв. < {MIN_CACHED_BODY_CHARS})"
+    return True, ""
+
+
 def file_sha256(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -143,12 +189,30 @@ def text_hash(text: str) -> str:
     return hashlib.sha1(fa.normalize_for_hash(text).encode("utf-8")).hexdigest()
 
 
+def _tmp_path(path: Path) -> Path:
+    """Уникальное имя временного файла рядом с целью: точка-префикс + pid + uuid."""
+    return path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+
+
+def _cleanup_tmp(tmp: Path) -> None:
+    """Убрать temp после сбоя, не маскируя исходное исключение."""
+    try:
+        if tmp.exists():
+            os.remove(tmp)
+    except OSError:
+        pass
+
+
 def atomic_to_parquet(df: pd.DataFrame, path: Path) -> None:
-    """Атомарная запись parquet: temp в той же папке + os.replace."""
+    """Атомарная запись parquet: уникальный temp в той же папке + os.replace."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    df.to_parquet(tmp, index=False)
-    os.replace(tmp, path)
+    tmp = _tmp_path(path)
+    try:
+        df.to_parquet(tmp, index=False)
+        os.replace(tmp, path)
+    except BaseException:
+        _cleanup_tmp(tmp)
+        raise
 
 
 def atomic_write_v2(df: pd.DataFrame) -> None:
@@ -159,16 +223,151 @@ def atomic_write_v2(df: pd.DataFrame) -> None:
     v1_schema = pq.read_schema(V1_FROZEN)
     table = pa.Table.from_pandas(df, schema=v1_schema, preserve_index=False)
     OUT_V2.parent.mkdir(parents=True, exist_ok=True)
-    tmp = OUT_V2.with_name(OUT_V2.name + ".tmp")
-    pq.write_table(table, tmp)
-    os.replace(tmp, OUT_V2)
+    tmp = _tmp_path(OUT_V2)
+    try:
+        pq.write_table(table, tmp)
+        os.replace(tmp, OUT_V2)
+    except BaseException:
+        _cleanup_tmp(tmp)
+        raise
 
 
 def atomic_write_text(text: str, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    tmp = _tmp_path(path)
+    try:
+        tmp.write_text(text, encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        _cleanup_tmp(tmp)
+        raise
+
+
+def quarantine_unreadable(path: Path, reason: str) -> Path:
+    """Отложить нечитаемый файл в сторону вместо записи поверх него."""
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    aside = path.with_name(f"{path.name}.corrupt_{stamp}")
+    if aside.exists():
+        aside = path.with_name(f"{path.name}.corrupt_{stamp}_{uuid.uuid4().hex[:8]}")
+    try:
+        os.replace(path, aside)
+    except OSError as move_exc:
+        logger.error(
+            "НЕ ПРОЧИТАН {}: {}. И отложить его в {} не вышло: {}. НИЧЕГО НЕ ЗАПИСАНО. / "
+            "Оқылмады әрі шетке қойылмады: ештеңе жазылмады.",
+            path, reason, aside, move_exc,
+        )
+        raise RuntimeError(f"{path}: не читается ({reason}) и не переносится ({move_exc})")
+    logger.error(
+        "НЕ ПРОЧИТАН {}: {}. Файл НЕ перезаписан и НЕ удалён, отложен в {}; на его "
+        "место пишутся ТОЛЬКО строки этого прогона, прежние остались в карантине. / "
+        "Оқылмады: файл {} ішіне қойылды.",
+        path, reason, aside, aside,
+    )
+    return aside
+
+
+def merge_raw_layer(new_df: pd.DataFrame, path: Path) -> dict:
+    """Слить строки прогона в существующий сырой слой по source_id, а не заменить его."""
+    stats = {"existing_rows": 0, "run_rows": int(len(new_df)), "updated": 0,
+             "added": 0, "carried_over": 0, "total_rows": int(len(new_df)),
+             "rows_without_key": 0, "quarantined_unreadable": False,
+             "skipped_empty_run": False}
+
+    old_df: pd.DataFrame | None = None
+    if path.exists():
+        try:
+            old_df = pd.read_parquet(path)
+        except Exception as exc:  # noqa: BLE001
+            quarantine_unreadable(path, f"{type(exc).__name__}: {exc}")
+            stats["quarantined_unreadable"] = True
+            old_df = None
+
+    if old_df is None or old_df.empty:
+        atomic_to_parquet(new_df, path)
+        stats["added"] = int(len(new_df))
+        logger.info("Сырой слой: {} строк (прежнего файла нет/пуст) → {}", len(new_df), path.name)
+        return stats
+
+    stats["existing_rows"] = int(len(old_df))
+    if "source_id" not in old_df.columns:
+        # Не наш формат - трогать нельзя, иначе потеряем неизвестно что.
+        quarantine_unreadable(path, "нет колонки source_id (чужой формат файла)")
+        stats["quarantined_unreadable"] = True
+        atomic_to_parquet(new_df, path)
+        stats["added"] = int(len(new_df))
+        return stats
+
+    # Прогон не дал ни одной строки -> накопленное не переписываем вовсе.
+    if new_df.empty:
+        stats.update(carried_over=int(len(old_df)), total_rows=int(len(old_df)),
+                     skipped_empty_run=True)
+        logger.info(
+            "Прогон не дал строк в окне: сырой слой {} не переписываю ({} строк на месте). / "
+            "Прогон бос: {} файлы өзгертілмейді.",
+            path.name, len(old_df), path.name,
+        )
+        return stats
+
+    def _keys(frame: pd.DataFrame) -> pd.Series:
+        """Ключ слияния как непустая строка; пустой ключ в вытеснении не участвует."""
+        s = frame["source_id"]
+        return s.where(s.notna(), "").astype(str).str.strip()
+
+    new_key = _keys(new_df)
+    old_key = _keys(old_df)
+    new_ids = set(new_key[new_key != ""])
+    old_ids = set(old_key[old_key != ""])
+    stats["updated"] = len(new_ids & old_ids)
+    stats["added"] = len(new_ids - old_ids)
+    # Строка без source_id не должна вытеснять все прежние безключевые строки
+    # (дефект батча A с NaN-id, повторённый бы здесь через isin("")).
+    stats["rows_without_key"] = int((new_key == "").sum() + (old_key == "").sum())
+    if stats["rows_without_key"]:
+        logger.warning(
+            "В сыром слое {} строк без source_id: в дедупликации не участвуют, "
+            "переносятся как есть. / {} жол кілтсіз: дедупликацияға қатыспайды.",
+            stats["rows_without_key"], stats["rows_without_key"],
+        )
+
+    carried = old_df[~old_key.isin(new_ids) | (old_key == "")]
+    stats["carried_over"] = int(len(carried))
+
+    # Объединение колонок: ни одна колонка, уже лежащая на диске, не теряется.
+    cols = list(dict.fromkeys(list(old_df.columns) + list(new_df.columns)))
+    merged = pd.concat(
+        [carried.reindex(columns=cols), new_df.reindex(columns=cols)],
+        ignore_index=True,
+    )
+    # Порядок стабильный и осмысленный - по дате, затем по id.
+    if "date" in merged.columns:
+        merged = merged.sort_values(
+            ["date", "source_id"], kind="mergesort", na_position="last"
+        ).reset_index(drop=True)
+    stats["total_rows"] = int(len(merged))
+
+    merged_keys = set(_keys(merged)) - {""}
+    lost = (old_ids | new_ids) - merged_keys
+    if lost:
+        raise RuntimeError(
+            f"Слияние сырого слоя потеряло {len(lost)} ключей: {sorted(lost)[:5]}"
+        )
+
+    atomic_to_parquet(merged, path)
+    # Контрольное перечитывание: запись обязана быть проверена по файлу, а не по
+    # кадру в памяти. Жазылғанды файлдан қайта оқып тексереміз.
+    n_disk = len(pd.read_parquet(path, columns=["source_id"]))
+    if n_disk != stats["total_rows"]:
+        raise RuntimeError(
+            f"{path}: после записи на диске {n_disk} строк вместо {stats['total_rows']}"
+        )
+    logger.success(
+        "Сырой слой слит по source_id: {} строк = {} прежних (сохранено) + {} новых "
+        "+ {} обновлённых; было {}. / Шикі қабат source_id бойынша біріктірілді.",
+        stats["total_rows"], stats["carried_over"], stats["added"],
+        stats["updated"], stats["existing_rows"],
+    )
+    return stats
 
 
 # Fetcher: robots + вежливость + ретраи + аварийная остановка
@@ -180,6 +379,11 @@ class Fetcher:
         self.session.headers.update(HEADERS)
         self.consecutive_failures = 0
         self.n_requests = 0
+        # Счётчики кэша статей - попадают в отчёт, чтобы
+        # «переиспользовали мусор» нельзя было спутать с «всё скачалось».
+        self.cache_hits = 0
+        self.cache_rejected = 0
+        self.cache_written = 0
         self.robots = RobotFileParser()
         self._load_robots()
 
@@ -251,17 +455,88 @@ class Fetcher:
             )
 
     def get_article_html(self, section: str, art_id: str, url: str) -> str | None:
-        """Кэш статьи (resume-safe): если файл есть - читаем, иначе качаем и кэшируем."""
+        """Кэш статьи (resume-safe) С проверкой содержимого."""
         cache = HTML_CACHE_DIR / section / f"{art_id}.html"
+        meta_path = cache.with_suffix(".meta.json")
+
         if cache.exists():
-            logger.debug("Кэш-хит статьи {}/{}", section, art_id)
-            return cache.read_text(encoding="utf-8", errors="replace")
+            cached = cache.read_text(encoding="utf-8", errors="replace")
+            ok, reason = validate_article_html(cached)
+            # Sidecar есть -> сверяем длину: файл могли обрезать после записи.
+            if ok and meta_path.exists():
+                try:
+                    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                    recorded = int(meta.get("content_length", -1))
+                    if recorded >= 0 and recorded != len(cached):
+                        ok, reason = False, (
+                            f"длина не совпала с записанной при кэшировании "
+                            f"({len(cached)} != {recorded}) — файл изменился/обрезан"
+                        )
+                except Exception as exc:  # noqa: BLE001 - sidecar не критичен
+                    logger.warning(
+                        "Кэш {}/{}: не читается meta-файл ({}: {}); проверяю только по содержимому.",
+                        section, art_id, type(exc).__name__, exc,
+                    )
+            if ok:
+                self.cache_hits += 1
+                logger.debug("Кэш-хит статьи {}/{} (проверен)", section, art_id)
+                return cached
+            self.cache_rejected += 1
+            logger.warning(
+                "КЭШ ОТКЛОНЁН {}/{}: {}. Считаю промахом и перекачиваю, иначе эта "
+                "статья молча выпала бы из корпуса. / Кэш қабылданбады: қайта жүктеймін.",
+                section, art_id, reason,
+            )
+            if self.cache_rejected == CACHE_REJECT_ALARM:
+                logger.error(
+                    "Отклонено кэш-файлов подряд: {}. Это больше похоже на смену вёрстки "
+                    "сайта, чем на битый кэш: проверьте селекторы в find_body_element, "
+                    "иначе прогон перекачает весь кэш и всё равно не найдёт тел статей. / "
+                    "Вёрстка өзгерген болуы мүмкін: find_body_element селекторларын тексеріңіз.",
+                    self.cache_rejected,
+                )
+
         html = self.get(url)
-        if html is not None:
-            cache.parent.mkdir(parents=True, exist_ok=True)
-            tmp = cache.with_name(cache.name + ".tmp")
+        if html is None:
+            return None
+
+        ok, reason = validate_article_html(html)
+        if not ok:
+            # Мусор в кэш не кладём: иначе следующий прогон опять его отвергнет
+            # и снова сходит в сеть. Мәтінсіз бетті кэшке салмаймыз.
+            logger.warning(
+                "Скачанная статья {}/{} не прошла проверку: {}. В кэш НЕ кладу. / "
+                "Жүктелген бет тексерістен өтпеді, кэшке салынбайды.",
+                section, art_id, reason,
+            )
+            return html
+
+        cache.parent.mkdir(parents=True, exist_ok=True)
+        tmp = _tmp_path(cache)
+        try:
             tmp.write_text(html, encoding="utf-8")
             os.replace(tmp, cache)
+        except BaseException:
+            _cleanup_tmp(tmp)
+            raise
+        meta = {
+            "section": section,
+            "article_id": art_id,
+            "url": url,
+            "content_length": len(html),
+            "body_present": True,
+            "body_length": len(extract_body_text(make_soup(html))),
+            "cached_at": datetime.now(ALMATY_TZ).isoformat(),
+            "validator": {
+                "min_html_bytes": MIN_CACHED_HTML_BYTES,
+                "min_body_chars": MIN_CACHED_BODY_CHARS,
+            },
+        }
+        try:
+            atomic_write_text(json.dumps(meta, ensure_ascii=False, indent=2), meta_path)
+        except OSError as exc:
+            logger.warning("Не записал meta для {}/{}: {}", section, art_id, exc)
+        self.cache_written += 1
         return html
 
 
@@ -341,11 +616,9 @@ def parse_article(html: str, section: str, art_id: str, fetched_url: str) -> dic
     og_title = _meta(soup, "og:title")
     og_url = _meta(soup, "og:url")
 
-    body_el = (soup.find("div", class_="post__content-text")
-               or soup.find("div", class_="post__content")
-               or soup.find(class_="formatted-body")
-               or soup.find("article", class_="post"))
-    body = clean_ws(body_el.get_text(" ", strip=True)) if body_el else ""
+    # Селекторы тела живут в find_body_element - там же, где их видит валидация
+    # кэша. Не дублировать здесь. Дене селекторлары - бір жерде.
+    body = extract_body_text(soup)
 
     pdf_url = None
     for a in soup.find_all("a", href=True):
@@ -403,16 +676,40 @@ def collect_candidates(
     needed_years = list(range(d_from.year, d_to.year + 1))
 
     candidates: dict[str, dict] = {}   # id -> candidate (глобально уникальный id -> дедуп между разделами)
-    diag: dict = {"pages_fetched": {}, "items_found": {}, "items_in_window": {}}
+    diag: dict = {
+        "pages_fetched": {}, "items_found": {}, "items_in_window": {},
+        "pages_failed": {},              # страниц-листингов, не отдавшихся вовсе
+        "listing_empty_stops": {},       # пустых листингов (норма или смена вёрстки)
+        "sections_skipped": [],          # раздел не открылся целиком
+        "rubric_years_missing": [],      # год не найден среди рубрик раздела
+        "rubric_years_empty": [],        # год закрыт, но не дал ни одного элемента
+        "pagination_markup_missing": [], # полная страница без ссылок ?page=
+        "incomplete_rubric_years": [],   # год, обойдённый не до конца, с причиной
+        "max_pages_truncated": [],       # обход оборван нашим же --max-pages
+    }
+
+    def _mark_incomplete(section: str, year: int, page: int, reason: str) -> None:
+        """Зафиксировать рубрику-год, обойдённую не до конца, и сказать об этом вслух."""
+        diag["incomplete_rubric_years"].append(
+            {"section": section, "year": year, "stopped_at_page": page, "reason": reason}
+        )
 
     for slug in sections:
         diag["pages_fetched"][slug] = 0
         diag["items_found"][slug] = 0
         diag["items_in_window"][slug] = 0
+        diag["pages_failed"][slug] = 0
+        diag["listing_empty_stops"][slug] = 0
 
         base_html = fetcher.get(f"{BASE}/ru/news/{slug}")
         if base_html is None:
-            logger.error("Раздел {}: не получил страницу раздела — пропускаю", slug)
+            logger.error(
+                "Раздел {}: страница раздела не получена, ПРОПУСКАЮ ВЕСЬ РАЗДЕЛ, "
+                "ни один год не обойдён. Это НЕ пустой раздел, это несобранные данные. / "
+                "Бөлім ашылмады — БҮКІЛ БӨЛІМ өткізілді, деректер жиналмады.",
+                slug,
+            )
+            diag["sections_skipped"].append(slug)
             continue
         year_map = discover_year_rubrics(make_soup(base_html), slug)
         # фолбэк к известным рубрикам
@@ -425,22 +722,71 @@ def collect_candidates(
         for year in needed_years:
             rubric_url = year_map.get(year)
             if not rubric_url:
-                logger.warning("Раздел {}: рубрика за {} не найдена — пропускаю год", slug, year)
+                logger.warning(
+                    "Раздел {}: рубрика за {} не найдена среди year-ссылок и не покрыта "
+                    "known_rubrics: год НЕ обойдён (это несобранные данные, не пустой год). / "
+                    "{} жылғы рубрика табылмады — жыл аралданбады.",
+                    slug, year, year,
+                )
+                diag["rubric_years_missing"].append({"section": slug, "year": year})
+                _mark_incomplete(slug, year, 0, "рубрика за год не найдена")
                 continue
             page = 1
+            items_this_year = 0
             while True:
                 if max_pages is not None and page > max_pages:
-                    logger.info("Раздел {} год {}: достигнут --max-pages={}", slug, year, max_pages)
+                    logger.warning(
+                        "Раздел {} год {}: обход оборван НАШИМ ЖЕ --max-pages={} на странице {}. "
+                        "Оставшиеся страницы года не просмотрены. / "
+                        "--max-pages={} себебінен аралау үзілді.",
+                        slug, year, max_pages, page, max_pages,
+                    )
+                    diag["max_pages_truncated"].append(
+                        {"section": slug, "year": year, "max_pages": max_pages}
+                    )
+                    _mark_incomplete(slug, year, page, f"--max-pages={max_pages}")
                     break
                 page_url = rubric_url if page == 1 else f"{rubric_url}?page={page}"
                 html = fetcher.get(page_url)
                 if html is None:
+                    # Раньше здесь стоял голый `break` - без единой строки в логе.
+                    # Бұрын мұнда логсыз `break` тұрған.
+                    diag["pages_failed"][slug] += 1
+                    logger.warning(
+                        "Раздел {} год {}: страница {} НЕ получена ({}), пагинация года "
+                        "оборвана. Всё, что лежит дальше этой страницы, в корпус НЕ попало; "
+                        "не читайте отсутствующие дни как молчание Нацбанка. / "
+                        "{} жылдың {}-беті алынбады — аралау үзілді, деректер толық емес.",
+                        slug, year, page, page_url, year, page,
+                    )
+                    _mark_incomplete(slug, year, page, "страница листинга не получена")
                     break
                 diag["pages_fetched"][slug] += 1
                 items = parse_listing(html)
                 if not items:
-                    logger.debug("Раздел {} год {} стр {}: пусто — стоп пагинации", slug, year, page)
+                    # Пустой листинг = либо страница за последней (норма), либо
+                    # исчез div.posts__item (смена вёрстки/JS-пагинация). Отличить
+                    diag["listing_empty_stops"][slug] += 1
+                    logger.warning(
+                        "Раздел {} год {}: страница {} не содержит ни одного div.posts__item, "
+                        "стоп пагинации. Либо страниц действительно больше нет, либо сменилась "
+                        "вёрстка листинга и год собран НЕ полностью; из кода это неразличимо. / "
+                        "{}-бетте элемент жоқ: не беттер бітті, не вёрстка өзгерді.",
+                        slug, year, page, page,
+                    )
+                    _mark_incomplete(slug, year, page, "пустой листинг (конец страниц или смена вёрстки)")
+                    if page == 1:
+                        # Первая же страница пуста -> за год не найдено ничего.
+                        logger.error(
+                            "Раздел {} год {}: на ПЕРВОЙ странице рубрики нет ни одного элемента, "
+                            "за этот год не собрано НИЧЕГО. Проверьте вёрстку листинга "
+                            "(div.posts__item) прежде чем считать год пустым. / "
+                            "Бірінші бет бос: бұл жыл бойынша ештеңе жиналмады.",
+                            slug, year,
+                        )
+                        diag["rubric_years_empty"].append({"section": slug, "year": year})
                     break
+                items_this_year += len(items)
                 diag["items_found"][slug] += len(items)
 
                 # ранняя остановка: если все item'ы старше окна (листинг новые->старые)
@@ -465,8 +811,30 @@ def collect_candidates(
                     logger.info("Раздел {} год {}: страница {} целиком старше окна, стоп", slug, year, page)
                     break
                 if page >= last_page:
+                    # Штатный конец пагинации - единственный обрыв, который
+                    # действительно означает «данные кончились». Но если ссылок
+                    if not page_nums and len(items) >= LISTING_PAGE_SIZE:
+                        diag["pagination_markup_missing"].append(
+                            {"section": slug, "year": year, "page": page, "items_on_page": len(items)}
+                        )
+                        logger.warning(
+                            "Раздел {} год {}: страница {} полная ({} элементов), но ссылок "
+                            "?page= на ней нет: считаю её последней. Если сайт перешёл на "
+                            "JS-пагинацию, дальше этой страницы год НЕ собран. / "
+                            "Бет толы, бірақ пагинация сілтемелері жоқ — жыл толық жиналмауы мүмкін.",
+                            slug, year, page, len(items),
+                        )
+                        _mark_incomplete(slug, year, page,
+                                         "полная страница без ссылок пагинации (возможна JS-пагинация)")
                     break
                 page += 1
+
+            if items_this_year == 0 and rubric_url:
+                # Год закрыт, но не дал ни одного элемента - фиксируем отдельно от
+                # «страница пуста», чтобы это попало в crawl_completeness.
+                if not any(d["section"] == slug and d["year"] == year
+                           for d in diag["rubric_years_empty"]):
+                    diag["rubric_years_empty"].append({"section": slug, "year": year})
 
     return list(candidates.values()), diag
 
@@ -479,12 +847,23 @@ def build_rows(
     from_s = d_from.isoformat()
     to_s = d_to.isoformat()
     rows: list[dict] = []
-    diag = {"fetched": 0, "no_body": 0, "no_timestamp_fallback": 0,
+    diag = {"fetched": 0, "fetch_failed": 0, "failed_articles": [],
+            "no_body": 0, "no_date": 0, "no_timestamp_fallback": 0,
             "out_of_window_utc": 0, "in_window": 0}
 
     for c in candidates:
         html = fetcher.get_article_html(c["section"], c["id"], c["url"])
         if html is None:
+            diag["fetch_failed"] += 1
+            diag["failed_articles"].append(
+                {"section": c["section"], "id": c["id"], "url": c["url"],
+                 "list_date": c["list_date"].isoformat() if c["list_date"] else None}
+            )
+            logger.warning(
+                "Статья {}/{} НЕ скачана ({}): кандидат из листинга есть, документа не "
+                "будет. Дата листинга: {}. / Мақала жүктелмеді: құжат корпусқа кірмейді.",
+                c["section"], c["id"], c["url"], c["list_date"],
+            )
             continue
         diag["fetched"] += 1
         art = parse_article(html, c["section"], c["id"], c["url"])
@@ -497,6 +876,7 @@ def build_rows(
         if used_fallback:
             diag["no_timestamp_fallback"] += 1
         if utc_iso is None:
+            diag["no_date"] += 1
             logger.warning("Статья {}/{}: нет даты вообще, пропускаю", c["section"], c["id"])
             continue
 
@@ -556,11 +936,16 @@ def validate_rows(rows: list[dict], d_from: date, d_to: date) -> None:
         doc_ids.add(r["doc_id"])
         assert r["text"] and r["text"].strip(), f"пустой text: {r['doc_id']}"
         assert r["language"] in valid_langs, f"язык вне набора: {r['language']} ({r['doc_id']})"
-    # пересчёт word_count на случайной подвыборке
-    sample = rows if len(rows) <= 20 else random.sample(rows, 20)
+    # Пересчёт word_count на подвыборке. Здесь
+    rng = random.Random(VALIDATION_SAMPLE_SEED)
+    sample = rows if len(rows) <= VALIDATION_SAMPLE_SIZE else rng.sample(rows, VALIDATION_SAMPLE_SIZE)
     for r in sample:
         assert r["word_count"] == len(r["text"].split()), f"word_count расходится: {r['doc_id']}"
-    logger.info("Валидация пройдена: {} строк, {} уникальных doc_id", len(rows), len(doc_ids))
+    logger.info(
+        "Валидация пройдена: {} строк, {} уникальных doc_id (word_count пересчитан на {} "
+        "строках, seed={})",
+        len(rows), len(doc_ids), len(sample), VALIDATION_SAMPLE_SEED,
+    )
 
 
 # Плотность S_gov
@@ -590,9 +975,64 @@ def _density(counts: Counter, start: date, end: date) -> dict:
 
 
 # Слияние + отчёт
+def crawl_completeness(diag_collect: dict, diag_build: dict) -> dict:
+    """Свести все обрывы обхода в один флаг и список причин."""
+    reasons: list[str] = []
+    if diag_collect.get("sections_skipped"):
+        reasons.append(f"разделы не открылись: {', '.join(diag_collect['sections_skipped'])}")
+    n_failed_pages = sum(diag_collect.get("pages_failed", {}).values())
+    if n_failed_pages:
+        reasons.append(f"страниц-листингов не получено: {n_failed_pages}")
+    if diag_collect.get("rubric_years_missing"):
+        years = ", ".join(f"{d['section']}/{d['year']}" for d in diag_collect["rubric_years_missing"])
+        reasons.append(f"рубрики-годы не найдены: {years}")
+    if diag_collect.get("rubric_years_empty"):
+        # Рубрика-год, не давшая ни одного элемента, - это не «пустой год», а не
+        # разобранный листинг, пока не доказано обратное. Без этой строки смена
+        years = ", ".join(f"{d['section']}/{d['year']}" for d in diag_collect["rubric_years_empty"])
+        reasons.append(
+            f"рубрики-годы не дали ни одного элемента (проверьте вёрстку листинга): {years}"
+        )
+    if diag_collect.get("pagination_markup_missing"):
+        reasons.append(
+            f"полных страниц без ссылок пагинации: {len(diag_collect['pagination_markup_missing'])} "
+            f"(возможен переход сайта на JS-пагинацию — обход мог стать однастраничным)"
+        )
+    if diag_collect.get("max_pages_truncated"):
+        reasons.append(f"обход оборван --max-pages в {len(diag_collect['max_pages_truncated'])} рубрико-годах")
+    n_empty = sum(diag_collect.get("listing_empty_stops", {}).values())
+    if diag_build.get("fetch_failed"):
+        reasons.append(f"статей не скачано: {diag_build['fetch_failed']}")
+    if diag_build.get("no_body"):
+        reasons.append(f"статей без тела: {diag_build['no_body']}")
+    if diag_build.get("no_date"):
+        reasons.append(f"статей без даты: {diag_build['no_date']}")
+
+    # Замыкающее правило. Любая рубрика-год, помеченная _mark_incomplete, по
+    incomplete = diag_collect.get("incomplete_rubric_years", [])
+    if incomplete and not reasons:
+        listed = ", ".join(
+            f"{d['section']}/{d['year']} (стр. {d['stopped_at_page']}: {d['reason']})"
+            for d in incomplete[:5]
+        )
+        reasons.append(f"рубрики-годы обойдены не до конца: {listed}")
+
+    return {
+        "crawl_complete": not reasons,
+        "incomplete_reasons": reasons,
+        "empty_listing_stops": n_empty,
+        "empty_listing_note": (
+            "пустой листинг — это либо конец страниц (норма), либо смена вёрстки; "
+            "различить изнутри нельзя, см. WARNING в логе прогона"
+        ),
+        "incomplete_rubric_years": diag_collect.get("incomplete_rubric_years", []),
+    }
+
+
 def merge_and_report(
     rows: list[dict], diag_collect: dict, diag_build: dict,
     d_from: date, d_to: date, sections: list[str], do_merge: bool,
+    raw_stats: dict | None = None, cache_stats: dict | None = None,
 ) -> dict:
     """Фильтры слияния, дедуп vs base, атомарная запись v2, проверка v1, отчёт."""
     assert OUT_V2 != V1_FROZEN, "Защита: v2 не должен указывать на замороженный v1"
@@ -715,14 +1155,29 @@ def merge_and_report(
         "analysis_window": {"start": a_start_s, "end": a_end_s, "total_days": before_analysis["total_days"]},
         "extended_window": {"start": d_from.isoformat(), "end": d_to.isoformat(),
                             "total_days": before_ext["total_days"]},
+        # Полнота обхода - читать перед плотностью S_gov.
+        # Аралаудың толықтығы - S_gov тығыздығынан бұрын оқу керек.
+        "crawl_completeness": crawl_completeness(diag_collect, diag_build),
         "listing_diagnostics": {
             "pages_fetched": diag_collect["pages_fetched"],
             "items_found": diag_collect["items_found"],
             "items_in_window_by_listing_date": diag_collect["items_in_window"],
+            "pages_failed": diag_collect.get("pages_failed", {}),
+            "listing_empty_stops": diag_collect.get("listing_empty_stops", {}),
+            "sections_skipped": diag_collect.get("sections_skipped", []),
+            "rubric_years_missing": diag_collect.get("rubric_years_missing", []),
+            "rubric_years_empty": diag_collect.get("rubric_years_empty", []),
+            "pagination_markup_missing": diag_collect.get("pagination_markup_missing", []),
+            "max_pages_truncated": diag_collect.get("max_pages_truncated", []),
         },
+        "article_cache": cache_stats or {},
+        "raw_layer": raw_stats or {},
         "pipeline_counts": {
             "articles_fetched": diag_build["fetched"],
+            "articles_fetch_failed": diag_build.get("fetch_failed", 0),
+            "articles_failed_list": diag_build.get("failed_articles", []),
             "articles_no_body": diag_build["no_body"],
+            "articles_no_date": diag_build.get("no_date", 0),
             "articles_timestamp_fallback": diag_build["no_timestamp_fallback"],
             "out_of_window_utc": diag_build["out_of_window_utc"],
             "in_window_rows": diag_build["in_window"],
@@ -794,6 +1249,32 @@ def print_report_summary(rep: dict) -> None:
           f"→ −minlen {pc['dropped_by_minlen']} → −no-keyword {pc['dropped_no_keyword']} "
           f"→ −дубли(sid {pc['duplicates_removed']['by_source_id']}, txt {pc['duplicates_removed']['by_text_hash']}) "
           f"→ ДОБАВЛЕНО {pc['new_government_rows_added']}")
+
+    # Полнота обхода - печатается до плотности, потому что решает, как её читать.
+    # Аралаудың толықтығы тығыздықтан бұрын басылады.
+    cc = rep.get("crawl_completeness", {})
+    complete = cc.get("crawl_complete")
+    if complete is True:
+        print("  Полнота обхода: ПОЛНЫЙ, обрывов не зафиксировано.")
+    elif complete is None:
+        print("  Полнота обхода: НЕ ПРОВЕРЯЛАСЬ (--report-only, сеть не использовалась).")
+    else:
+        print("  ⚠ Полнота обхода: НЕПОЛНЫЙ ОБХОД. Пустые дни в S_gov ниже НЕЛЬЗЯ читать")
+        print("    как отсутствие публикаций: часть окна просто не собрана:")
+        for r in cc.get("incomplete_reasons", []):
+            print(f"      • {r}")
+    if cc.get("empty_listing_stops"):
+        print(f"    (пустых листингов, оборвавших пагинацию: {cc['empty_listing_stops']} — "
+              f"конец страниц или смена вёрстки, см. лог)")
+    ac = rep.get("article_cache") or {}
+    if ac.get("rejected_refetched"):
+        print(f"    (кэш статей: отклонено и перекачано {ac['rejected_refetched']}, "
+              f"принято из кэша {ac.get('hits_validated', 0)})")
+    rl = rep.get("raw_layer") or {}
+    if rl.get("total_rows") is not None:
+        print(f"  Сырой слой: {rl.get('total_rows')} строк "
+              f"(было {rl.get('existing_rows', 0)}, перенесено {rl.get('carried_over', 0)}, "
+              f"новых {rl.get('added', 0)}, обновлено {rl.get('updated', 0)})")
     print(f"  По разделам: {rep['added_by_section']}   по языку: {rep['added_by_detected_language']}")
     print(f"  Добор по месяцам: {rep['added_per_month']}")
     print(f"  Уникальных дней-релизов добрано: {rep['added_distinct_release_day_count']}")
@@ -884,13 +1365,22 @@ def run(args: argparse.Namespace) -> dict:
         logger.info("DRY-RUN: на диск ничего не пишу (кроме кэша HTML). HTTP-запросов: {}", fetcher.n_requests)
         return {"dry_run": True, "rows": len(rows), "http_requests": fetcher.n_requests}
 
-    # --- сырой слой: все in-window строки (до фильтров слияния) ---
+    # --- сырой слой: строки этого прогона сливаются с прежними ---
     raw_cols = SCHEMA_COLUMNS + ["passes_minlen", "passes_keyword"]
     raw_df = pd.DataFrame([{k: r[k] for k in raw_cols} for r in rows], columns=raw_cols)
-    atomic_to_parquet(raw_df, OUT_RAW)
-    logger.success("Сырой слой: {} строк → {}", len(raw_df), OUT_RAW.name)
+    raw_stats = merge_raw_layer(raw_df, OUT_RAW)
 
-    report = merge_and_report(rows, diag_collect, diag_build, d_from, d_to, sections, args.merge)
+    cache_stats = {
+        "hits_validated": fetcher.cache_hits,
+        "rejected_refetched": fetcher.cache_rejected,
+        "written": fetcher.cache_written,
+        "min_html_bytes": MIN_CACHED_HTML_BYTES,
+        "min_body_chars": MIN_CACHED_BODY_CHARS,
+    }
+    report = merge_and_report(
+        rows, diag_collect, diag_build, d_from, d_to, sections, args.merge,
+        raw_stats=raw_stats, cache_stats=cache_stats,
+    )
     report["run"]["http_requests"] = fetcher.n_requests
     atomic_write_text(json.dumps(report, ensure_ascii=False, indent=2), OUT_REPORT)
     logger.success("Отчёт → {}", OUT_REPORT.name)
@@ -902,8 +1392,13 @@ def report_only(d_from: date, d_to: date, sections: list[str]) -> dict:
     raw = fa.safe_read_parquet(OUT_RAW)
     if raw is None:
         raise FileNotFoundError(f"Нет сырого слоя {OUT_RAW} — сначала обычный прогон.")
-    rows = []
+    from_s, to_s = d_from.isoformat(), d_to.isoformat()
+    rows, outside = [], 0
     for rec in raw.to_dict("records"):
+        day = str(rec.get("date", ""))[:10]
+        if not (from_s <= day <= to_s):
+            outside += 1
+            continue
         rec["_hash"] = text_hash(str(rec["text"]))
         if "passes_minlen" not in rec:
             rec["passes_minlen"] = len(str(rec["text"]).strip()) >= fa.MIN_CHARS
@@ -911,10 +1406,32 @@ def report_only(d_from: date, d_to: date, sections: list[str]) -> dict:
             rec["passes_keyword"] = bool(len(rec.get("matched_keywords_ru", []))
                                          or len(rec.get("matched_keywords_kz", [])))
         rows.append(rec)
-    diag = {"pages_fetched": {}, "items_found": {}, "items_in_window": {}}
-    dbuild = {"fetched": len(rows), "no_body": 0, "no_timestamp_fallback": 0,
+    logger.info(
+        "--report-only: в сыром слое {} строк, в окне [{}; {}], {} (вне окна {}, "
+        "они остаются в файле и не теряются). / Шикі қабатта {} жол, терезеде {}.",
+        len(raw), from_s, to_s, len(rows), outside, len(raw), len(rows),
+    )
+    diag = {"pages_fetched": {}, "items_found": {}, "items_in_window": {},
+            "pages_failed": {}, "listing_empty_stops": {}, "sections_skipped": [],
+            "rubric_years_missing": [], "incomplete_rubric_years": [],
+            "rubric_years_empty": [], "pagination_markup_missing": [],
+            "max_pages_truncated": []}
+    dbuild = {"fetched": len(rows), "fetch_failed": 0, "failed_articles": [],
+              "no_body": 0, "no_date": 0, "no_timestamp_fallback": 0,
               "out_of_window_utc": 0, "in_window": len(rows)}
-    rep = merge_and_report(rows, diag, dbuild, d_from, d_to, sections, do_merge=False)
+    rep = merge_and_report(
+        rows, diag, dbuild, d_from, d_to, sections, do_merge=False,
+        raw_stats={"existing_rows": int(len(raw)), "rows_in_window": len(rows),
+                   "rows_outside_window_kept": outside},
+    )
+    # Полнота обхода из пересчёта не доказывается: сеть не трогали.
+    # Аралаудың толықтығы бұл жерде дәлелденбейді - желі қолданылмады.
+    rep["crawl_completeness"] = {
+        "crawl_complete": None,
+        "incomplete_reasons": ["--report-only: обход не выполнялся, полнота не проверялась"],
+        "empty_listing_stops": 0,
+        "incomplete_rubric_years": [],
+    }
     rep["run"]["http_requests"] = 0
     atomic_write_text(json.dumps(rep, ensure_ascii=False, indent=2), OUT_REPORT)
     return rep

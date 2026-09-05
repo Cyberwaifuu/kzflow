@@ -22,6 +22,7 @@ from loguru import logger
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config as cfg  # noqa: E402
 import filter_and_annotate as fa  # noqa: E402  (переиспользуем функции фильтра)
+import utils  # noqa: E402
 
 # Пути проекта / Жоба жолдары
 SCRIPTS_DIR: Path = Path(__file__).resolve().parent
@@ -113,6 +114,98 @@ def release_id_from_link(link: str) -> str:
 def text_hash(text: str) -> str:
     """sha1 по нормализованному тексту - та же схема near-dup, что в фильтре."""
     return hashlib.sha1(fa.normalize_for_hash(text).encode("utf-8")).hexdigest()
+
+
+def merge_rss_raw_layer(new_df: pd.DataFrame, path: Path) -> dict:
+    """Накопить сырые релизы в файле, а не заменить его содержимым текущего фида."""
+    stats = {"existing_rows": 0, "feed_rows": int(len(new_df)), "updated": 0,
+             "added": 0, "carried_over": 0, "total_rows": int(len(new_df)),
+             "quarantined_unreadable": False, "skipped_empty_feed": False}
+
+    old_df: pd.DataFrame | None = None
+    if path.exists():
+        try:
+            old_df = pd.read_parquet(path)
+        except Exception as exc:  # noqa: BLE001
+            utils.quarantine_unreadable(path, f"{type(exc).__name__}: {exc}")
+            stats["quarantined_unreadable"] = True
+            old_df = None
+
+    has_old = old_df is not None and not old_df.empty and "link" in old_df.columns
+    if new_df.empty:
+        if has_old:
+            stats.update(existing_rows=int(len(old_df)), carried_over=int(len(old_df)),
+                         total_rows=int(len(old_df)), skipped_empty_feed=True)
+            logger.error(
+                "Фиды не дали НИ ОДНОЙ записи. Сырой слой {} НЕ трогаю: в нём {} строк, "
+                "которые из фида уже не вернуть. / Фидтер бос: {} файлы өзгертілмейді.",
+                path.name, len(old_df), path.name,
+            )
+            return stats
+        logger.warning("Фиды не дали записей и прежнего файла нет: писать нечего.")
+        stats["skipped_empty_feed"] = True
+        stats["total_rows"] = 0
+        return stats
+
+    if not has_old:
+        utils.atomic_write_parquet(new_df, path, list(new_df.columns))
+        stats["added"] = int(len(new_df))
+        logger.info("Сырой слой RSS: {} строк (прежнего файла нет/пуст) → {}", len(new_df), path.name)
+        return stats
+
+    stats["existing_rows"] = int(len(old_df))
+
+    # Ключ обязан быть непустым. fetch_feed делает link = (e.get("link") or "").strip(),
+    def _keys(frame: pd.DataFrame) -> pd.Series:
+        s = frame["link"]
+        return s.where(s.notna(), "").astype(str).str.strip()
+
+    new_key = _keys(new_df)
+    old_key = _keys(old_df)
+    new_links = set(new_key[new_key != ""])
+    old_links = set(old_key[old_key != ""])
+    stats["updated"] = len(new_links & old_links)
+    stats["added"] = len(new_links - old_links)
+    stats["rows_without_key"] = int((new_key == "").sum() + (old_key == "").sum())
+    if stats["rows_without_key"]:
+        logger.warning(
+            "В RSS-слое {} записей без ссылки: они не участвуют в дедупликации и "
+            "переносятся как есть (иначе одна такая запись вытеснила бы все прочие). / "
+            "Сілтемесіз {} жазба дедупликацияға қатыспайды.",
+            stats["rows_without_key"], stats["rows_without_key"],
+        )
+
+    carried = old_df[~old_key.isin(new_links) | (old_key == "")]
+    stats["carried_over"] = int(len(carried))
+
+    # Объединение колонок, а не сужение к текущим: колонка, once записанная на
+    # диск, не должна исчезнуть из-за того, что код изменился.
+    cols = list(dict.fromkeys(list(old_df.columns) + list(new_df.columns)))
+    merged = pd.concat(
+        [carried.reindex(columns=cols), new_df.reindex(columns=cols)], ignore_index=True
+    )
+    if "published_iso" in merged.columns:
+        merged = merged.sort_values(
+            ["published_iso", "link"], kind="mergesort", na_position="last"
+        ).reset_index(drop=True)
+    stats["total_rows"] = int(len(merged))
+
+    # Проверка по ключам, А не по числу строк. Сравнение len(merged) с
+    merged_links = set(_keys(merged)) - {""}
+    lost = (old_links | new_links) - merged_links
+    if lost:
+        raise RuntimeError(
+            f"Слияние RSS-слоя потеряло {len(lost)} ключей: {sorted(lost)[:5]}"
+        )
+
+    utils.atomic_write_parquet(merged, path, cols)
+    logger.success(
+        "Сырой слой RSS накоплен: {} строк = {} прежних (сохранено) + {} новых "
+        "+ {} обновлённых; было {}. / RSS шикі қабаты жинақталды.",
+        stats["total_rows"], stats["carried_over"], stats["added"],
+        stats["updated"], stats["existing_rows"],
+    )
+    return stats
 
 
 def fetch_feed(lang: str, url: str) -> list[dict]:
@@ -214,9 +307,17 @@ def run() -> dict:
                 "passes_keyword": bool(self_ru or self_kz),
             }
         )
-    raw_df = pd.DataFrame(raw_rows)
-    raw_df.to_parquet(OUT_RAW, index=False)
-    logger.success("Сырые релизы (оба фида): {} → {}", len(raw_df), OUT_RAW)
+    # Пустой список дал бы DataFrame вообще без колонок - фиксируем схему явно,
+    # чтобы слияние ниже всегда имело колонку link. Бос тізім үшін схема нақты.
+    raw_columns = [
+        "feed_lang", "release_id", "link", "published_iso", "published_day",
+        "title_raw", "summary_raw", "text", "char_length", "in_analysis_window",
+        "matched_keywords_ru", "matched_keywords_kz", "passes_keyword",
+    ]
+    raw_df = pd.DataFrame(raw_rows, columns=raw_columns)
+    # Накопительное слияние, а не перезапись - фид отдаёт лишь ~10
+    # последних записей, выпавшие из него взять больше негде.
+    raw_stats = merge_rss_raw_layer(raw_df, OUT_RAW)
 
     # 2. Дедуп (а): внутри RSS по link
     by_link: dict[str, dict] = {}
@@ -369,7 +470,7 @@ def run() -> dict:
         columns=SCHEMA_COLUMNS,
     )
     merged_df = pd.concat([existing_all, new_gov_df], ignore_index=True)
-    merged_df.to_parquet(OUT_MERGED, index=False)
+    utils.atomic_write_parquet(merged_df, OUT_MERGED, list(merged_df.columns))
     logger.success(
         "Слияние сохранено: {} = {} (исходный) + {} (новые government) → {}",
         len(merged_df), len(existing_all), len(new_gov_df), OUT_MERGED,
@@ -421,6 +522,9 @@ def run() -> dict:
         "generated_for": "S_gov(t) densification via National Bank of KZ official RSS",
         "analysis_window": {"start": a_start, "end": a_end, "total_days": len(window_days)},
         "feed_coverage": feed_coverage,
+        # Накопительный сырой слой: сколько строк принёс этот прогон
+        # и сколько сохранено от прежних. RSS шикі қабатының жинақталу есебі.
+        "raw_layer": raw_stats,
         "rss_covers_window_start": all(
             (c.get("oldest_day") is not None and c["oldest_day"] <= a_start)
             for c in feed_coverage.values() if c.get("entries")

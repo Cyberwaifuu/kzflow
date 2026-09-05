@@ -138,6 +138,20 @@ def ensure_backup() -> None:
         st.session_state.session_backup_done = True
 
 
+def save_frame(df) -> bool:
+    """Сохранить таблицу и принять слитый кадр как состояние сессии."""
+    try:
+        st.session_state.df = H.atomic_save(df)
+        return True
+    except H.ForeignSampleError as exc:
+        st.session_state.flash = (
+            "error",
+            f"НЕ СОХРАНЕНО: {exc} Закройте вкладку и разберитесь, какой файл верный — "
+            f"ваша работа осталась в этой сессии, файл на диске не тронут.",
+        )
+        return False
+
+
 def _record_session_progress(doc_id) -> None:
     """Счётчик «в этой сессии» и среднее время - по первому сохранению документа
     (повторное сохранение через «Назад» не искажает среднее время)."""
@@ -183,7 +197,10 @@ def save_and_next() -> None:
     df.at[abs_pos, "labeled_by"] = st.session_state.annotator
     df.at[abs_pos, "labeled_at"] = now_iso
     df.at[abs_pos, "notes"] = notes
-    H.atomic_save(df)
+    # Слияние + запись + принятие результата; при отказе записи
+    # остаёмся на документе и не делаем вид, что сохранились.
+    if not save_frame(df):
+        return
 
     _record_session_progress(row["doc_id"])
     logger.info(
@@ -209,7 +226,9 @@ def skip_doc() -> None:
     if "[ПРОПУЩЕН" not in notes:
         notes = (notes + f" [ПРОПУЩЕН {now_iso}]").strip()
     df.at[abs_pos, "notes"] = notes
-    H.atomic_save(df)
+    # См. save_and_next. «Пропуск» не ставит label_sentiment, поэтому если этот
+    if not save_frame(df):
+        return
     logger.info("Пропущен doc_id={}", row["doc_id"])
     st.session_state.flash = ("info", f"Пропущено (doc_id={row['doc_id']}). Вернётесь позже.")
     advance()

@@ -71,6 +71,10 @@ LABEL_COLS: list[str] = [
 
 DEFAULT_ANNOTATOR: str = "sabina"
 
+
+class ForeignSampleError(RuntimeError):
+    """На диске лежит другая выборка, чем та, что размечает эта сессия."""
+
 # Логирование настраиваем один раз на процесс (Streamlit гоняет скрипт много
 # раз - без этого флага loguru добавил бы десятки одинаковых синков).
 _LOG_CONFIGURED: bool = False
@@ -183,12 +187,122 @@ def _pinned_schema(out: pd.DataFrame, path: Path) -> "pa.Schema | None":
     return pa.schema(fields)
 
 
-def atomic_save(df: pd.DataFrame, path: Path = SAMPLE_PARQUET) -> None:
+def _label_ts(value: Any) -> str:
+    """labeled_at как сравнимая строка ('' если пусто). ISO-8601 сравнивается лексикографически."""
+    return "" if is_missing(value) else str(value)
+
+
+def _row_is_labeled(value: Any) -> bool:
+    """Считаем строку размеченной, если проставлена тональность."""
+    return not is_missing(value)
+
+
+def merge_labels_from_disk(df: pd.DataFrame, path: Path = SAMPLE_PARQUET) -> tuple[pd.DataFrame, dict]:
+    """Влить в кадр метки, появившиеся в файле после того, как мы его прочитали."""
+    stats = {"merged": False, "rescued": 0, "conflicts_ours_won": 0, "reason": ""}
+    if not path.exists():
+        stats["reason"] = "файла ещё нет"
+        return df, stats
+    if "doc_id" not in df.columns or "label_sentiment" not in df.columns:
+        stats["reason"] = "кадр не похож на разметку (нет doc_id/label_sentiment)"
+        return df, stats
+
+    try:
+        disk = pd.read_parquet(path)
+    except Exception as exc:  # noqa: BLE001
+        # Читать не смогли - сливать не с чем. Но и молча писать поверх нельзя:
+        aside = path.with_name(f"{path.name}.unreadable_{os.getpid()}_{uuid.uuid4().hex[:8]}")
+        try:
+            shutil.copy2(path, aside)
+            kept = f"копия сохранена в {aside.name}"
+        except OSError as copy_exc:
+            kept = f"копию сохранить НЕ удалось ({copy_exc})"
+        logger.error(
+            "НЕ ПРОЧИТАН {} ({}: {}), слияние меток невозможно, {}. Записываю свою "
+            "копию; если параллельно кто-то размечал, его метки могли остаться только "
+            "в отложенном файле. / Оқылмады: біріктіру мүмкін емес.",
+            path.name, type(exc).__name__, exc, kept,
+        )
+        stats["reason"] = f"файл не читается ({type(exc).__name__})"
+        return df, stats
+
+    if "doc_id" not in disk.columns or "label_sentiment" not in disk.columns:
+        stats["reason"] = "на диске другой формат (нет doc_id/label_sentiment)"
+        return df, stats
+
+    ours_ids = df["doc_id"].astype(str)
+    disk_ids = disk["doc_id"].astype(str)
+    if len(disk) != len(df) or set(disk_ids) != set(ours_ids):
+        # Не пишем поверх. На диске другая выборка, её метки нам не принадлежат.
+        n_disk_labeled = int(disk["label_sentiment"].map(lambda v: not is_missing(v)).sum())
+        logger.error(
+            "ОТКАЗ ЗАПИСИ: в {} лежит ДРУГАЯ выборка ({} строк против {} в сессии; "
+            "размеченных там {}). Запись отменена: иначе чужая разметка была бы "
+            "уничтожена. Похоже, выборку пересобрали во время сессии: закройте "
+            "интерфейс, разберитесь, какой файл верный, и перезапустите. / "
+            "ЖАЗУДАН БАС ТАРТУ: дискіде басқа таңдама, оның белгілері жойылар еді.",
+            path.name, len(disk), len(df), n_disk_labeled,
+        )
+        raise ForeignSampleError(
+            f"{path.name}: на диске другая выборка ({len(disk)} строк, размечено "
+            f"{n_disk_labeled}) — запись отменена, чтобы не уничтожить её разметку"
+        )
+
+    cols = [c for c in LABEL_COLS if c in df.columns and c in disk.columns]
+    if not cols:
+        stats["reason"] = "нет общих колонок разметки"
+        return df, stats
+
+    disk_by_id = {}
+    for pos, doc_id in enumerate(disk_ids):
+        disk_by_id[doc_id] = pos
+
+    out = df.copy()
+    # Колонки разметки держим object - ровно как их отдаёт load_dataframe. Иначе
+    for c in cols:
+        if out[c].dtype != object:
+            out[c] = out[c].astype(object)
+    rescued = 0
+    ours_won = 0
+    for pos, doc_id in enumerate(ours_ids):
+        d_pos = disk_by_id.get(doc_id)
+        if d_pos is None:
+            continue
+        ours_lab = _row_is_labeled(df.iloc[pos].get("label_sentiment"))
+        disk_lab = _row_is_labeled(disk.iloc[d_pos].get("label_sentiment"))
+        if not disk_lab:
+            continue                      # на диске метки нет - брать нечего
+        if not ours_lab:
+            take_disk = True              # чужая метка, которой у нас не было
+        else:
+            ours_ts = _label_ts(df.iloc[pos].get("labeled_at"))
+            disk_ts = _label_ts(disk.iloc[d_pos].get("labeled_at"))
+            take_disk = disk_ts > ours_ts
+            if not take_disk:
+                ours_won += 1
+        if take_disk:
+            for c in cols:
+                out.iat[pos, out.columns.get_loc(c)] = disk.iloc[d_pos][c]
+            rescued += 1
+
+    stats.update(merged=True, rescued=rescued, conflicts_ours_won=ours_won)
+    if rescued:
+        logger.warning(
+            "СЛИЯНИЕ РАЗМЕТКИ: {} строк(и) размечены в другом сеансе после того, как эта "
+            "сессия прочитала файл,: их метки сохранены, а не затёрты. Похоже, открыто "
+            "больше одной вкладки. / {} жол басқа сеанста белгіленген: белгілер сақталды.",
+            rescued, rescued,
+        )
+    return out, stats
+
+
+def atomic_save(df: pd.DataFrame, path: Path = SAMPLE_PARQUET) -> pd.DataFrame:
     """
     Атомарная перезапись всей таблицы: пишем во временный файл рядом, затем
     os.replace (атомарно в пределах одной ФС, в т.ч. на Windows). Если сбой
     """
     path.parent.mkdir(parents=True, exist_ok=True)
+    df, _merge_stats = merge_labels_from_disk(df, path)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
     try:
         out = _frame_for_disk(df)
@@ -215,6 +329,7 @@ def atomic_save(df: pd.DataFrame, path: Path = SAMPLE_PARQUET) -> None:
         except OSError:
             pass
         raise
+    return df
 
 
 def make_session_backup(timestamp: str, src: Path = SAMPLE_PARQUET) -> Optional[Path]:
