@@ -25,7 +25,7 @@ VERIFICATION_PATH: Path = RAW_DIR / "channel_verification.json"
 # Окно сбора
 COLLECTION_START: datetime = datetime(2025, 12, 1, 0, 0, 0, tzinfo=timezone.utc)
 # Конец окна - включительно весь день 4 сентября / 4 қыркүйектің соңына дейін қоса.
-COLLECTION_END: datetime = datetime(2026, 9, 4, 23, 59, 59, tzinfo=timezone.utc)
+COLLECTION_END: datetime = datetime(2026, 9, 6, 23, 59, 59, tzinfo=timezone.utc)
 
 # Часовой пояс дневной агрегации
 LOCAL_TZ_NAME: str = "Asia/Almaty"
