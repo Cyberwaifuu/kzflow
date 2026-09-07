@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -23,8 +23,8 @@ SOURCES_PATH: Path = DATA_DIR / "sources.json"
 VERIFICATION_PATH: Path = RAW_DIR / "channel_verification.json"
 
 # Окно сбора
-COLLECTION_START: datetime = datetime(2025, 12, 1, 0, 0, 0, tzinfo=timezone.utc)
-# Конец окна - включительно весь день 4 сентября / 4 қыркүйектің соңына дейін қоса.
+COLLECTION_START: datetime = datetime(2025, 11, 30, 0, 0, 0, tzinfo=timezone.utc)
+# Конец окна - включительно весь день 6 сентября / 6 қыркүйектің соңына дейін қоса.
 COLLECTION_END: datetime = datetime(2026, 9, 6, 23, 59, 59, tzinfo=timezone.utc)
 
 # Часовой пояс дневной агрегации
@@ -40,16 +40,28 @@ def local_day(dt: datetime) -> str:
 
 
 # Аналитическое окно
-# Сбор шёл с COLLECTION_START (декабрь), но за дек-янв набирается ~142 документа
-# против ~8000 за март-май. Причина этой разреженности - не Telegram API:
-ANALYSIS_START: datetime = datetime(2026, 2, 1, 0, 0, 0, tzinfo=timezone.utc)
-# Конец окна - включительно весь день 25 мая / 25 мамырдың соңына дейін қоса.
-ANALYSIS_END: datetime = datetime(2026, 5, 25, 23, 59, 59, tzinfo=timezone.utc)
+# Окно расширено 2026-09-07: было 01.02-25.05.2026 (114 суток), стало
+# 01.12.2025 ... 31.08.2026 (274 суток).
+ANALYSIS_START: datetime = datetime(2025, 12, 1, 0, 0, 0, tzinfo=timezone.utc)
+# Конец окна - включительно весь день 31 августа / 31 тамыздың соңына дейін қоса.
+ANALYSIS_END: datetime = datetime(2026, 8, 31, 23, 59, 59, tzinfo=timezone.utc)
 
 # Единственный источник истины для членства в окне: календарные дни Астаны.
 # Терезеге кірудің жалғыз ақиқат көзі: Астананың күнтізбелік күндері.
-ANALYSIS_START_LOCAL_DAY: str = ANALYSIS_START.strftime("%Y-%m-%d")   # 2026-02-01
-ANALYSIS_END_LOCAL_DAY: str = ANALYSIS_END.strftime("%Y-%m-%d")       # 2026-05-25
+ANALYSIS_START_LOCAL_DAY: str = ANALYSIS_START.strftime("%Y-%m-%d")   # 2025-12-01
+ANALYSIS_END_LOCAL_DAY: str = ANALYSIS_END.strftime("%Y-%m-%d")       # 2026-08-31
+
+# Окно статьи v1 (заморожено)
+# Окно, на котором построен замороженный корпус v1 (all_documents.parquet) и все
+# опубликованные на нём цифры. Оно не следует за ANALYSIS_START/END: оно
+V1_PAPER_WINDOW: tuple[date, date] = (date(2026, 2, 1), date(2026, 5, 25))
+V1_PAPER_WINDOW_DAYS: tuple[str, str] = (
+    V1_PAPER_WINDOW[0].isoformat(),
+    V1_PAPER_WINDOW[1].isoformat(),
+)
+# Эталон плотности S_gov на v1 в этом окне: (покрытых дней, пустых дней).
+# Осы терезедегі v1 S_gov тығыздығының эталоны: (қамтылған, бос).
+V1_PAPER_GOV_BASELINE: tuple[int, int] = (58, 56)
 
 
 def analysis_local_day_bounds() -> tuple[str, str]:
@@ -58,19 +70,35 @@ def analysis_local_day_bounds() -> tuple[str, str]:
 
 
 def analysis_window_days() -> int:
-    """Сколько полных местных суток в аналитическом окне (ожидается 114)."""
+    """Сколько полных местных суток в аналитическом окне (ожидается 274)."""
     d0 = datetime.strptime(ANALYSIS_START_LOCAL_DAY, "%Y-%m-%d").date()
     d1 = datetime.strptime(ANALYSIS_END_LOCAL_DAY, "%Y-%m-%d").date()
     return (d1 - d0).days + 1
 
 
+def _as_date(value: str | date | datetime) -> date:
+    """Привести YYYY-MM-DD / date / datetime к date. Для datetime берётся календарная"""
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    return datetime.strptime(value, "%Y-%m-%d").date()
+
+
+def local_day_utc_bounds(
+    start_day: str | date | datetime,
+    end_day: str | date | datetime,
+) -> tuple[datetime, datetime]:
+    """Календарные дни Астаны -> точные UTC-моменты начала первого и конца последнего."""
+    d0, d1 = _as_date(start_day), _as_date(end_day)
+    i0 = datetime(d0.year, d0.month, d0.day, 0, 0, 0, 0, tzinfo=LOCAL_TZ)
+    i1 = datetime(d1.year, d1.month, d1.day, 23, 59, 59, 999999, tzinfo=LOCAL_TZ)
+    return i0.astimezone(timezone.utc), i1.astimezone(timezone.utc)
+
+
 def analysis_utc_instants() -> tuple[datetime, datetime]:
-    """Те же границы как точные UTC-моменты (для логов и сверок, не для фильтра)."""
-    d0 = datetime.strptime(ANALYSIS_START_LOCAL_DAY, "%Y-%m-%d").replace(tzinfo=LOCAL_TZ)
-    d1 = datetime.strptime(ANALYSIS_END_LOCAL_DAY, "%Y-%m-%d").replace(
-        hour=23, minute=59, second=59, microsecond=999999, tzinfo=LOCAL_TZ
-    )
-    return d0.astimezone(timezone.utc), d1.astimezone(timezone.utc)
+    """Границы аналитического окна как точные UTC-моменты (для логов и сверок)."""
+    return local_day_utc_bounds(ANALYSIS_START_LOCAL_DAY, ANALYSIS_END_LOCAL_DAY)
 
 # Параметры сбора
 MAX_CONCURRENT_CHANNELS: int = 3      # <= 5 каналов одновременно / бір уақытта <= 5 арна
@@ -82,6 +110,24 @@ DEFAULT_POST_LIMIT: int = 20000       # потолок постов на кан�
 
 # Порог авто-ожидания FloodWait внутри Telethon (сек).
 FLOOD_SLEEP_THRESHOLD: int = 60
+
+# Разрыв связи и зависание
+# Один разрыв соединения на
+
+# Сколько раз пытаться восстановить соединение, прежде чем прервать прогон.
+RECONNECT_MAX_ATTEMPTS: int = 5
+# Экспоненциальная пауза между попытками: BASE * 2**(n-1) -> 2, 4, 8, 16, 32 с.
+# Экспоненциалды кідіріс: 2, 4, 8, 16, 32 с.
+RECONNECT_BACKOFF_BASE_SECONDS: float = 2.0
+# Жёсткий потолок суммарного ожидания переподключения (сумма пауз выше = 62 с;
+RECONNECT_MAX_TOTAL_SECONDS: float = 180.0
+
+# Сторожевой таймер: сколько секунд прогон может не продвигаться, прежде чем его
+# аварийно остановят. «Продвижение» - это пройденное сообщение ветки или поста
+STALL_TIMEOUT_SECONDS: int = 600
+# Как часто сторож проверяет простой (мелкая величина: сама проверка бесплатна).
+# Күзетшінің тексеру аралығы.
+STALL_CHECK_INTERVAL_SECONDS: int = 30
 
 # Имена переменных окружения
 ENV_API_ID: str = "TG_API_ID"

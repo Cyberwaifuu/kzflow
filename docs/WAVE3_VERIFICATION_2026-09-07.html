@@ -1,0 +1,984 @@
+<title>Wave 3 Recollection Audit</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Serif:ital,wght@0,400;0,600;1,400&display=swap">
+<style>
+:root{
+  color-scheme: light;
+  --plane:#eceeef;
+  --surface:#fcfcfb;
+  --surface-2:#f4f5f4;
+  --ink:#0b0b0b;
+  --ink-2:#52514e;
+  --ink-3:#7d7c76;
+  --rule:#dcdcd6;
+  --rule-strong:#c3c2b7;
+  --axis:#c3c2b7;
+  --grid:#e6e6e0;
+  --recovered:#2a78d6;
+  --recovered-soft:rgba(42,120,214,.13);
+  --retained:#a4a39c;
+  --good:#0ca30c;
+  --good-ink:#006300;
+  --critical:#d03b3b;
+  --warning:#fab219;
+  --warn-ink:#8a5a00;
+  --ring:rgba(11,11,11,.10);
+  --shadow:0 1px 2px rgba(11,11,11,.05), 0 8px 24px -14px rgba(11,11,11,.22);
+  --measure:68ch;
+  --wide:1080px;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    color-scheme: dark;
+    --plane:#0c0d0e;
+    --surface:#1a1a19;
+    --surface-2:#212120;
+    --ink:#ffffff;
+    --ink-2:#c3c2b7;
+    --ink-3:#918f88;
+    --rule:#2c2c2a;
+    --rule-strong:#3d3d3a;
+    --axis:#383835;
+    --grid:#252523;
+    --recovered:#3987e5;
+    --recovered-soft:rgba(57,135,229,.18);
+    --retained:#54544e;
+    --good:#0ca30c;
+    --good-ink:#0ca30c;
+    --critical:#d03b3b;
+    --warning:#fab219;
+    --warn-ink:#fab219;
+    --ring:rgba(255,255,255,.10);
+    --shadow:0 1px 2px rgba(0,0,0,.5), 0 8px 24px -14px rgba(0,0,0,.8);
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme: dark;
+  --plane:#0c0d0e;
+  --surface:#1a1a19;
+  --surface-2:#212120;
+  --ink:#ffffff;
+  --ink-2:#c3c2b7;
+  --ink-3:#918f88;
+  --rule:#2c2c2a;
+  --rule-strong:#3d3d3a;
+  --axis:#383835;
+  --grid:#252523;
+  --recovered:#3987e5;
+  --recovered-soft:rgba(57,135,229,.18);
+  --retained:#54544e;
+  --good:#0ca30c;
+  --good-ink:#0ca30c;
+  --critical:#d03b3b;
+  --warning:#fab219;
+  --warn-ink:#fab219;
+  --ring:rgba(255,255,255,.10);
+  --shadow:0 1px 2px rgba(0,0,0,.5), 0 8px 24px -14px rgba(0,0,0,.8);
+}
+
+*{box-sizing:border-box}
+body{
+  background:var(--plane);
+  color:var(--ink);
+  font-family:"IBM Plex Serif",Georgia,"Times New Roman",serif;
+  font-size:16.5px;
+  line-height:1.62;
+  -webkit-font-smoothing:antialiased;
+}
+.wrap{max-width:var(--wide);margin:0 auto;padding:0 24px 96px}
+.col{max-width:var(--measure);margin-inline:auto}
+p{margin:0 0 1em}
+a{color:var(--recovered)}
+:focus-visible{outline:2px solid var(--recovered);outline-offset:2px;border-radius:2px}
+
+h1,h2,h3,.ui,.eyebrow,th,.tag,.stat-l,.legend,.axis-t{font-family:"IBM Plex Sans",system-ui,-apple-system,"Segoe UI",sans-serif}
+.mono,td.n,th.n,.hnd,.fig{font-family:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Menlo,monospace}
+
+/* ---------- masthead ---------- */
+header.mast{max-width:var(--wide);margin:0 auto;padding:56px 24px 0}
+.eyebrow{
+  font-size:11.5px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;
+  color:var(--ink-3);margin:0 0 18px;display:flex;flex-wrap:wrap;gap:10px;align-items:center;
+}
+.eyebrow .dot{width:3px;height:3px;border-radius:50%;background:var(--rule-strong)}
+h1{
+  font-size:clamp(34px,5.4vw,54px);font-weight:700;letter-spacing:-.024em;line-height:1.04;
+  margin:0 0 20px;text-wrap:balance;max-width:16ch;
+}
+.dek{
+  font-size:19px;line-height:1.55;color:var(--ink-2);max-width:60ch;margin:0 0 34px;
+}
+.dek b{color:var(--ink);font-weight:600}
+.provenance{
+  border-top:1px solid var(--rule);padding-top:14px;margin-bottom:44px;
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px 28px;
+}
+.prov-i{display:flex;flex-direction:column;gap:2px}
+.prov-i .k{font-family:"IBM Plex Sans",sans-serif;font-size:10.5px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3)}
+.prov-i .v{font-family:"IBM Plex Mono",monospace;font-size:12.5px;color:var(--ink-2);word-break:break-all}
+
+/* ---------- verdicts ---------- */
+.verdicts{display:grid;gap:14px;margin-bottom:40px}
+@media(min-width:720px){.verdicts{grid-template-columns:1fr 1fr}}
+.verdict{
+  background:var(--surface);border:1px solid var(--ring);border-radius:3px;
+  padding:22px 24px 24px;box-shadow:var(--shadow);
+  border-left:3px solid var(--good);
+}
+.verdict .q{
+  font-family:"IBM Plex Sans",sans-serif;font-size:12px;font-weight:600;
+  letter-spacing:.08em;text-transform:uppercase;color:var(--ink-3);margin:0 0 10px;
+}
+.verdict .a{
+  font-family:"IBM Plex Sans",sans-serif;font-size:21px;font-weight:700;letter-spacing:-.015em;
+  line-height:1.24;margin:0 0 10px;color:var(--ink);display:flex;gap:9px;align-items:flex-start;
+}
+.verdict .a svg{flex:none;margin-top:3px}
+.verdict .why{font-size:15px;color:var(--ink-2);margin:0;line-height:1.55}
+
+/* ---------- stat strip ---------- */
+.stats{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));
+  gap:0;border:1px solid var(--ring);border-radius:3px;overflow:hidden;
+  background:var(--surface);margin-bottom:52px;box-shadow:var(--shadow);
+}
+.stat{padding:18px 20px 20px;border-right:1px solid var(--rule);border-bottom:1px solid var(--rule)}
+.stat-l{font-size:10.5px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3);margin:0 0 7px}
+.stat-v{font-family:"IBM Plex Sans",sans-serif;font-size:27px;font-weight:600;letter-spacing:-.02em;line-height:1;color:var(--ink);margin:0 0 5px}
+.stat-s{font-size:12.5px;color:var(--ink-3);font-family:"IBM Plex Mono",monospace;line-height:1.4}
+.stat-s .up{color:var(--good-ink);font-weight:500}
+
+/* ---------- sections ---------- */
+section{margin-bottom:60px;scroll-margin-top:20px}
+h2{
+  font-size:15px;font-weight:600;letter-spacing:-.005em;margin:0 0 8px;
+  display:flex;gap:12px;align-items:baseline;
+}
+h2 .num{
+  font-family:"IBM Plex Mono",monospace;font-size:12px;font-weight:500;color:var(--recovered);
+  flex:none;padding-top:1px;
+}
+h2 .txt{font-size:25px;font-weight:700;letter-spacing:-.022em;color:var(--ink);line-height:1.16}
+.sec-head{border-top:1px solid var(--rule-strong);padding-top:16px;margin-bottom:22px}
+.sec-head .ask{
+  font-size:15.5px;color:var(--ink-2);margin:10px 0 0;padding-left:34px;
+  border-left:0;font-style:italic;max-width:64ch;
+}
+h3{
+  font-family:"IBM Plex Sans",sans-serif;font-size:12px;font-weight:600;letter-spacing:.1em;
+  text-transform:uppercase;color:var(--ink-3);margin:34px 0 12px;
+}
+
+/* ---------- figure / chart ---------- */
+figure{margin:0 0 26px;background:var(--surface);border:1px solid var(--ring);border-radius:3px;box-shadow:var(--shadow);overflow:hidden}
+.fig-h{padding:18px 22px 0}
+.fig-t{font-family:"IBM Plex Sans",sans-serif;font-size:15px;font-weight:600;color:var(--ink);margin:0 0 4px;letter-spacing:-.01em}
+.fig-d{font-size:13.5px;color:var(--ink-3);margin:0;line-height:1.45;max-width:70ch}
+.fig-body{padding:14px 22px 20px;overflow-x:auto}
+figcaption{
+  padding:13px 22px 15px;border-top:1px solid var(--rule);background:var(--surface-2);
+  font-size:13px;color:var(--ink-2);line-height:1.5;
+}
+.legend{display:flex;gap:18px;flex-wrap:wrap;align-items:center;font-size:12px;color:var(--ink-2);padding:2px 22px 0}
+.legend .li{display:flex;gap:7px;align-items:center}
+.swatch{width:11px;height:11px;border-radius:2px;flex:none;display:inline-block}
+svg{display:block;max-width:100%;height:auto}
+.axis-t{font-size:10.5px;fill:var(--ink-3);font-family:"IBM Plex Sans",sans-serif}
+.val-t{font-size:10.5px;font-family:"IBM Plex Mono",monospace;font-weight:500}
+.hnd-t{font-size:11px;font-family:"IBM Plex Mono",monospace;fill:var(--ink-2)}
+
+/* tooltip */
+.tip{
+  position:fixed;z-index:60;pointer-events:none;opacity:0;transition:opacity .1s;
+  background:var(--surface);border:1px solid var(--rule-strong);border-radius:3px;
+  box-shadow:0 4px 20px -6px rgba(0,0,0,.35);padding:9px 12px;font-size:12.5px;
+  font-family:"IBM Plex Sans",sans-serif;color:var(--ink);max-width:270px;line-height:1.45;
+}
+.tip .tt{font-weight:600;margin-bottom:4px;display:block}
+.tip .tr{display:flex;justify-content:space-between;gap:16px;font-family:"IBM Plex Mono",monospace;font-size:12px;color:var(--ink-2)}
+.tip .tr b{color:var(--ink);font-weight:500}
+
+/* ---------- tables ---------- */
+.tw{overflow-x:auto;border:1px solid var(--ring);border-radius:3px;background:var(--surface);box-shadow:var(--shadow);margin:0 0 26px}
+table{border-collapse:collapse;width:100%;font-size:13px;font-family:"IBM Plex Sans",sans-serif}
+caption{
+  text-align:left;padding:16px 18px 12px;font-size:13px;color:var(--ink-3);
+  font-family:"IBM Plex Sans",sans-serif;line-height:1.45;
+}
+caption b{color:var(--ink);font-weight:600;font-size:14.5px;display:block;margin-bottom:3px}
+th{
+  text-align:left;font-weight:600;font-size:10.5px;letter-spacing:.07em;text-transform:uppercase;
+  color:var(--ink-3);padding:9px 12px;border-bottom:1px solid var(--rule-strong);
+  white-space:nowrap;background:var(--surface);position:sticky;top:0;
+}
+td{padding:7px 12px;border-bottom:1px solid var(--rule);color:var(--ink-2);white-space:nowrap}
+tbody tr:last-child td{border-bottom:0}
+th.n,td.n{text-align:right;font-variant-numeric:tabular-nums}
+td.hnd{color:var(--ink);font-size:12px}
+td.lead{color:var(--ink);font-weight:500;font-family:"IBM Plex Sans",sans-serif}
+tr.total td{border-top:1px solid var(--rule-strong);font-weight:600;color:var(--ink);background:var(--surface-2)}
+.up{color:var(--good-ink)}
+.zero{color:var(--ink-3);opacity:.6}
+tbody tr:hover td{background:var(--surface-2)}
+tr.total:hover td{background:var(--surface-2)}
+
+.tag{
+  display:inline-block;font-size:10px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;
+  padding:2px 7px;border-radius:2px;border:1px solid currentColor;line-height:1.5;
+}
+.tag.gov{color:#7a6a2e}.tag.blo{color:#2a6a8a}.tag.mas{color:#7a4a6a}
+:root[data-theme="dark"] .tag.gov,:root:not([data-theme="light"]) .tag.gov{}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]) .tag.gov{color:#c9b26a}:root:not([data-theme="light"]) .tag.blo{color:#6ab6d8}:root:not([data-theme="light"]) .tag.mas{color:#d09ac0}}
+:root[data-theme="dark"] .tag.gov{color:#c9b26a}
+:root[data-theme="dark"] .tag.blo{color:#6ab6d8}
+:root[data-theme="dark"] .tag.mas{color:#d09ac0}
+
+/* ---------- callout ---------- */
+.callout{
+  background:var(--surface);border:1px solid var(--ring);border-left:3px solid var(--recovered);
+  border-radius:3px;padding:20px 24px;margin:0 0 26px;box-shadow:var(--shadow);
+}
+.callout .ct{
+  font-family:"IBM Plex Sans",sans-serif;font-size:12px;font-weight:600;letter-spacing:.08em;
+  text-transform:uppercase;color:var(--recovered);margin:0 0 10px;
+}
+.callout p:last-child{margin-bottom:0}
+.callout.warn{border-left-color:var(--warning)}
+.callout.warn .ct{color:var(--warn-ink)}
+
+/* before/after inline pair */
+.ba{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:16px 0 4px}
+.ba .box{
+  flex:1 1 190px;border:1px solid var(--rule);border-radius:3px;padding:12px 14px;background:var(--surface-2);
+}
+.ba .box.aft{border-color:var(--recovered);background:var(--recovered-soft)}
+.ba .bl{font-family:"IBM Plex Sans",sans-serif;font-size:10.5px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3);margin:0 0 5px}
+.ba .bv{font-family:"IBM Plex Mono",monospace;font-size:19px;font-weight:500;color:var(--ink);margin:0;letter-spacing:-.01em}
+.ba .bs{font-size:12px;color:var(--ink-3);margin:3px 0 0;font-family:"IBM Plex Mono",monospace}
+.ba .arw{flex:none;color:var(--ink-3);font-size:20px;line-height:1}
+
+/* checklist */
+ul.chk{list-style:none;padding:0;margin:0 0 26px;border:1px solid var(--ring);border-radius:3px;background:var(--surface);box-shadow:var(--shadow);overflow:hidden}
+ul.chk li{display:flex;gap:12px;align-items:baseline;padding:11px 18px;border-bottom:1px solid var(--rule);font-size:14px}
+ul.chk li:last-child{border-bottom:0}
+ul.chk .lbl{flex:1;color:var(--ink-2)}
+ul.chk .res{font-family:"IBM Plex Mono",monospace;font-size:13px;color:var(--ink);font-weight:500;white-space:nowrap}
+ul.chk svg{flex:none;align-self:center}
+
+ol.caveats{padding-left:0;list-style:none;counter-reset:cv;margin:0}
+ol.caveats li{
+  counter-increment:cv;position:relative;padding-left:34px;margin-bottom:18px;
+  font-size:15.5px;line-height:1.58;color:var(--ink-2);
+}
+ol.caveats li::before{
+  content:counter(cv);position:absolute;left:0;top:1px;
+  font-family:"IBM Plex Mono",monospace;font-size:11.5px;font-weight:500;color:var(--warn-ink);
+  border:1px solid var(--warning);border-radius:2px;width:20px;height:20px;
+  display:flex;align-items:center;justify-content:center;line-height:1;
+}
+ol.caveats li b{color:var(--ink);font-weight:600}
+
+footer{
+  border-top:1px solid var(--rule-strong);padding-top:22px;margin-top:20px;
+  font-size:13px;color:var(--ink-3);line-height:1.6;
+}
+code{font-family:"IBM Plex Mono",monospace;font-size:.9em;background:var(--surface-2);padding:1px 5px;border-radius:2px;border:1px solid var(--rule);color:var(--ink-2)}
+b.fig{font-weight:500;color:var(--ink);font-variant-numeric:tabular-nums}
+@media (prefers-reduced-motion: reduce){*{transition:none!important;animation:none!important}}
+</style>
+
+<header class="mast">
+  <p class="eyebrow">
+    <span>Sentiment pipeline</span><span class="dot"></span>
+    <span>Collection audit</span><span class="dot"></span>
+    <span>2026-09-07</span>
+  </p>
+  <h1>Wave 3 Recollection Audit</h1>
+  <p class="dek">
+    Wave 1 spent its post budget on messages it discarded, and stopped collecting months
+    early on 23 of 25 channels. Wave 3 re-ran the corpus against a fixed parser.
+    This is the verification: <b>what came back, what is still structurally missing,
+    and whether the analysis window can now reach the Tax Code's entry into force.</b>
+  </p>
+  <div class="provenance">
+    <div class="prov-i"><span class="k">Run id</span><span class="v">2026-09-06_225312_58d618</span></div>
+    <div class="prov-i"><span class="k">Completed</span><span class="v">2026-09-07 03:43 UTC</span></div>
+    <div class="prov-i"><span class="k">Window</span><span class="v">2025-12-01 → 2026-09-06</span></div>
+    <div class="prov-i"><span class="k">Compared against</span><span class="v">backups/raw_before_wave3_2026-09-06/</span></div>
+  </div>
+</header>
+
+<div class="wrap">
+
+  <div class="verdicts">
+    <div class="verdict">
+      <p class="q">Is the wave-1 damage repaired?</p>
+      <p class="a"><svg width="17" height="17" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="#0ca30c" stroke-width="1.6"/><path d="M4.6 8.2l2.2 2.2 4.6-4.8" fill="none" stroke="#0ca30c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>Yes — fully.</p>
+      <p class="why">All 26 channels now reach 2025-12-01. The corpus more than doubled,
+      the 16 truncated threads are refilled, and no row present in the backup was lost.</p>
+    </div>
+    <div class="verdict">
+      <p class="q">Can the window extend back to 2026-01-01?</p>
+      <p class="a"><svg width="17" height="17" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="#0ca30c" stroke-width="1.6"/><path d="M4.6 8.2l2.2 2.2 4.6-4.8" fill="none" stroke="#0ca30c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>Yes — with room to spare.</p>
+      <p class="why">Every one of the 62 days in December–January clears the ≥3 mass-comment
+      bar. The thinnest day carries 146 comments; the median carries 655.</p>
+    </div>
+  </div>
+
+  <div class="stats">
+    <div class="stat">
+      <p class="stat-l">Posts</p>
+      <p class="stat-v">81,283</p>
+      <p class="stat-s"><span class="up">+44,360</span> · ×2.20</p>
+    </div>
+    <div class="stat">
+      <p class="stat-l">Comments</p>
+      <p class="stat-v">194,971</p>
+      <p class="stat-s"><span class="up">+109,879</span> · ×2.29</p>
+    </div>
+    <div class="stat">
+      <p class="stat-l">Channels at 2025-12-01</p>
+      <p class="stat-v">26 / 26</p>
+      <p class="stat-s">was 2 / 26</p>
+    </div>
+    <div class="stat">
+      <p class="stat-l">Comment-cap hits</p>
+      <p class="stat-v">0</p>
+      <p class="stat-s">ceiling 1000 · max 733</p>
+    </div>
+    <div class="stat">
+      <p class="stat-l">Dec–Jan days ≥3</p>
+      <p class="stat-v">62 / 62</p>
+      <p class="stat-s">min 146 · median 655</p>
+    </div>
+  </div>
+
+  <figure>
+    <div class="fig-h">
+      <p class="fig-t">The repair, per channel</p>
+      <p class="fig-d">Each track spans the full collection window. Blue is the stretch wave 3 recovered —
+      posts that existed on Telegram the whole time but had never been collected.</p>
+    </div>
+    <div class="legend">
+      <span class="li"><span class="swatch" style="background:var(--recovered)"></span>Recovered by wave 3</span>
+      <span class="li"><span class="swatch" style="background:var(--retained)"></span>Already held before the run</span>
+    </div>
+    <div class="fig-body"><div id="cov"></div></div>
+    <figcaption>
+      Before the run, 24 of 26 channels began somewhere between February and May 2026 — the wave-1 cap
+      had cut each one off mid-window. <span class="mono">@ForbesKaz</span> and
+      <span class="mono">@manualanomics</span> show no blue because they publish too little to ever
+      reach the 500-post cap, so they were already complete.
+    </figcaption>
+  </figure>
+
+  <!-- 1 -->
+  <section id="s1">
+    <div class="sec-head">
+      <h2><span class="num">01</span><span class="txt">Monthly volume by actor layer</span></h2>
+      <p class="ask">Rows per month per layer, December 2025 through September 2026, posts and comments
+      separately, against the pre-run backup.</p>
+    </div>
+
+    <figure>
+      <div class="fig-h">
+        <p class="fig-t">Where the corpus was empty</p>
+        <p class="fig-d">Monthly totals across all three layers. The gray base is what the backup already held;
+        the blue is what wave 3 added.</p>
+      </div>
+      <div class="legend">
+        <span class="li"><span class="swatch" style="background:var(--recovered)"></span>Recovered by wave 3</span>
+        <span class="li"><span class="swatch" style="background:var(--retained)"></span>Already held</span>
+      </div>
+      <div class="fig-body"><div id="mon"></div></div>
+      <figcaption>
+        December through April were effectively absent before the run. May was half-collected, June and July
+        were already complete, and August gained only the comment-repair pass. September is a 6-day partial month.
+      </figcaption>
+    </figure>
+
+    <div class="tw">
+      <table>
+        <caption><b>Posts per month per layer</b>Shown as <span class="mono">after</span> with the gain over the backup. Backup value = after − gain.</caption>
+        <thead><tr>
+          <th>Month</th><th class="n">Government</th><th class="n">Blogger</th><th class="n">Mass</th><th class="n">Total</th><th class="n">Gain</th>
+        </tr></thead>
+        <tbody id="tb-posts"></tbody>
+      </table>
+    </div>
+
+    <div class="tw">
+      <table>
+        <caption><b>Comments per month per layer</b>The government column is near-zero by construction — see caveat 2.</caption>
+        <thead><tr>
+          <th>Month</th><th class="n">Government</th><th class="n">Blogger</th><th class="n">Mass</th><th class="n">Total</th><th class="n">Gain</th>
+        </tr></thead>
+        <tbody id="tb-comm"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 2 -->
+  <section id="s2">
+    <div class="sec-head">
+      <h2><span class="num">02</span><span class="txt">December–January comment density</span></h2>
+      <p class="ask">Mass comments per day from 2025-12-01 to 2026-01-31, how many days carry ≥3, and the
+      longest unbroken run — the test for extending the window back to the Tax Code's entry into force.</p>
+    </div>
+
+    <figure>
+      <div class="fig-h">
+        <p class="fig-t">Daily mass comments, 2025-12-01 → 2026-01-31</p>
+        <p class="fig-d">Every bar clears the ≥3 threshold by roughly two orders of magnitude. The threshold line
+        sits on the axis at this scale — that is the finding.</p>
+      </div>
+      <div class="fig-body"><div id="daily"></div></div>
+      <figcaption>
+        38,811 comments over 62 days. The quietest day is New Year's Day at 146; the busiest is
+        2026-01-20 at 1,260. Dropping <span class="mono">@zakonkz</span>, the largest single source,
+        still leaves 62/62 days above threshold with a daily floor of 32.
+      </figcaption>
+    </figure>
+
+    <ul class="chk">
+      <li><span class="lbl">Days in window</span><span class="res">62</span></li>
+      <li><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="#0ca30c" stroke-width="1.6"/><path d="M4.6 8.2l2.2 2.2 4.6-4.8" fill="none" stroke="#0ca30c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">Days with ≥3 mass comments</span><span class="res">62 / 62 · 100%</span></li>
+      <li><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="#0ca30c" stroke-width="1.6"/><path d="M4.6 8.2l2.2 2.2 4.6-4.8" fill="none" stroke="#0ca30c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">Longest consecutive run ≥3</span><span class="res">62 days · unbroken</span></li>
+      <li><span class="lbl">Total mass comments</span><span class="res">38,811</span></li>
+      <li><span class="lbl">Min / median / mean / max per day</span><span class="res">146 / 655 / 626 / 1,260</span></li>
+      <li><span class="lbl">Days with zero</span><span class="res">0</span></li>
+      <li><span class="lbl">Robustness — excluding @zakonkz</span><span class="res">62 / 62 · floor 32</span></li>
+      <li><span class="lbl">Robustness — excluding @zakonkz + @qumash_kz</span><span class="res">61 / 62 · floor 2</span></li>
+    </ul>
+
+    <div class="col">
+      <p>The ≥3 criterion is not a live constraint anywhere in December or January. Nothing in the
+      data blocks extending the window back to 2026-01-01, and because December 2025 is covered just
+      as densely, the extension yields a genuine pre-period rather than a truncated run-up.</p>
+    </div>
+  </section>
+
+  <!-- 3 -->
+  <section id="s3">
+    <div class="sec-head">
+      <h2><span class="num">03</span><span class="txt">The 16 truncated threads</span></h2>
+      <p class="ask">Stored comment counts before and after for the threads flagged in
+      <span class="mono">CODE_AUDIT_2026-09-04</span> finding 7 — and whether post 15836's earliest stored
+      comment now sits within minutes of publication rather than 2h56m after it.</p>
+    </div>
+
+    <div class="col">
+      <p>The audit identified the affected threads as posts with <code>replies_count ≥ 200</code>. Re-running
+      that selection against the backup returns exactly 16 posts, all of them
+      <span class="mono">@qumash_kz</span> — confirming the finding's scope.</p>
+    </div>
+
+    <div class="callout">
+      <p class="ct">Post 15836 — the audit's worst case</p>
+      <p>Published 2026-08-12 17:49:18. The old collector kept 196 of 508 replies, and the earliest one it
+      stored landed <b class="fig">2h 56m 40s</b> after the post — the reaction burst was gone and only the
+      calm tail survived.</p>
+      <div class="ba">
+        <div class="box">
+          <p class="bl">Before — first stored comment</p>
+          <p class="bv">20:45:58</p>
+          <p class="bs">+2h 56m 40s · 196 stored</p>
+        </div>
+        <span class="arw" aria-hidden="true">→</span>
+        <div class="box aft">
+          <p class="bl">After — first stored comment</p>
+          <p class="bv">17:49:46</p>
+          <p class="bs">+28 seconds · 489 stored</p>
+        </div>
+      </div>
+      <p style="margin-top:14px">The first five stored comments now run 17:49:46, 17:49:49, 17:50:25, 17:50:42, 17:51:15.
+      Comments retained inside the first hour went from <b class="fig">0</b> to <b class="fig">103</b>.
+      <b>Yes — the burst is back.</b></p>
+    </div>
+
+    <div class="tw">
+      <table>
+        <caption><b>All 16 threads, before and after</b>“First comment lag” is the gap between the post and the earliest comment still on disk.</caption>
+        <thead><tr>
+          <th>Post</th><th>Published (UTC)</th><th class="n">Replies</th><th class="n">Before</th><th class="n">After</th><th class="n">Gain</th><th class="n">Kept</th><th>Lag before → after</th>
+        </tr></thead>
+        <tbody id="tb-threads"></tbody>
+      </table>
+    </div>
+
+    <div class="col">
+      <p>The recovered total of <b class="fig">+1,424</b> replies matches the audit's estimate of
+      “roughly 1,270 missing.” The 200-cap fingerprint is gone as well: the largest number of comments
+      stored against any single post was <b class="fig">199</b> in the backup and is
+      <b class="fig">724</b> now.</p>
+    </div>
+
+    <div class="callout warn">
+      <p class="ct">One thread to be aware of</p>
+      <p>Post <span class="mono">15393</span> recovered to 215 of 471 replies — 46%, against 88–99% for the
+      other fifteen. This is <b>not</b> residual truncation: the thread is complete end to end, with its first
+      comment at +22 seconds and a last comment identical to the backup's. The shortfall is replies carrying
+      no text body — media, stickers, deleted messages — which the collector skips by design.</p>
+    </div>
+  </section>
+
+  <!-- 4 -->
+  <section id="s4">
+    <div class="sec-head">
+      <h2><span class="num">04</span><span class="txt">Comment-cap headroom</span></h2>
+      <p class="ask">How many cap hits at the new 1000 ceiling, on which channels, and the largest
+      <span class="mono">replies_count</span> observed.</p>
+    </div>
+
+    <div class="col">
+      <p><b style="color:var(--ink)">Zero cap hits.</b> No channel and no individual post reached the ceiling.
+      The run summary reports <code>channels_with_comment_cap_hit: 0</code> and
+      <code>any_truncation: false</code>, and every one of the 26 channels independently reports
+      <code>posts_with_comment_cap_hit: 0</code>.</p>
+    </div>
+
+    <ul class="chk">
+      <li><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="#0ca30c" stroke-width="1.6"/><path d="M4.6 8.2l2.2 2.2 4.6-4.8" fill="none" stroke="#0ca30c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">Channels hitting the cap</span><span class="res">0 of 26</span></li>
+      <li><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="#0ca30c" stroke-width="1.6"/><path d="M4.6 8.2l2.2 2.2 4.6-4.8" fill="none" stroke="#0ca30c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">Individual posts hitting the cap</span><span class="res">0</span></li>
+      <li><span class="lbl">Largest <span class="mono">replies_count</span> in the corpus</span><span class="res">733 · @zakonkz 79213</span></li>
+      <li><span class="lbl">Comments stored on that post</span><span class="res">724</span></li>
+      <li><span class="lbl">Posts above 500 replies</span><span class="res">3</span></li>
+      <li><span class="lbl">Posts above 900 replies</span><span class="res">0</span></li>
+      <li><span class="lbl">Headroom below the ceiling</span><span class="res">267 replies</span></li>
+    </ul>
+
+    <div class="col">
+      <p>The largest thread ever observed sits 267 replies below the ceiling, so the 1000 limit is not
+      shaping the data anywhere in the corpus.</p>
+    </div>
+  </section>
+
+  <!-- 5 -->
+  <section id="s5">
+    <div class="sec-head">
+      <h2><span class="num">05</span><span class="txt">Wave-1 truncation, channel by channel</span></h2>
+      <p class="ask">Earliest post date before this run versus after — all channels should now reach
+      2025-12-01 or their own start.</p>
+    </div>
+
+    <div class="col">
+      <p><b style="color:var(--ink)">All 26 channels now start on 2025-12-01.</b> Every one reports
+      <code>stop_reason: reached_start</code> and <code>days_not_covered: 0</code>. The two channels showing
+      no gain never hit the wave-1 cap, which matches the recorded “23 of 25 truncated.”</p>
+      <p>Verified independently of the run's own self-report: corpus-wide, <b class="fig">280 of 280</b> days
+      in the window carry at least one post, and 280 of 280 carry at least one mass comment.</p>
+    </div>
+
+    <div class="tw">
+      <table>
+        <caption><b>Earliest post per channel</b>Ordered by days recovered. The chart at the top of this page draws the same data.</caption>
+        <thead><tr>
+          <th>Channel</th><th>Layer</th><th>Earliest before</th><th>Earliest after</th><th class="n">Days gained</th><th class="n">Posts before</th><th class="n">Posts after</th>
+        </tr></thead>
+        <tbody id="tb-cov"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 6 -->
+  <section id="s6">
+    <div class="sec-head">
+      <h2><span class="num">06</span><span class="txt">Who is doing the commenting</span></h2>
+      <p class="ask">Total distinct commenters by <span class="mono">user_hash</span>, excluding
+      <span class="mono">anon</span>, and the share held by the single most active one.</p>
+    </div>
+
+    <ul class="chk">
+      <li><span class="lbl">Distinct commenters (excluding <span class="mono">anon</span>)</span><span class="res">25,343 <span class="up">· +11,087</span></span></li>
+      <li><span class="lbl">Non-anon comment rows</span><span class="res">192,689 of 194,971</span></li>
+      <li><span class="lbl"><span class="mono">anon</span> rows</span><span class="res">2,282 · 1.2%</span></li>
+      <li><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="#0ca30c" stroke-width="1.6"/><path d="M4.6 8.2l2.2 2.2 4.6-4.8" fill="none" stroke="#0ca30c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">Most active single commenter</span><span class="res">1,833 · 0.95%</span></li>
+      <li><span class="lbl">Top-5 / top-10 share</span><span class="res">3.29% / 5.61%</span></li>
+      <li><span class="lbl">Top 1% of commenters</span><span class="res">36.11%</span></li>
+      <li><span class="lbl">Median / mean per commenter</span><span class="res">2 / 7.6</span></li>
+      <li><span class="lbl">Commenters with exactly one comment</span><span class="res">12,593 · 49.7%</span></li>
+    </ul>
+
+    <div class="col">
+      <p>No single voice dominates — the heaviest commenter, <span class="mono">76fda6bf738456aa</span>,
+      holds under 1% of the corpus. The 36% top-1% concentration is ordinary for online comment sections
+      and worth a robustness check at the aggregate level, but it is not a single-actor artifact.</p>
+    </div>
+  </section>
+
+  <!-- integrity -->
+  <section id="integrity">
+    <div class="sec-head">
+      <h2><span class="num">✓</span><span class="txt">Integrity checks</span></h2>
+      <p class="ask">Run before trusting any of the figures above.</p>
+    </div>
+    <ul class="chk">
+      <li><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="#0ca30c" stroke-width="1.6"/><path d="M4.6 8.2l2.2 2.2 4.6-4.8" fill="none" stroke="#0ca30c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">Backup rows missing from current</span><span class="res">0 posts · 0 comments</span></li>
+      <li><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="#0ca30c" stroke-width="1.6"/><path d="M4.6 8.2l2.2 2.2 4.6-4.8" fill="none" stroke="#0ca30c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">Duplicate <span class="mono">(channel, id)</span> keys</span><span class="res">0 posts · 0 comments</span></li>
+      <li><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="#0ca30c" stroke-width="1.6"/><path d="M4.6 8.2l2.2 2.2 4.6-4.8" fill="none" stroke="#0ca30c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">Unparseable dates</span><span class="res">0</span></li>
+      <li><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="#0ca30c" stroke-width="1.6"/><path d="M4.6 8.2l2.2 2.2 4.6-4.8" fill="none" stroke="#0ca30c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">Rows outside the collection window</span><span class="res">0</span></li>
+      <li><svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="7" fill="none" stroke="#0ca30c" stroke-width="1.6"/><path d="M4.6 8.2l2.2 2.2 4.6-4.8" fill="none" stroke="#0ca30c" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="lbl">Orphan comments (no parent post)</span><span class="res">0</span></li>
+    </ul>
+    <div class="col"><p>The current corpus is a strict superset of the backup — the run added
+    154,239 rows and removed none.</p></div>
+  </section>
+
+  <!-- caveats -->
+  <section id="caveats">
+    <div class="sec-head">
+      <h2><span class="num">!</span><span class="txt">What the repair does not fix</span></h2>
+      <p class="ask">Five constraints to carry into the analysis. None is a collection failure; all are
+      properties of the source.</p>
+    </div>
+
+    <ol class="caveats">
+      <li><b>The mass comment layer rests on two channels.</b> Across December–January,
+      <span class="mono">@zakonkz</span> supplies 55.0% and <span class="mono">@qumash_kz</span> 34.0%,
+      with <span class="mono">@tengri_live</span> at 9.7% and the rest under 1.2%. Daily aggregation
+      is well-powered, but it is effectively measuring two comment communities.</li>
+
+      <li><b>Nine of the 26 channels have comments structurally disabled</b> — every post carries
+      <code>replies_count = 0</code>, meaning no linked discussion group exists. That covers four mass
+      channels (<span class="mono">@newsnurkz</span>, <span class="mono">@tengri_kz</span>,
+      <span class="mono">@tengrinews</span>, <span class="mono">@ztb_qaz</span>), four government channels
+      (<span class="mono">@KZgovernment</span>, <span class="mono">@aqorda_resmi</span>,
+      <span class="mono">@nationalbankkz</span>, <span class="mono">@samrukkazynaofficial</span>) and
+      <span class="mono">@vlastkz</span> — together 20,959 posts, 25.8% of the corpus. No re-run can
+      change this. The practical consequence: the government layer holds 208 comments in total, so any
+      government-side sentiment measure has to be built from posts, not comments.</li>
+
+      <li><b>Per-channel “missing days” are weekends, not collection holes.</b> Between 83% and 95% of
+      each channel's absent days are Saturdays and Sundays — <span class="mono">@halykfinance</span>, for
+      instance, is absent 93 days of which 80 fall on a weekend. At corpus level the coverage is complete
+      at 280 of 280 days.</li>
+
+      <li><b>September 2026 is a six-day partial month.</b> The window closes 2026-09-06; exclude or
+      scale it in any monthly trend.</li>
+
+      <li><b>Post 15393 stores 215 of 471 replies.</b> Text-bearing replies only — the thread is
+      temporally complete, as described in section 03.</li>
+    </ol>
+  </section>
+
+  <footer class="col">
+    <p><b style="color:var(--ink-2)">Method.</b> Every figure on this page was computed by reading
+    <span class="mono">data/raw/telegram/*.parquet</span> and
+    <span class="mono">backups/raw_before_wave3_2026-09-06/telegram/</span> directly, then cross-checking
+    against <span class="mono">logs/truncation_summary_2026-09-06_225312_58d618.json</span>. Actor layers
+    come from the run summary's channel roster rather than the parquet
+    <span class="mono">actor_type</span> column, which stores
+    <span class="mono">news_source</span> on posts and is not a layer mapping. Timestamps are UTC.
+    Coverage claims were verified against the data independently of the run's own self-report.</p>
+    <p style="margin-top:14px">Companion to <span class="mono">docs/CODE_AUDIT_2026-09-04.md</span> (findings 7 and 8)
+    and <span class="mono">docs/FIX_REPORT_2026-09-06.md</span>. Read-only analysis — no pipeline data was modified.</p>
+  </footer>
+</div>
+
+<div class="tip" id="tip" role="status" aria-live="polite"></div>
+
+<script>
+const POSTS=[["2025-12",3630,0,2607,72,3105,0],["2026-01",2939,0,2530,97,3009,0],["2026-02",3163,8,2447,272,2993,0],["2026-03",3280,50,2469,611,3338,235],["2026-04",3010,139,2850,1266,3410,1275],["2026-05",3066,2262,2398,2177,3015,2779],["2026-06",2930,2930,2729,2729,3290,3290],["2026-07",2671,2671,2657,2657,3201,3201],["2026-08",2798,2600,2707,2553,3243,3049],["2026-09",627,0,559,0,612,0]];
+const COMM=[["2025-12",0,0,3207,35,19726,0],["2026-01",0,0,3979,22,19085,0],["2026-02",0,0,5653,195,17893,0],["2026-03",0,0,5247,484,16896,440],["2026-04",0,0,5498,1920,16017,7842],["2026-05",195,195,4379,4031,13879,12104],["2026-06",0,0,5149,5135,14732,14201],["2026-07",0,0,4349,4341,15741,15295],["2026-08",1,1,4364,4126,15750,14725],["2026-09",12,0,991,0,2228,0]];
+const DAILY=[724,768,883,1079,652,236,161,588,790,801,694,664,289,244,608,438,651,976,1057,360,661,693,833,978,722,443,207,212,467,820,1027,146,197,527,243,852,657,428,1092,780,379,262,642,889,741,725,648,217,185,573,1260,600,851,1177,419,344,715,866,693,700,623,654];
+const COV=[["KZgovernment","gov","2026-04-23","2025-12-01",1649,3134],["nationalbankkz","gov","2026-05-22","2025-12-01",94,257],["aqorda_resmi","gov","2026-05-13","2025-12-01",1720,4302],["samrukkazynaofficial","gov","2026-02-25","2025-12-01",440,638],["tv24kz_kaz","gov","2026-05-13","2025-12-01",2159,6682],["tv24kz_rus","gov","2026-05-10","2025-12-01",2109,6284],["qazaqstantv","gov","2026-05-09","2025-12-01",2489,6817],["tengenomika","blo","2026-02-14","2025-12-01",805,1113],["commentariuskz","blo","2026-04-22","2025-12-01",1414,2939],["manualanomics","blo","2025-12-01","2025-12-01",221,227],["halykfinance","blo","2026-02-09","2025-12-01",946,1262],["kapitalkz","blo","2026-03-05","2025-12-01",1174,1472],["kursivm","blo","2026-05-12","2025-12-01",3036,7350],["vlastkz","blo","2026-02-26","2025-12-01",1052,1689],["ForbesKaz","blo","2025-12-01","2025-12-01",622,637],["atamekenbusiness","blo","2026-04-22","2025-12-01",1834,4030],["atamekenbusiness_qaz","blo","2026-04-13","2025-12-01",1330,3234],["tengrinews","mas","2026-04-10","2025-12-01",1042,2263],["tengri_kz","mas","2026-03-02","2025-12-01",1003,1563],["tengri_live","mas","2026-03-25","2025-12-01",1230,2174],["qumash_kz","mas","2026-04-07","2025-12-01",1013,1705],["LSnews","mas","2026-03-26","2025-12-01",1336,2400],["newsnurkz","mas","2026-04-18","2025-12-01",1748,3647],["zakonkz","mas","2026-05-08","2025-12-01",2653,6668],["zakonkz_kaz","mas","2026-05-05","2025-12-01",2398,5330],["ztb_qaz","mas","2026-04-29","2025-12-01",1406,3466]];
+const THREADS=[
+ [15836,"2026-08-12 17:49",508,196,489,"2h 56m","28s"],
+ [15393,"2026-06-23 18:37",471,54,215,"2h 53m","22s"],
+ [15402,"2026-06-24 09:20",400,196,388,"1h 42m","<1m"],
+ [15674,"2026-07-26 12:56",372,195,365,"52m","<1m"],
+ [15579,"2026-07-15 19:08",349,194,336,"30m","<1m"],
+ [14820,"2026-04-23 14:03",284,184,268,"1h 41m","1m"],
+ [15531,"2026-07-10 07:22",282,192,271,"1h 02m","1m"],
+ [15329,"2026-06-16 09:10",259,195,252,"1m","<1m"],
+ [15355,"2026-06-19 08:15",257,199,255,"36m","1m"],
+ [15946,"2026-08-21 07:01",245,180,216,"15m","<1m"],
+ [15613,"2026-07-19 21:18",243,193,233,"4m","<1m"],
+ [15394,"2026-06-24 05:55",243,189,232,"1h 10m","2m"],
+ [14912,"2026-05-02 06:49",236,196,231,"33m","1m"],
+ [14822,"2026-04-23 19:14",231,195,222,"15m","1m"],
+ [15859,"2026-08-14 10:38",210,194,203,"<1m","<1m"],
+ [15873,"2026-08-17 05:58",200,193,193,"1m","1m"]];
+
+const NS="http://www.w3.org/2000/svg";
+const fmt=n=>n.toLocaleString("en-US");
+const el=(t,a={})=>{const e=document.createElementNS(NS,t);for(const k in a)e.setAttribute(k,a[k]);return e;};
+const tip=document.getElementById("tip");
+function showTip(ev,html){tip.innerHTML=html;tip.style.opacity="1";moveTip(ev);}
+function moveTip(ev){
+  const r=tip.getBoundingClientRect();
+  let x=ev.clientX+14,y=ev.clientY+14;
+  if(x+r.width>window.innerWidth-8)x=ev.clientX-r.width-14;
+  if(y+r.height>window.innerHeight-8)y=ev.clientY-r.height-14;
+  tip.style.left=x+"px";tip.style.top=y+"px";
+}
+function hideTip(){tip.style.opacity="0";}
+function bind(node,html){
+  node.addEventListener("mouseenter",e=>showTip(e,html));
+  node.addEventListener("mousemove",moveTip);
+  node.addEventListener("mouseleave",hideTip);
+}
+const LAYER_NAME={gov:"Government",blo:"Blogger",mas:"Mass"};
+
+/* ---------------- coverage timeline ---------------- */
+(function(){
+  const host=document.getElementById("cov");
+  const D0=Date.UTC(2025,11,1),D1=Date.UTC(2026,8,6);
+  const SPAN=(D1-D0)/864e5;
+  const L=178,R=52,T=26,rowH=19,barH=9;
+  const W=940,H=T+COV.length*rowH+30;
+  const iw=W-L-R;
+  const x=d=>L+((d-D0)/864e5)/SPAN*iw;
+  const svg=el("svg",{viewBox:`0 0 ${W} ${H}`,width:W,role:"img","aria-label":"Collection coverage per channel before and after wave 3"});
+
+  // month gridlines + labels
+  for(let m=0;m<10;m++){
+    const dt=Date.UTC(2025+(m>0?1:0),(11+m)%12,1);
+    const xx=x(dt);
+    svg.appendChild(el("line",{x1:xx,y1:T-8,x2:xx,y2:H-28,stroke:"var(--grid)","stroke-width":1}));
+    const lab=el("text",{x:xx,y:T-13,"text-anchor":"middle",class:"axis-t"});
+    lab.textContent=["Dec","Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep"][m];
+    svg.appendChild(lab);
+  }
+
+  COV.forEach((c,i)=>{
+    const [h,lay,before,after,pb,pa]=c;
+    const y=T+i*rowH;
+    const bD=Date.parse(before+"T00:00:00Z");
+    const gained=Math.round((bD-D0)/864e5);
+    // full track
+    svg.appendChild(el("rect",{x:L,y:y+(rowH-barH)/2,width:iw,height:barH,rx:2,fill:"var(--retained)"}));
+    // recovered segment
+    if(gained>0){
+      const w=x(bD)-L-2; // 2px surface gap between the two fills
+      const r=el("rect",{x:L,y:y+(rowH-barH)/2,width:Math.max(w,1),height:barH,rx:2,fill:"var(--recovered)"});
+      svg.appendChild(r);
+    }
+    const hit=el("rect",{x:0,y:y,width:W,height:rowH,fill:"transparent"});
+    bind(hit,`<span class="tt">@${h}</span>
+      <div class="tr"><span>Layer</span><b>${LAYER_NAME[lay]}</b></div>
+      <div class="tr"><span>Earliest before</span><b>${before}</b></div>
+      <div class="tr"><span>Earliest after</span><b>${after}</b></div>
+      <div class="tr"><span>Days recovered</span><b>${gained}</b></div>
+      <div class="tr"><span>Posts</span><b>${fmt(pb)} → ${fmt(pa)}</b></div>`);
+    svg.appendChild(hit);
+    const t=el("text",{x:L-10,y:y+rowH/2+3.6,"text-anchor":"end",class:"hnd-t"});
+    t.textContent="@"+h;
+    svg.appendChild(t);
+    const g=el("text",{x:W-R+8,y:y+rowH/2+3.6,class:"val-t",fill:gained>0?"var(--recovered)":"var(--ink-3)"});
+    g.textContent=gained>0?"+"+gained+"d":"—";
+    svg.appendChild(g);
+  });
+  // baseline
+  svg.appendChild(el("line",{x1:L,y1:H-26,x2:W-R,y2:H-26,stroke:"var(--axis)","stroke-width":1}));
+  const a=el("text",{x:L,y:H-12,class:"axis-t","text-anchor":"start"});a.textContent="2025-12-01";
+  const b=el("text",{x:W-R,y:H-12,class:"axis-t","text-anchor":"end"});b.textContent="2026-09-06";
+  svg.appendChild(a);svg.appendChild(b);
+  host.appendChild(svg);
+})();
+
+/* ---------------- monthly stacked bars ---------------- */
+(function(){
+  const host=document.getElementById("mon");
+  const panels=[{k:"Posts",d:POSTS},{k:"Comments",d:COMM}];
+  const W=940,PH=210,T=30,B=42,L=54,R=14,gap=54;
+  const H=T*0+panels.length*(PH+gap);
+  const svg=el("svg",{viewBox:`0 0 ${W} ${H}`,width:W,role:"img","aria-label":"Monthly posts and comments, already held versus recovered"});
+
+  panels.forEach((p,pi)=>{
+    const oy=pi*(PH+gap);
+    const rows=p.d.map(r=>({m:r[0],gov:r[1],govB:r[2],blo:r[3],bloB:r[4],mas:r[5],masB:r[6]}))
+      .map(r=>({...r,after:r.gov+r.blo+r.mas,before:r.govB+r.bloB+r.masB}));
+    const max=Math.max(...rows.map(r=>r.after));
+    const step=max>15000?5000:2000;
+    const top=Math.ceil(max/step)*step;
+    const ph=PH-T-B;
+    const y=v=>oy+T+ph-(v/top)*ph;
+    const bw=(W-L-R)/rows.length;
+    const barW=Math.min(bw-14,58);
+
+    const ttl=el("text",{x:L,y:oy+14,class:"axis-t","font-weight":"600","font-size":"12",fill:"var(--ink)"});
+    ttl.textContent=p.k;
+    svg.appendChild(ttl);
+
+    for(let v=0;v<=top;v+=step){
+      const yy=y(v);
+      svg.appendChild(el("line",{x1:L,y1:yy,x2:W-R,y2:yy,stroke:"var(--grid)","stroke-width":1}));
+      const t=el("text",{x:L-8,y:yy+3.5,"text-anchor":"end",class:"axis-t"});
+      t.textContent=v===0?"0":(v/1000)+"k";
+      svg.appendChild(t);
+    }
+
+    rows.forEach((r,i)=>{
+      const cx=L+i*bw+bw/2;
+      const bx=cx-barW/2;
+      const gainV=r.after-r.before;
+      // retained (base, sits on the axis)
+      const hRet=(r.before/top)*ph;
+      if(hRet>0)svg.appendChild(el("rect",{x:bx,y:y(r.before),width:barW,height:hRet,rx:2,fill:"var(--retained)"}));
+      // recovered (stacked on top, 2px surface gap)
+      const hGain=(gainV/top)*ph;
+      if(hGain>0){
+        const gy=y(r.after);
+        const gh=Math.max(hGain-(hRet>0?2:0),1);
+        svg.appendChild(el("rect",{x:bx,y:gy,width:barW,height:gh,rx:2,fill:"var(--recovered)"}));
+      }
+      // direct label: total
+      const lt=el("text",{x:cx,y:y(r.after)-7,"text-anchor":"middle",class:"val-t",fill:"var(--ink-2)"});
+      lt.textContent=fmt(r.after);
+      svg.appendChild(lt);
+      // month
+      const mt=el("text",{x:cx,y:oy+PH-B+22,"text-anchor":"middle",class:"axis-t"});
+      mt.textContent=["Dec","Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep"][i];
+      svg.appendChild(mt);
+      if(i===0||i===1){
+        const my=el("text",{x:cx,y:oy+PH-B+34,"text-anchor":"middle",class:"axis-t",opacity:".65"});
+        my.textContent=i===0?"2025":"2026";
+        svg.appendChild(my);
+      }
+
+      const hit=el("rect",{x:L+i*bw,y:oy+T-14,width:bw,height:ph+18,fill:"transparent"});
+      bind(hit,`<span class="tt">${r.m} — ${p.k.toLowerCase()}</span>
+        <div class="tr"><span>After</span><b>${fmt(r.after)}</b></div>
+        <div class="tr"><span>Before</span><b>${fmt(r.before)}</b></div>
+        <div class="tr"><span>Recovered</span><b>+${fmt(gainV)}</b></div>
+        <div class="tr" style="margin-top:5px"><span>Government</span><b>${fmt(r.gov)}</b></div>
+        <div class="tr"><span>Blogger</span><b>${fmt(r.blo)}</b></div>
+        <div class="tr"><span>Mass</span><b>${fmt(r.mas)}</b></div>`);
+      svg.appendChild(hit);
+    });
+    svg.appendChild(el("line",{x1:L,y1:oy+T+ph,x2:W-R,y2:oy+T+ph,stroke:"var(--axis)","stroke-width":1}));
+  });
+  host.appendChild(svg);
+})();
+
+/* ---------------- daily density ---------------- */
+(function(){
+  const host=document.getElementById("daily");
+  const W=940,H=250,T=26,B=46,L=48,R=16;
+  const ph=H-T-B,iw=W-L-R;
+  const top=1400,step=200;
+  const bw=iw/DAILY.length;
+  const barW=Math.max(bw-3,3);
+  const y=v=>T+ph-(v/top)*ph;
+  const svg=el("svg",{viewBox:`0 0 ${W} ${H}`,width:W,role:"img","aria-label":"Daily mass comments, December 2025 through January 2026"});
+
+  for(let v=0;v<=top;v+=step){
+    const yy=y(v);
+    svg.appendChild(el("line",{x1:L,y1:yy,x2:W-R,y2:yy,stroke:"var(--grid)","stroke-width":1}));
+    const t=el("text",{x:L-8,y:yy+3.5,"text-anchor":"end",class:"axis-t"});
+    t.textContent=v===0?"0":fmt(v);
+    svg.appendChild(t);
+  }
+
+  const start=Date.UTC(2025,11,1);
+  DAILY.forEach((v,i)=>{
+    const d=new Date(start+i*864e5);
+    const iso=d.toISOString().slice(0,10);
+    const bx=L+i*bw+(bw-barW)/2;
+    const h=(v/top)*ph;
+    const isMin=v===146,isMax=v===1260;
+    svg.appendChild(el("rect",{x:bx,y:y(v),width:barW,height:Math.max(h,1),rx:2,
+      fill:"var(--recovered)",opacity:(isMin||isMax)?"1":".82"}));
+    const hit=el("rect",{x:L+i*bw,y:T-10,width:bw,height:ph+14,fill:"transparent"});
+    bind(hit,`<span class="tt">${iso}</span>
+      <div class="tr"><span>Mass comments</span><b>${fmt(v)}</b></div>
+      <div class="tr"><span>Threshold ≥3</span><b>cleared ×${Math.round(v/3)}</b></div>`);
+    svg.appendChild(hit);
+  });
+
+  // threshold line at 3 — effectively on the baseline, which is the point.
+  // Label sits in clear space at the top-left so it never crosses the bar field.
+  const ty=y(3);
+  svg.appendChild(el("line",{x1:L,y1:ty,x2:W-R,y2:ty,stroke:"var(--critical)","stroke-width":1.5,"stroke-dasharray":"5 3"}));
+  const sw=el("line",{x1:L+8,y1:T+8,x2:L+26,y2:T+8,stroke:"var(--critical)","stroke-width":1.5,"stroke-dasharray":"5 3"});
+  svg.appendChild(sw);
+  const th=el("text",{x:L+32,y:T+11.5,"text-anchor":"start",class:"val-t",fill:"var(--critical)"});
+  th.textContent="≥3 threshold — drawn to scale, on the axis";
+  svg.appendChild(th);
+  const th2=el("text",{x:L+32,y:T+25,"text-anchor":"start",class:"val-t",fill:"var(--ink-3)"});
+  th2.textContent="lowest day clears it 48×";
+  svg.appendChild(th2);
+
+  // annotate the maximum only — the minimum sits inside the bar field, and the
+  // caption, stat strip and tooltip all carry it.
+  const maxI=DAILY.indexOf(1260);
+  const mcx=L+maxI*bw+bw/2;
+  const mt=el("text",{x:mcx,y:y(1260)-8,"text-anchor":"middle",class:"val-t",fill:"var(--ink-2)"});
+  mt.textContent="Jan 20 — 1,260";
+  svg.appendChild(mt);
+
+  svg.appendChild(el("line",{x1:L,y1:T+ph,x2:W-R,y2:T+ph,stroke:"var(--axis)","stroke-width":1}));
+  [[0,"Dec 1"],[15,"Dec 16"],[31,"Jan 1"],[46,"Jan 16"],[61,"Jan 31"]].forEach(([i,lab])=>{
+    const cx=L+i*bw+bw/2;
+    const t=el("text",{x:cx,y:H-B+24,"text-anchor":"middle",class:"axis-t"});
+    t.textContent=lab;
+    svg.appendChild(t);
+  });
+  host.appendChild(svg);
+})();
+
+/* ---------------- tables ---------------- */
+function monthRows(data,tbodyId){
+  const tb=document.getElementById(tbodyId);
+  let tg=0,tb2=0,sg=[0,0,0],sb=[0,0,0];
+  data.forEach(r=>{
+    const [m,gov,govB,blo,bloB,mas,masB]=r;
+    const after=gov+blo+mas,before=govB+bloB+masB;
+    tg+=after;tb2+=before;
+    sg[0]+=gov;sg[1]+=blo;sg[2]+=mas;sb[0]+=govB;sb[1]+=bloB;sb[2]+=masB;
+    const cell=(a,b)=>{
+      const g=a-b;
+      if(a===0)return `<td class="n zero">0</td>`;
+      return `<td class="n">${fmt(a)}${g>0?` <span class="up">+${fmt(g)}</span>`:""}</td>`;
+    };
+    const partial=m==="2026-09"?' <span class="zero">(6d)</span>':'';
+    tb.insertAdjacentHTML("beforeend",
+      `<tr><td class="lead">${m}${partial}</td>${cell(gov,govB)}${cell(blo,bloB)}${cell(mas,masB)}<td class="n">${fmt(after)}</td><td class="n ${after-before>0?"up":"zero"}">${after-before>0?"+"+fmt(after-before):"—"}</td></tr>`);
+  });
+  tb.insertAdjacentHTML("beforeend",
+    `<tr class="total"><td>Total</td><td class="n">${fmt(sg[0])}</td><td class="n">${fmt(sg[1])}</td><td class="n">${fmt(sg[2])}</td><td class="n">${fmt(tg)}</td><td class="n up">+${fmt(tg-tb2)}</td></tr>`);
+}
+monthRows(POSTS,"tb-posts");
+monthRows(COMM,"tb-comm");
+
+(function(){
+  const tb=document.getElementById("tb-threads");
+  let sb=0,sa=0;
+  THREADS.forEach(t=>{
+    const [id,pub,rep,before,after,lb,la]=t;
+    sb+=before;sa+=after;
+    const pct=Math.round(after/rep*100);
+    const hero=id===15836;
+    tb.insertAdjacentHTML("beforeend",
+      `<tr><td class="hnd" style="${hero?"font-weight:600;color:var(--recovered)":""}">${id}</td>
+       <td class="hnd">${pub}</td><td class="n">${rep}</td>
+       <td class="n">${before}</td><td class="n" style="color:var(--ink);font-weight:500">${after}</td>
+       <td class="n ${after-before>0?"up":"zero"}">${after-before>0?"+"+(after-before):"—"}</td>
+       <td class="n">${pct}%</td>
+       <td class="hnd"><span class="zero">${lb}</span> → <span style="color:var(--recovered);font-weight:500">${la}</span></td></tr>`);
+  });
+  tb.insertAdjacentHTML("beforeend",
+    `<tr class="total"><td colspan="3">16 threads</td><td class="n">${fmt(sb)}</td><td class="n">${fmt(sa)}</td><td class="n up">+${fmt(sa-sb)}</td><td class="n"></td><td></td></tr>`);
+})();
+
+(function(){
+  const tb=document.getElementById("tb-cov");
+  const D0=Date.UTC(2025,11,1);
+  const rows=COV.map(c=>{
+    const g=Math.round((Date.parse(c[2]+"T00:00:00Z")-D0)/864e5);
+    return {h:c[0],lay:c[1],before:c[2],after:c[3],pb:c[4],pa:c[5],g};
+  }).sort((a,b)=>b.g-a.g);
+  rows.forEach(r=>{
+    tb.insertAdjacentHTML("beforeend",
+      `<tr><td class="hnd">@${r.h}</td>
+       <td><span class="tag ${r.lay}">${LAYER_NAME[r.lay]}</span></td>
+       <td class="hnd ${r.g>0?"":"zero"}">${r.before}</td>
+       <td class="hnd" style="color:var(--ink)">${r.after}</td>
+       <td class="n ${r.g>0?"up":"zero"}">${r.g>0?"+"+r.g:"0"}</td>
+       <td class="n">${fmt(r.pb)}</td><td class="n" style="color:var(--ink);font-weight:500">${fmt(r.pa)}</td></tr>`);
+  });
+  tb.insertAdjacentHTML("beforeend",
+    `<tr class="total"><td colspan="4">26 channels · all reach 2025-12-01</td><td class="n"></td><td class="n">36,923</td><td class="n">81,283</td></tr>`);
+})();
+</script>

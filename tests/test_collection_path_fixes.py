@@ -187,6 +187,86 @@ def b1_window_guard() -> None:
         f"{cfg.ANALYSIS_END:%Y-%m-%d})",
     )
 
+    # Равенство констант не означает покрытия (правка 2026-09-07)
+    # Членство в окне считается по календарным суткам астаны, поэтому первые
+    # сутки окна анализа начинаются в 19:00Z предыдущего дня. Проверка обязана
+    print("\nB1b. Равенство констант не равно покрытию: местные сутки начинаются в 19:00Z")
+    same = datetime(2025, 12, 1, 0, 0, 0, tzinfo=timezone.utc)
+    a_end_new = datetime(2026, 8, 31, 23, 59, 59, tzinfo=timezone.utc)
+    c_end_new = datetime(2026, 9, 6, 23, 59, 59, tzinfo=timezone.utc)
+
+    eq = None
+    try:
+        pt.check_collection_window_covers_analysis(
+            collection_start=same,
+            collection_end=c_end_new,
+            analysis_start=same,
+            analysis_end=a_end_new,
+        )
+    except pt.WindowConfigError as exc:
+        eq = str(exc)
+    check(eq is not None,
+          "COLLECTION_START == ANALYSIS_START, но местные сутки начинаются раньше → ОТКАЗ")
+    msg_eq = eq or ""
+    check("5:00:00" in msg_eq, "назван точный размер дыры — 5:00:00")
+    check("2025-11-30 19:00:00" in msg_eq,
+          "названо эффективное начало окна: 2025-11-30 19:00:00Z")
+    check("по Астане" in msg_eq, "сказано, что граница — местные сутки Астаны")
+
+    # Сутки запаса слева - этого достаточно.
+    ok_margin = True
+    try:
+        pt.check_collection_window_covers_analysis(
+            collection_start=datetime(2025, 11, 30, 0, 0, 0, tzinfo=timezone.utc),
+            collection_end=c_end_new,
+            analysis_start=same,
+            analysis_end=a_end_new,
+        )
+    except pt.WindowConfigError:
+        ok_margin = False
+    check(ok_margin, "сутки запаса слева → проверка проходит")
+
+    # Ровно пять часов запаса - тоже достаточно (границей служит сам момент).
+    ok_exact = True
+    try:
+        pt.check_collection_window_covers_analysis(
+            collection_start=datetime(2025, 11, 30, 19, 0, 0, tzinfo=timezone.utc),
+            collection_end=c_end_new,
+            analysis_start=same,
+            analysis_end=a_end_new,
+        )
+    except pt.WindowConfigError:
+        ok_exact = False
+    check(ok_exact, "COLLECTION_START ровно на эффективной границе → проходит")
+
+    # Правый край меряется так же: конец последних местных суток окна.
+    tail_eff = None
+    try:
+        pt.check_collection_window_covers_analysis(
+            collection_start=datetime(2025, 11, 30, 0, 0, 0, tzinfo=timezone.utc),
+            collection_end=datetime(2026, 8, 31, 12, 0, 0, tzinfo=timezone.utc),
+            analysis_start=same,
+            analysis_end=a_end_new,
+        )
+    except pt.WindowConfigError as exc:
+        tail_eff = str(exc)
+    check(tail_eff is not None,
+          "COLLECTION_END раньше конца последних местных суток → ОТКАЗ")
+    check("2026-08-31 18:59:59" in (tail_eff or ""),
+          "назван эффективный конец окна: 2026-08-31 18:59:59Z")
+
+    # Проверка и фильтр корпуса обязаны пользоваться одной арифметикой перевода.
+    check(cfg.local_day_utc_bounds(cfg.ANALYSIS_START, cfg.ANALYSIS_END)
+          == cfg.analysis_utc_instants(),
+          "guard и filter_and_annotate переводят местные сутки одним кодом")
+    # И живой конфиг обязан иметь запас, а не равенство.
+    _i0, _i1 = cfg.analysis_utc_instants()
+    check(cfg.COLLECTION_START <= _i0,
+          f"живой COLLECTION_START ({cfg.COLLECTION_START:%Y-%m-%d %H:%M}) покрывает "
+          f"эффективное начало окна ({_i0:%Y-%m-%d %H:%M})")
+    check(_i1 <= cfg.COLLECTION_END,
+          f"живой COLLECTION_END покрывает эффективный конец окна ({_i1:%Y-%m-%d %H:%M})")
+
     m = mark()
     pt.log_window_config()
     logged = " ".join(text for _, text in since(m))
@@ -197,6 +277,8 @@ def b1_window_guard() -> None:
         ),
         "log_window_config печатает все четыре константы",
     )
+    check("эффективно" in logged and "2025-11-30 19:00:00" in logged,
+          "log_window_config печатает и ЭФФЕКТИВНЫЕ границы окна анализа")
 
 
 # B2. Бюджет комментариев тратится только на удержанные

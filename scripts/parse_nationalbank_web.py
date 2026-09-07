@@ -1124,16 +1124,29 @@ def merge_and_report(
         after_gov_dates = base_gov_dates + [r["date"] for r in final_new]
     added_dates = [r["date"] for r in final_new]
 
-    # --- Контроль: baseline v1 в аналит. окне должен дать 58 covered / 56 empty ---
-    before_analysis = _density(_day_counts(v1_gov_dates, a_start_s, a_end_s), a_start, a_end)
-    if not (before_analysis["days_covered"] == 58 and before_analysis["days_zero"] == 56):
+    # Контроль целостности v1 (на замороженном окне статьи)
+    # Эталон «58 покрытых / 56 пустых gov-дней» верен только на окне, по которому
+    # построен корпус v1 (01.02-25.05.2026). Аналитическое окно расширено
+    p_start, p_end = cfg.V1_PAPER_WINDOW
+    p_start_s, p_end_s = cfg.V1_PAPER_WINDOW_DAYS
+    exp_covered, exp_empty = cfg.V1_PAPER_GOV_BASELINE
+    before_paper = _density(_day_counts(v1_gov_dates, p_start_s, p_end_s), p_start, p_end)
+    if not (before_paper["days_covered"] == exp_covered
+            and before_paper["days_zero"] == exp_empty):
         raise RuntimeError(
-            f"Baseline v1 не воспроизводит 58/56 (получено covered="
-            f"{before_analysis['days_covered']}, empty={before_analysis['days_zero']}). Останов — разобраться."
+            f"Baseline v1 не воспроизводит {exp_covered}/{exp_empty} на окне статьи "
+            f"{p_start_s}…{p_end_s} (получено covered={before_paper['days_covered']}, "
+            f"empty={before_paper['days_zero']}). Останов — разобраться."
         )
-    logger.success("Baseline v1 воспроизведён: 58 covered / 56 empty ✓")
+    logger.success(
+        "Baseline v1 воспроизведён на окне статьи {}…{}: {} covered / {} empty ✓",
+        p_start_s, p_end_s, exp_covered, exp_empty,
+    )
 
-    after_analysis = _density(_day_counts(after_gov_dates, a_start_s, a_end_s), a_start, a_end)
+    # Плотность S_gov - на текущем аналитическом окне
+    logger.info("Плотность S_gov считается на аналитическом окне {} … {} ({} сут.)",
+                a_start_s, a_end_s, (a_end - a_start).days + 1)
+    before_analysis = _density(_day_counts(v1_gov_dates, a_start_s, a_end_s), a_start, a_end)
     before_ext = _density(_day_counts(v1_gov_dates, d_from.isoformat(), d_to.isoformat()), d_from, d_to)
     after_ext = _density(_day_counts(after_gov_dates, d_from.isoformat(), d_to.isoformat()), d_from, d_to)
 
@@ -1153,6 +1166,18 @@ def merge_and_report(
             "http_requests": None,  # заполним в run()
         },
         "analysis_window": {"start": a_start_s, "end": a_end_s, "total_days": before_analysis["total_days"]},
+        # Замороженное окно корпуса v1 - на нём и только на нём считается
+        # baseline-контроль целостности v1 (см. Контроль целостности выше).
+        "v1_paper_window": {
+            "start": p_start_s, "end": p_end_s,
+            "total_days": before_paper["total_days"],
+            "baseline_expected": {"days_covered": exp_covered, "days_zero": exp_empty},
+            "baseline_actual": {"days_covered": before_paper["days_covered"],
+                                "days_zero": before_paper["days_zero"]},
+            "note": ("Окно, на котором построен замороженный корпус v1. НЕ следует за "
+                     "ANALYSIS_START/END (расширено 2026-09-07): контроль целостности v1 "
+                     "обязан считаться на исходном окне, иначе он падает на исправных данных."),
+        },
         "extended_window": {"start": d_from.isoformat(), "end": d_to.isoformat(),
                             "total_days": before_ext["total_days"]},
         # Полнота обхода - читать перед плотностью S_gov.
@@ -1299,7 +1324,9 @@ def print_report_summary(rep: dict) -> None:
 # main
 def parse_args(argv=None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Парсер веб-архива Нацбанка РК (S_gov добор).")
-    p.add_argument("--from", dest="d_from", default="2026-02-01", help="начало окна YYYY-MM-DD")
+    # По умолчанию - начало текущего аналитического окна, а не вшитая дата:
+    p.add_argument("--from", dest="d_from", default=cfg.ANALYSIS_START.strftime("%Y-%m-%d"),
+                   help="начало окна YYYY-MM-DD (по умолчанию ANALYSIS_START)")
     p.add_argument("--to", dest="d_to", default=datetime.now().strftime("%Y-%m-%d"),
                    help="конец окна YYYY-MM-DD (по умолчанию сегодня)")
     p.add_argument("--sections", default="all",

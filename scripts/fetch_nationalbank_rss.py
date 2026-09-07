@@ -247,9 +247,17 @@ def run() -> dict:
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
     logger.add(LOGS_DIR / "fetch_nationalbank_rss.log", rotation="5 MB", encoding="utf-8")
 
-    a_start = cfg.ANALYSIS_START.strftime("%Y-%m-%d")
-    a_end = cfg.ANALYSIS_END.strftime("%Y-%m-%d")
-    logger.info("Аналитическое окно: {} … {}", a_start, a_end)
+    # Архивный скрипт: окно заморожено на cfg.V1_PAPER_WINDOW и не следует за
+    # ANALYSIS_START/END (см. баннер в начале файла).
+    a_start, a_end = cfg.V1_PAPER_WINDOW_DAYS
+    logger.warning(
+        "АРХИВНЫЙ СКРИПТ. Окно ЗАМОРОЖЕНО на окне статьи v1: {} … {} "
+        "(текущее аналитическое окно {} … {}: ЗДЕСЬ НЕ ПРИМЕНЯЕТСЯ). "
+        "Для добора S_gov используйте parse_nationalbank_web.py. / "
+        "Архивтік скрипт: терезе қатырылған.",
+        a_start, a_end,
+        cfg.ANALYSIS_START_LOCAL_DAY, cfg.ANALYSIS_END_LOCAL_DAY,
+    )
 
     # --- keyword-матчеры (тот же словарь и логика, что в основном фильтре) ---
     ru_keywords, kz_keywords = fa.load_keywords()
@@ -477,9 +485,8 @@ def run() -> dict:
     )
 
     # 9. Диагностика плотности S_gov (главное)
-    # Календарь окна: [ANALYSIS_START; ANALYSIS_END] включительно (114 дней).
-    d0 = cfg.ANALYSIS_START.date()
-    d1 = cfg.ANALYSIS_END.date()
+    # Календарь окна: замороженное окно статьи v1 включительно (114 дней).
+    d0, d1 = cfg.V1_PAPER_WINDOW
     window_days = [
         (d0 + timedelta(days=k)).isoformat() for k in range((d1 - d0).days + 1)
     ]
