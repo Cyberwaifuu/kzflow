@@ -1146,7 +1146,9 @@ def merge_and_report(
     # Плотность S_gov - на текущем аналитическом окне
     logger.info("Плотность S_gov считается на аналитическом окне {} … {} ({} сут.)",
                 a_start_s, a_end_s, (a_end - a_start).days + 1)
+    # Четыре величины, попарно: до/после x аналитическое окно / расширенное окно.
     before_analysis = _density(_day_counts(v1_gov_dates, a_start_s, a_end_s), a_start, a_end)
+    after_analysis = _density(_day_counts(after_gov_dates, a_start_s, a_end_s), a_start, a_end)
     before_ext = _density(_day_counts(v1_gov_dates, d_from.isoformat(), d_to.isoformat()), d_from, d_to)
     after_ext = _density(_day_counts(after_gov_dates, d_from.isoformat(), d_to.isoformat()), d_from, d_to)
 

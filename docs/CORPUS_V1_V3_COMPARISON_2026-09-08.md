@@ -358,4 +358,41 @@ The gold set is relevant to this too, and only partly adequate: it holds 126 Kaz
 | raw layer | boundary re-collection `2026-09-08_031837_38aa8c`, 26/26 channels reached window start |
 | related | `docs/WAVE3_VERIFICATION_2026-09-07.html`, `docs/CODE_AUDIT_2026-09-04.md`, `docs/TRUNCATION_CHECK_2026-08-31.md` |
 
-**Not yet applied to v3:** the National Bank web-archive government rows (Task 4). v3 is built from the Telegram raw layer alone. When those are merged, government counts and government daily density will change and this comparison will need a second pass.
+---
+
+## National Bank web archive: a negative result, and why v3 stays Telegram-only
+
+**v3 is built from the Telegram raw layer alone. That is deliberate, not an omission.**
+
+The National Bank web archive was introduced for one purpose: to close the government coverage gaps in v1 - 56 empty days of 114, 33 of them weekdays. Those gaps turned out to be a collection artifact of the wave-1 500-post cap, and the wave-3 re-collection closed **all** of them (§3). The reason the source existed no longer exists.
+
+It was harvested anyway, over the full window, to settle the question with data rather than assumption. Run 2026-09-08, `--from 2025-12-01 --to 2026-08-31`, `crawl_complete: true` with no `incomplete_reasons`, 25 HTTP requests, robots.txt respected:
+
+| | |
+|---|---:|
+| articles in window | 183 |
+| after min-length and keyword filters | **125** |
+| distinct release days | **84** of 274 |
+| **empty government days closed in v3** | **0** |
+| government documents in v3 | 6,953 -> 7,078 (**+1.8 %**) |
+| government docs/day, median | 23 -> **24** |
+| contribution to the four thinnest government days (<=3 docs) | **none** |
+
+All 125 documents land on days that **already** carry Telegram government documents. Government coverage is 274/274 before and after, with a daily minimum of 2 either way. The archive adds density, thinly and unevenly, and closes nothing.
+
+**This is the second attempt at this source, and the two agree:**
+
+| attempt | added | empty days closed |
+|---|---:|---:|
+| RSS feed (`fetch_nationalbank_rss.py`, 2026-05-29) | 3 documents | **0** |
+| Web archive (`parse_nationalbank_web.py`, 2026-08-23 -> 2026-09-08) | 89 -> 125 documents | **0** (v1: 62, but against gaps that no longer exist) |
+
+The 62-empty-days-closed figure in `gov_web_report_v2.json` is measured against **v1**, which had 216 empty government days across these 274 days. It is correct in its own frame and irrelevant to v3, which has none.
+
+**Decision.** Integrating these rows into v3 would require a new merge target and a schema adapter - `parse_nationalbank_web.py` merges into v2, which is built on v1's 14-column schema, while `filter_and_annotate.py` reads only `data/raw/telegram/*.parquet` and v3 has 17 columns. That is a second integration point to maintain permanently, for 125 documents that close no gaps and move the daily median by one. It was not built.
+
+**What was kept, and what it is for.** The harvested raw layer (`data/raw/news/nationalbank_web.parquet`, 183 rows), the run report (`gov_web_report_v2.json`) and the merged `all_documents_v2.parquet` (8,994 rows: v1 + 125 web releases) are all retained. They are the evidence for the claim above and cost nothing to keep.
+
+**`all_documents_v2.parquet` is a superseded branch, kept as documentation. `all_documents_v3.parquet` is the working corpus.** v2 remains anchored on v1's truncated Feb-May Telegram layer with government web rows extending to August - a hybrid that was useful when v1 was current and is not a corpus to analyse now. See `data/filtered/README.md`.
+
+The `V1_PAPER_WINDOW` integrity check ran on every one of these passes and reproduced its baseline exactly - **58 covered / 56 empty on 2026-02-01 ... 2026-05-25** - and v1's sha256 is unchanged (`5b24b8ce...f048e`).

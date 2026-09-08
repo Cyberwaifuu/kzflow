@@ -1,8 +1,8 @@
 {
   "generated_for": "S_gov(t) densification via National Bank of KZ web archive (HTML sections)",
   "run": {
-    "from": "2026-02-01",
-    "to": "2026-08-23",
+    "from": "2025-12-01",
+    "to": "2026-08-31",
     "sections_harvested": [
       "informacionnye-soobshcheniya",
       "press-relizy"
@@ -11,230 +11,151 @@
       "daydzhest-novostey-finansovogo-rynka-": "robots.txt Disallow (раздел запрещён к обходу)",
       "doklady-i-vystupleniya": "библиотека PDF-файлов, HTML-тела нет; PDF не качаем"
     },
-    "merged": true,
-    "http_requests": 144
+    "merged": false,
+    "http_requests": 25
   },
   "analysis_window": {
+    "start": "2025-12-01",
+    "end": "2026-08-31",
+    "total_days": 274
+  },
+  "v1_paper_window": {
     "start": "2026-02-01",
     "end": "2026-05-25",
-    "total_days": 114
+    "total_days": 114,
+    "baseline_expected": {
+      "days_covered": 58,
+      "days_zero": 56
+    },
+    "baseline_actual": {
+      "days_covered": 58,
+      "days_zero": 56
+    },
+    "note": "Окно, на котором построен замороженный корпус v1. НЕ следует за ANALYSIS_START/END (расширено 2026-09-07): контроль целостности v1 обязан считаться на исходном окне, иначе он падает на исправных данных."
   },
   "extended_window": {
-    "start": "2026-02-01",
-    "end": "2026-08-23",
-    "total_days": 204
+    "start": "2025-12-01",
+    "end": "2026-08-31",
+    "total_days": 274
+  },
+  "crawl_completeness": {
+    "crawl_complete": true,
+    "incomplete_reasons": [],
+    "empty_listing_stops": 0,
+    "empty_listing_note": "пустой листинг — это либо конец страниц (норма), либо смена вёрстки; различить изнутри нельзя, см. WARNING в логе прогона",
+    "incomplete_rubric_years": []
   },
   "listing_diagnostics": {
     "pages_fetched": {
-      "informacionnye-soobshcheniya": 14,
-      "press-relizy": 2
+      "informacionnye-soobshcheniya": 19,
+      "press-relizy": 4
     },
     "items_found": {
-      "informacionnye-soobshcheniya": 140,
-      "press-relizy": 11
+      "informacionnye-soobshcheniya": 185,
+      "press-relizy": 33
     },
     "items_in_window_by_listing_date": {
-      "informacionnye-soobshcheniya": 126,
-      "press-relizy": 10
-    }
+      "informacionnye-soobshcheniya": 165,
+      "press-relizy": 19
+    },
+    "pages_failed": {
+      "informacionnye-soobshcheniya": 0,
+      "press-relizy": 0
+    },
+    "listing_empty_stops": {
+      "informacionnye-soobshcheniya": 0,
+      "press-relizy": 0
+    },
+    "sections_skipped": [],
+    "rubric_years_missing": [],
+    "rubric_years_empty": [],
+    "pagination_markup_missing": [],
+    "max_pages_truncated": []
+  },
+  "article_cache": {
+    "hits_validated": 184,
+    "rejected_refetched": 0,
+    "written": 0,
+    "min_html_bytes": 2000,
+    "min_body_chars": 100
+  },
+  "raw_layer": {
+    "existing_rows": 183,
+    "run_rows": 183,
+    "updated": 183,
+    "added": 0,
+    "carried_over": 0,
+    "total_rows": 183,
+    "rows_without_key": 0,
+    "quarantined_unreadable": false,
+    "skipped_empty_run": false
   },
   "pipeline_counts": {
-    "articles_fetched": 136,
+    "articles_fetched": 184,
+    "articles_fetch_failed": 0,
+    "articles_failed_list": [],
     "articles_no_body": 0,
+    "articles_no_date": 0,
     "articles_timestamp_fallback": 0,
     "out_of_window_utc": 1,
-    "in_window_rows": 135,
+    "in_window_rows": 183,
     "dropped_by_minlen": 0,
-    "dropped_no_keyword": 46,
-    "candidates_after_filters": 89,
+    "dropped_no_keyword": 58,
+    "candidates_after_filters": 125,
     "duplicates_removed": {
-      "by_source_id": 0,
+      "by_source_id": 125,
       "by_text_hash": 0
     },
-    "new_government_rows_added": 89
+    "new_government_rows_added": 0
   },
-  "added_by_section": {
-    "informacionnye-soobshcheniya": 79,
-    "press-relizy": 10
-  },
-  "added_by_detected_language": {
-    "ru": 88,
-    "mixed": 1
-  },
-  "added_per_month": {
-    "2026-02": 16,
-    "2026-03": 8,
-    "2026-04": 16,
-    "2026-05": 14,
-    "2026-06": 11,
-    "2026-07": 16,
-    "2026-08": 8
-  },
-  "added_per_day": {
-    "2026-02-02": 2,
-    "2026-02-04": 3,
-    "2026-02-17": 5,
-    "2026-02-18": 2,
-    "2026-02-19": 1,
-    "2026-02-21": 1,
-    "2026-02-27": 2,
-    "2026-03-02": 2,
-    "2026-03-06": 2,
-    "2026-03-11": 1,
-    "2026-03-18": 1,
-    "2026-03-26": 1,
-    "2026-03-30": 1,
-    "2026-04-01": 1,
-    "2026-04-07": 1,
-    "2026-04-09": 2,
-    "2026-04-14": 1,
-    "2026-04-16": 1,
-    "2026-04-17": 1,
-    "2026-04-24": 3,
-    "2026-04-27": 1,
-    "2026-04-29": 1,
-    "2026-04-30": 4,
-    "2026-05-04": 2,
-    "2026-05-08": 1,
-    "2026-05-12": 2,
-    "2026-05-20": 1,
-    "2026-05-22": 2,
-    "2026-05-25": 1,
-    "2026-05-28": 3,
-    "2026-05-29": 2,
-    "2026-06-01": 1,
-    "2026-06-02": 1,
-    "2026-06-04": 1,
-    "2026-06-05": 2,
-    "2026-06-10": 1,
-    "2026-06-16": 1,
-    "2026-06-20": 1,
-    "2026-06-24": 1,
-    "2026-06-26": 2,
-    "2026-07-01": 2,
-    "2026-07-03": 1,
-    "2026-07-07": 1,
-    "2026-07-08": 1,
-    "2026-07-16": 2,
-    "2026-07-17": 1,
-    "2026-07-22": 1,
-    "2026-07-23": 1,
-    "2026-07-24": 3,
-    "2026-07-28": 1,
-    "2026-07-30": 1,
-    "2026-07-31": 1,
-    "2026-08-03": 1,
-    "2026-08-04": 1,
-    "2026-08-07": 1,
-    "2026-08-13": 1,
-    "2026-08-17": 1,
-    "2026-08-18": 2,
-    "2026-08-22": 1
-  },
-  "added_distinct_release_days": [
-    "2026-02-02",
-    "2026-02-04",
-    "2026-02-17",
-    "2026-02-18",
-    "2026-02-19",
-    "2026-02-21",
-    "2026-02-27",
-    "2026-03-02",
-    "2026-03-06",
-    "2026-03-11",
-    "2026-03-18",
-    "2026-03-26",
-    "2026-03-30",
-    "2026-04-01",
-    "2026-04-07",
-    "2026-04-09",
-    "2026-04-14",
-    "2026-04-16",
-    "2026-04-17",
-    "2026-04-24",
-    "2026-04-27",
-    "2026-04-29",
-    "2026-04-30",
-    "2026-05-04",
-    "2026-05-08",
-    "2026-05-12",
-    "2026-05-20",
-    "2026-05-22",
-    "2026-05-25",
-    "2026-05-28",
-    "2026-05-29",
-    "2026-06-01",
-    "2026-06-02",
-    "2026-06-04",
-    "2026-06-05",
-    "2026-06-10",
-    "2026-06-16",
-    "2026-06-20",
-    "2026-06-24",
-    "2026-06-26",
-    "2026-07-01",
-    "2026-07-03",
-    "2026-07-07",
-    "2026-07-08",
-    "2026-07-16",
-    "2026-07-17",
-    "2026-07-22",
-    "2026-07-23",
-    "2026-07-24",
-    "2026-07-28",
-    "2026-07-30",
-    "2026-07-31",
-    "2026-08-03",
-    "2026-08-04",
-    "2026-08-07",
-    "2026-08-13",
-    "2026-08-17",
-    "2026-08-18",
-    "2026-08-22"
-  ],
-  "added_distinct_release_day_count": 59,
+  "added_by_section": {},
+  "added_by_detected_language": {},
+  "added_per_month": {},
+  "added_per_day": {},
+  "added_distinct_release_days": [],
+  "added_distinct_release_day_count": 0,
   "s_gov_density": {
     "analysis_window": {
       "before": {
-        "total_days": 114,
-        "days_zero": 56,
+        "total_days": 274,
+        "days_zero": 216,
         "days_exactly_1": 17,
         "days_2plus": 41,
         "days_covered": 58,
         "total_gov_documents": 501
       },
       "after": {
-        "total_days": 114,
-        "days_zero": 49,
-        "days_exactly_1": 14,
-        "days_2plus": 51,
-        "days_covered": 65,
-        "total_gov_documents": 550
+        "total_days": 274,
+        "days_zero": 154,
+        "days_exactly_1": 54,
+        "days_2plus": 66,
+        "days_covered": 120,
+        "total_gov_documents": 626
       }
     },
     "extended_window": {
       "before": {
-        "total_days": 204,
-        "days_zero": 146,
+        "total_days": 274,
+        "days_zero": 216,
         "days_exactly_1": 17,
         "days_2plus": 41,
         "days_covered": 58,
         "total_gov_documents": 501
       },
       "after": {
-        "total_days": 204,
-        "days_zero": 109,
-        "days_exactly_1": 36,
-        "days_2plus": 59,
-        "days_covered": 95,
-        "total_gov_documents": 590
+        "total_days": 274,
+        "days_zero": 154,
+        "days_exactly_1": 54,
+        "days_2plus": 66,
+        "days_covered": 120,
+        "total_gov_documents": 626
       }
     }
   },
   "s_gov_density_delta": {
-    "analysis_window_empty_days_closed": 7,
-    "extended_window_empty_days_closed": 37,
-    "documents_added_in_extended_window": 89
+    "analysis_window_empty_days_closed": 62,
+    "extended_window_empty_days_closed": 62,
+    "documents_added_in_extended_window": 0
   },
   "v1_integrity": {
     "path": "data\\filtered\\all_documents.parquet",
