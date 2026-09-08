@@ -456,10 +456,28 @@ def c9_run_identity_and_rationale() -> None:
           "опровергнутая формулировка про Telegram API убрана")
     check("500" in rationale and "limit-per-channel" in rationale,
           "названа настоящая причина — лимит 500 постов на канал")
-    check("manualanomics" in rationale and "ForbesKaz" in rationale,
-          "приведено доказательство (два малообъёмных канала)")
-    check("НЕ проверялась" in rationale or "не проверялась" in rationale,
-          "оговорено, что деградация старых веток остаётся непроверенной")
+    check("docs/TRUNCATION_CHECK_2026-08-31.md" in rationale,
+          "на доказательство усечения дана ссылка")
+    # Обновлено 2026-09-08 вместе с расширением окна. Прежде здесь требовалось,
+    check("НЕ проверялась" not in rationale and "остаётся открытым" not in rationale,
+          "снятая оговорка про непроверенную деградацию веток убрана")
+    check("docs/WAVE3_VERIFICATION_2026-09-07.html" in rationale,
+          "дана ссылка на проверку волны 3, закрывшей усечение")
+    check("УСТРАНИЛА" in rationale or "устранил" in rationale.lower(),
+          "сказано, что усечение устранено, а не только описано")
+    # Окно, которое отчёт описывает, обязано совпадать с окном, по которому он
+    # построен, - иначе rationale противоречит собственным цифрам.
+    a_start, a_end = cfg.analysis_local_day_bounds()
+    check(a_start in rationale and a_end in rationale,
+          f"rationale называет действующее окно {a_start} … {a_end}")
+    check(str(cfg.analysis_window_days()) in rationale,
+          f"rationale называет длину окна ({cfg.analysis_window_days()} суток)")
+    check("≥3" in rationale and "≥7" in rationale,
+          "названо пред-регистрированное правило границы (≥3 комментариев, ≥7 дней)")
+    check("146" in rationale,
+          "назван фактический минимум комментариев в день в дек–янв")
+    check("сентябрь" in rationale.lower() and "6 дн" in rationale,
+          "объяснено, почему окно кончается 31.08, а не 06.09")
 
 
 def c10_brand_key_removed() -> None:
