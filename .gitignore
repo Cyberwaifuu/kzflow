@@ -11,6 +11,8 @@ logs/
 
 # Корпус окна сбора: производный от корпуса окна анализа, в анализе не используется.
 data/filtered/*_collection_window.parquet
+# Близнец v1 под старым именем, до соглашения «_collection_window» - тот же тип файла.
+data/filtered/all_documents_full_window.parquet
 
 # Python
 venv/
