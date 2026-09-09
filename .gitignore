@@ -9,6 +9,9 @@ data/*BACKUP*.zip
 data/raw/
 logs/
 
+# Корпус окна сбора: производный от корпуса окна анализа, в анализе не используется.
+data/filtered/*_collection_window.parquet
+
 # Python
 venv/
 __pycache__/
