@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import argparse
+import html
 import sys
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import Optional
 
 import streamlit as st
 from loguru import logger
@@ -13,7 +16,41 @@ from loguru import logger
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import annotation_helpers as H  # noqa: E402
 
-st.set_page_config(page_title="Разметка тональности", page_icon="📝", layout="wide")
+
+# Какой файл размечаем
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    """Аргументы скрипта. Streamlit передаёт их после `--`:"""
+    parser = argparse.ArgumentParser(
+        prog="annotation_ui.py",
+        description="Ручная разметка тональности (Streamlit).",
+    )
+    parser.add_argument(
+        "--input", type=Path, default=H.SAMPLE_PARQUET,
+        help="parquet для разметки; по умолчанию золотой набор "
+             "data/annotation/sample_for_labeling.parquet",
+    )
+    return parser.parse_args(argv)
+
+
+# Streamlit перезапускает скрипт на каждый клик, sys.argv при этом тот же.
+# Относительный путь - от каталога запуска (запускайте из корня проекта).
+try:
+    INPUT_PATH: Optional[Path] = parse_args(sys.argv[1:]).input.resolve()
+except SystemExit:  # argparse уже напечатал причину в терминал
+    INPUT_PATH = None
+
+st.set_page_config(
+    page_title=("Разметка тональности" if INPUT_PATH is None or H.is_gold_sample(INPUT_PATH)
+                else f"⚠ НЕ золотой набор · {INPUT_PATH.name}"),
+    page_icon="📝",
+    layout="wide",
+)
+
+# Колонки, которые интерфейс читает на каждом документе. Файл без них - не
+REQUIRED_COLS: list[str] = [
+    "doc_id", "actor_type", "language", "date", "channel_or_portal", "text",
+    "char_length", "word_count", "stratum_id", *H.LABEL_COLS,
+]
 
 # Опциональные hot-keys (бонус, не требование)
 # streamlit-shortcuts капризен и зависит от версии. Поэтому: импорт в try, а сам
@@ -29,17 +66,39 @@ SENT_LABELS = {1: "⊕ Позитив (+1)", 0: "○ Нейтрал (0)", -1: "�
 SAVE_LABEL = "Сохранить и далее →"
 
 
+def display_path(path: Path) -> str:
+    """Путь для глаз: от корня проекта, если файл внутри него, иначе полный."""
+    try:
+        return path.relative_to(H.PROJECT_ROOT).as_posix()
+    except ValueError:
+        return str(path)
+
+
 # Инициализация сессии / Сессияны баптау
-def init_session() -> None:
+def init_session(input_path: Path) -> None:
     """Один раз на сессию: читаем parquet, ставим точку возобновления, таймеры."""
-    if "df" in st.session_state:
+    # Кадр в памяти пишется только в тот файл, из которого прочитан: если сессия
+    # держит кадр другого файла, читаем заново, а не сохраняем его сюда.
+    if "df" in st.session_state and st.session_state.get("input_path") == input_path:
         return
     now = datetime.now()
     st.session_state.session_ts = now.strftime("%Y%m%d_%H%M%S")
     st.session_state.session_date = now.strftime("%Y-%m-%d")
     H.setup_logging(st.session_state.session_date)
 
-    df = H.load_dataframe()
+    if not input_path.is_file():
+        st.error(f"Файл для разметки не найден: `{input_path}`. Ничего не создано.")
+        st.stop()
+    try:
+        df = H.load_dataframe(input_path)
+    except Exception as exc:  # noqa: BLE001 - показать словами, а не трассировкой
+        st.error(f"Не удалось прочитать `{input_path}`: {type(exc).__name__}: {exc}")
+        st.stop()
+    missing = [c for c in REQUIRED_COLS if c not in df.columns]
+    if missing:
+        st.error(f"`{input_path.name}` — не выборка для разметки: нет колонок {missing}.")
+        st.stop()
+    st.session_state.input_path = input_path
     st.session_state.df = df
     st.session_state.order = list(range(len(df)))          # порядок обхода (фильтры меняют)
     st.session_state.filter_name = "все"
@@ -56,7 +115,9 @@ def init_session() -> None:
     st.session_state.flash = None                          # (level, message)
 
     logger.info(
-        "Сессия запущена: {} строк, размечено {}, старт с позиции {}",
+        "Сессия запущена: файл {} ({}), {} строк, размечено {}, старт с позиции {}",
+        display_path(input_path),
+        "золотой набор" if H.is_gold_sample(input_path) else "НЕ золотой набор",
         len(df), H.count_labeled(df), st.session_state.ptr,
     )
 
@@ -134,14 +195,14 @@ def validate() -> list[str]:
 def ensure_backup() -> None:
     """Один раз за сессию - резервная копия перед первой записью."""
     if not st.session_state.session_backup_done:
-        H.make_session_backup(st.session_state.session_ts)
+        H.make_session_backup(st.session_state.session_ts, st.session_state.input_path)
         st.session_state.session_backup_done = True
 
 
 def save_frame(df) -> bool:
     """Сохранить таблицу и принять слитый кадр как состояние сессии."""
     try:
-        st.session_state.df = H.atomic_save(df)
+        st.session_state.df = H.atomic_save(df, st.session_state.input_path)
         return True
     except H.ForeignSampleError as exc:
         st.session_state.flash = (
@@ -204,9 +265,9 @@ def save_and_next() -> None:
 
     _record_session_progress(row["doc_id"])
     logger.info(
-        "Сохранён doc_id={} sentiment={} topics={} conf={} actor={}",
-        row["doc_id"], st.session_state.w_sentiment, st.session_state.w_topics,
-        st.session_state.w_confidence, confirmed,
+        "Сохранён [{}] doc_id={} sentiment={} topics={} conf={} actor={}",
+        st.session_state.input_path.name, row["doc_id"], st.session_state.w_sentiment,
+        st.session_state.w_topics, st.session_state.w_confidence, confirmed,
     )
     st.session_state.flash = ("success", f"Сохранено (doc_id={row['doc_id']}).")
     advance()
@@ -229,7 +290,7 @@ def skip_doc() -> None:
     # См. save_and_next. «Пропуск» не ставит label_sentiment, поэтому если этот
     if not save_frame(df):
         return
-    logger.info("Пропущен doc_id={}", row["doc_id"])
+    logger.info("Пропущен [{}] doc_id={}", st.session_state.input_path.name, row["doc_id"])
     st.session_state.flash = ("info", f"Пропущено (doc_id={row['doc_id']}). Вернётесь позже.")
     advance()
 
@@ -279,12 +340,41 @@ def choice_buttons(state_key: str, options: list, labels: dict) -> None:
         )
 
 
+# Баннер файла
+def render_file_banner() -> None:
+    """Первая строка экрана: какой файл открыт. Золотой набор - синий, любой"""
+    path = st.session_state.input_path
+    df = st.session_state.df
+    where = html.escape(display_path(path))
+    if H.is_gold_sample(path):
+        background, head = "#1d4ed8", "ЗОЛОТОЙ НАБОР"
+    else:
+        background, head = "#c2410c", "⚠ НЕ ЗОЛОТОЙ НАБОР"
+    extra = ""
+    if "sampled_reason" in df.columns:
+        reasons = sorted(df["sampled_reason"].dropna().astype(str).unique())
+        if reasons:
+            extra = " · sampled_reason: " + html.escape(", ".join(reasons))
+    st.markdown(
+        f'<div style="background:{background};color:#ffffff;padding:0.6rem 1rem;'
+        f'border-radius:0.5rem;font-weight:600;">{head} · файл <code style="color:#ffffff;'
+        f'background:rgba(0,0,0,0.25);">{where}</code> · {len(df)} док.{extra}</div>',
+        unsafe_allow_html=True,
+    )
+
+
 # Сайдбар: статистика и фильтры
 def render_sidebar() -> None:
     df = st.session_state.df
     stats = H.compute_stats(df)
     with st.sidebar:
         st.header("Сессия")
+        # Баннер уезжает при прокрутке - в сайдбаре файл виден всегда.
+        name = st.session_state.input_path.name
+        if H.is_gold_sample(st.session_state.input_path):
+            st.caption(f"Золотой набор: `{name}`")
+        else:
+            st.warning(f"НЕ золотой набор: `{name}`")
         st.metric("Размечено в этой сессии", len(st.session_state.session_labeled_ids))
         c1, c2 = st.columns(2)
         c1.metric("Всего размечено", stats["labeled"])
@@ -462,7 +552,15 @@ def render_document() -> None:
 
 
 def main() -> None:
-    init_session()
+    if INPUT_PATH is None:
+        st.error(
+            "Неверные аргументы скрипта (причина — в терминале). Запуск: "
+            "`streamlit run scripts/annotation_ui.py -- --input <файл.parquet>`. "
+            "Золотой набор НЕ открыт."
+        )
+        st.stop()
+    init_session(INPUT_PATH)
+    render_file_banner()
     st.title("Ручная разметка тональности")
     render_sidebar()
     render_document()

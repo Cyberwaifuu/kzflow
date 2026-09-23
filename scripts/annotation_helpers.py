@@ -21,6 +21,7 @@ DATA_DIR: Path = PROJECT_ROOT / "data"
 ANNOTATION_DIR: Path = DATA_DIR / "annotation"
 BACKUPS_DIR: Path = ANNOTATION_DIR / "backups"
 LOGS_DIR: Path = PROJECT_ROOT / "logs"
+# Золотой набор. Это значение по умолчанию для --input интерфейса - и только.
 SAMPLE_PARQUET: Path = ANNOTATION_DIR / "sample_for_labeling.parquet"
 
 # Контролируемые словари
@@ -144,8 +145,17 @@ def dump_topics(topics: list[str]) -> str:
     return json.dumps([str(t) for t in topics], ensure_ascii=False)
 
 
+def is_gold_sample(path: Path) -> bool:
+    """True, если path - это файл золотого набора (SAMPLE_PARQUET)."""
+    try:
+        return os.path.samefile(path, SAMPLE_PARQUET)
+    except OSError:
+        return (os.path.normcase(os.path.abspath(path))
+                == os.path.normcase(os.path.abspath(SAMPLE_PARQUET)))
+
+
 # Загрузка
-def load_dataframe(path: Path = SAMPLE_PARQUET) -> pd.DataFrame:
+def load_dataframe(path: Path) -> pd.DataFrame:
     """Читает выборку один раз. Поля разметки приводим к object - единый тип,"""
     df = pd.read_parquet(path)
     df = df.reset_index(drop=True)
@@ -197,7 +207,7 @@ def _row_is_labeled(value: Any) -> bool:
     return not is_missing(value)
 
 
-def merge_labels_from_disk(df: pd.DataFrame, path: Path = SAMPLE_PARQUET) -> tuple[pd.DataFrame, dict]:
+def merge_labels_from_disk(df: pd.DataFrame, path: Path) -> tuple[pd.DataFrame, dict]:
     """Влить в кадр метки, появившиеся в файле после того, как мы его прочитали."""
     stats = {"merged": False, "rescued": 0, "conflicts_ours_won": 0, "reason": ""}
     if not path.exists():
@@ -296,7 +306,7 @@ def merge_labels_from_disk(df: pd.DataFrame, path: Path = SAMPLE_PARQUET) -> tup
     return out, stats
 
 
-def atomic_save(df: pd.DataFrame, path: Path = SAMPLE_PARQUET) -> pd.DataFrame:
+def atomic_save(df: pd.DataFrame, path: Path) -> pd.DataFrame:
     """
     Атомарная перезапись всей таблицы: пишем во временный файл рядом, затем
     os.replace (атомарно в пределах одной ФС, в т.ч. на Windows). Если сбой
@@ -332,15 +342,17 @@ def atomic_save(df: pd.DataFrame, path: Path = SAMPLE_PARQUET) -> pd.DataFrame:
     return df
 
 
-def make_session_backup(timestamp: str, src: Path = SAMPLE_PARQUET) -> Optional[Path]:
-    """
-    Один раз за сессию копирует текущий файл в
-    data/annotation/backups/sample_before_session_{timestamp}.parquet.
-    """
+def session_backup_path(src: Path, timestamp: str) -> Path:
+    prefix = "sample" if is_gold_sample(src) else src.stem
+    return src.parent / "backups" / f"{prefix}_before_session_{timestamp}.parquet"
+
+
+def make_session_backup(timestamp: str, src: Path) -> Optional[Path]:
+    """Один раз за сессию копирует размечаемый файл в session_backup_path(src)."""
     if not src.exists():
         return None
-    BACKUPS_DIR.mkdir(parents=True, exist_ok=True)
-    dst = BACKUPS_DIR / f"sample_before_session_{timestamp}.parquet"
+    dst = session_backup_path(src, timestamp)
+    dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(src, dst)
     logger.info("Резервная копия перед сессией: {}", dst)
     return dst
