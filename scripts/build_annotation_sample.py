@@ -505,9 +505,9 @@ def run(
     force: bool = False,
 ) -> dict:
     """Точка входа / Кіру нүктесі."""
-    ANNOTATION_DIR.mkdir(parents=True, exist_ok=True)
-    LOGS_DIR.mkdir(parents=True, exist_ok=True)
-    logger.add(LOGS_DIR / "build_annotation_sample.log", rotation="5 MB", encoding="utf-8")
+    # Каталог - тот, куда пишем, а не всегда data/annotation/: run() с другим
+    # --output не должен трогать живой каталог разметки.
+    output.parent.mkdir(parents=True, exist_ok=True)
 
     report_path = derive_report_path(output)
     logger.info("Вход:   {}", input_path)
@@ -570,6 +570,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     """Точка входа / Кіру нүктесі."""
     args = parse_args(argv)
+    LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    sink = logger.add(LOGS_DIR / "build_annotation_sample.log", rotation="5 MB", encoding="utf-8")
     try:
         run(
             target_size=args.target_size,
@@ -581,6 +583,8 @@ def main(argv: list[str] | None = None) -> int:
     except AnnotationOverwriteError as exc:
         logger.error(str(exc))
         return 2
+    finally:
+        logger.remove(sink)
     return 0
 
 
