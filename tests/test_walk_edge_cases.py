@@ -2,12 +2,17 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 import sys
+import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+_SCRIPTS = str(PROJECT_ROOT / "scripts")
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
 
 from loguru import logger  # noqa: E402
 from telethon.errors import FloodWaitError  # noqa: E402
@@ -15,10 +20,13 @@ from telethon.errors import FloodWaitError  # noqa: E402
 import config as cfg  # noqa: E402
 import parse_telegram as pt  # noqa: E402
 
+# Каталог артефактов назначает main() на время прогона и затем возвращает прежний.
+# Артефакттар каталогын main() прогон уақытына тағайындайды.
+OUT_DIR: Path | None = None
+
+# Синтетическое окно; в cfg попадает только внутри main() (mock.patch).
 WINDOW_START = datetime(2025, 12, 1, tzinfo=timezone.utc)
 WINDOW_END = datetime(2026, 5, 25, 23, 59, 59, tzinfo=timezone.utc)
-cfg.COLLECTION_START = WINDOW_START
-cfg.COLLECTION_END = WINDOW_END
 
 
 class StubMessage:
@@ -44,11 +52,13 @@ class StubNoDate:
     date = None
 
 
-pt.Message = StubMessage
-
+# Sink с _capture добавляет main() и снимает по id в finally; чужие не трогаем.
 CAPTURED = []
-logger.remove()
-logger.add(lambda m: CAPTURED.append((m.record["level"].name, m.record["message"])), level="DEBUG")
+
+
+def _capture(message) -> None:
+    CAPTURED.append((message.record["level"].name, message.record["message"]))
+
 
 FAILURES = []
 
@@ -57,6 +67,15 @@ def check(cond, label):
     if not cond:
         FAILURES.append(label)
     print(f"  [{'PASS' if cond else 'FAIL'}] {label}")
+
+
+def case_dir(name: str) -> Path:
+    """Каталог кейса внутри OUT_DIR - всегда пустой. / Кейс каталогы - әрдайым бос."""
+    d = OUT_DIR / name
+    if d.exists():
+        shutil.rmtree(d)
+    d.mkdir(parents=True)
+    return d
 
 
 def daily(newest, oldest, start_id=100000):
@@ -104,22 +123,29 @@ class StubClient:
         return _gen()
 
 
-def _setup() -> None:
-    """Перенастроить глобальное состояние под этот тест (см. соседний тест-модуль)."""
-    cfg.COLLECTION_START = WINDOW_START
-    cfg.COLLECTION_END = WINDOW_END
-    pt.Message = StubMessage
+async def main(out_dir: Path | None = None) -> None:
+    """Прогнать E1-E7 в out_dir (None -> новый mkdtemp)."""
+    global OUT_DIR
+    prev_out_dir = OUT_DIR
     CAPTURED.clear()
     FAILURES.clear()
-    logger.remove()
-    logger.add(
-        lambda m: CAPTURED.append((m.record["level"].name, m.record["message"])),
-        level="DEBUG",
-    )
+    sink = logger.add(_capture, level="DEBUG")
+    try:
+        OUT_DIR = Path(out_dir) if out_dir is not None else Path(tempfile.mkdtemp(prefix="walk_edge_cases_"))
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
+        # fetch_channel_posts читает окно и Message в момент вызова, так что патча
+        # на время main() достаточно. E1 без него дал бы 177 вместо 176 (живое окно).
+        with (
+            mock.patch.multiple(cfg, COLLECTION_START=WINDOW_START, COLLECTION_END=WINDOW_END),
+            mock.patch.object(pt, "Message", StubMessage),
+        ):
+            await _run_cases()
+    finally:
+        logger.remove(sink)
+        OUT_DIR = prev_out_dir
 
 
-async def main():
-    _setup()
+async def _run_cases() -> None:
     print("=" * 78)
     print("КРАЕВЫЕ СЛУЧАИ ОБХОДА (сети нет)")
     print("=" * 78)
@@ -213,11 +239,14 @@ async def main():
             return False
 
     mark = len(CAPTURED)
-    res = await pt.process_channel(
-        StubClient(daily(WINDOW_END, datetime(2025, 11, 1, tzinfo=timezone.utc)), error_after=10),
-        {"handle": "@breaks"}, "mass",
-        post_limit=50, comment_limit=200, semaphore=Sem(), reports=reports,
-    )
+    # process_channel строит пути от cfg.TELEGRAM_OUT_DIR в момент вызова: без
+    # подмены E7 читал бы живой data/raw/telegram, а дойди обход до конца - писал бы.
+    with mock.patch.object(cfg, "TELEGRAM_OUT_DIR", case_dir("e7")):
+        res = await pt.process_channel(
+            StubClient(daily(WINDOW_END, datetime(2025, 11, 1, tzinfo=timezone.utc)), error_after=10),
+            {"handle": "@breaks"}, "mass",
+            post_limit=50, comment_limit=200, semaphore=Sem(), reports=reports,
+        )
     check(res is None, "канал корректно упал (вернул None), остальные не затронуты")
     check(len(reports) == 1, "карточка канала всё равно попала в reports")
     check(reports[0]["error"] and "RuntimeError" in reports[0]["error"], f"причина записана: {reports[0]['error']}")
@@ -236,14 +265,24 @@ async def main():
     print("=" * 78)
 
 
-def test_walk_edge_cases() -> None:
-    """Точка входа для pytest. / pytest үшін кіру нүктесі."""
-    asyncio.run(main())
+def test_walk_edge_cases(tmp_path: Path) -> None:
+    """Точка входа для pytest: артефакты - в tmp_path. / pytest үшін кіру нүктесі."""
+    asyncio.run(main(tmp_path))
 
 
 if __name__ == "__main__":
+    # Windows-консоль по умолчанию cp1251 -> кириллица и казахские буквы падают на print.
+    # Windows консолі әдепкіде cp1251 -> UTF-8-ке мәжбүрлеп ауыстырамыз.
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    # Процесс принадлежит скрипту: консоль без потока loguru, как и раньше.
+    # Под pytest глобальный remove() не делаем.
+    logger.remove()
     try:
-        asyncio.run(main())
+        asyncio.run(main(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None))
     except AssertionError as exc:
         print(exc)
         sys.exit(1)

@@ -3,13 +3,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+_SCRIPTS = str(PROJECT_ROOT / "scripts")
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
 
 from loguru import logger  # noqa: E402
 
@@ -17,19 +21,12 @@ import config as cfg  # noqa: E402
 import parse_telegram as pt  # noqa: E402
 
 # Артефакты - во временный каталог: ни data/, ни logs/ тест не трогает.
-# Артефакттар уақытша каталогқа жазылады: data/ мен logs/ тиілмейді.
-OUT_DIR = (
-    Path(sys.argv[1]).resolve()
-    if len(sys.argv) > 1
-    else Path(tempfile.mkdtemp(prefix="truncation_sim_"))
-)
-OUT_DIR.mkdir(parents=True, exist_ok=True)
+OUT_DIR: Path | None = None
 
 # Синтетическое окно сбора (совпадает с волной 1)
+# В cfg попадает только внутри main() (mock.patch), не при импорте.
 WINDOW_START = datetime(2025, 12, 1, 0, 0, 0, tzinfo=timezone.utc)
 WINDOW_END = datetime(2026, 5, 25, 23, 59, 59, tzinfo=timezone.utc)
-cfg.COLLECTION_START = WINDOW_START
-cfg.COLLECTION_END = WINDOW_END
 
 
 # Заглушка сообщения
@@ -58,10 +55,6 @@ class StubService:
     def __init__(self, msg_id: int, date: datetime) -> None:
         self.id = msg_id
         self.date = date
-
-
-# parse_telegram проверяет isinstance(msg, Message) - подменяем сам тип.
-pt.Message = StubMessage
 
 
 class StubClient:
@@ -121,9 +114,12 @@ def make_history(
 
 
 # Захват логов
+# Sink с _capture добавляет main() и снимает по id в finally; чужие не трогаем.
 CAPTURED: list[tuple[str, str]] = []
-logger.remove()
-logger.add(lambda m: CAPTURED.append((m.record["level"].name, m.record["message"])), level="DEBUG")
+
+
+def _capture(message) -> None:
+    CAPTURED.append((message.record["level"].name, message.record["message"]))
 
 
 def captured_since(mark: int) -> list[tuple[str, str]]:
@@ -146,22 +142,38 @@ def check(condition: bool, label: str) -> None:
     print(f"  [{status}] {label}")
 
 
-def _setup() -> None:
-    """Перенастроить глобальное состояние под этот тест."""
-    cfg.COLLECTION_START = WINDOW_START
-    cfg.COLLECTION_END = WINDOW_END
-    pt.Message = StubMessage
+def case_dir(name: str) -> Path:
+    """Каталог кейса внутри OUT_DIR - всегда пустой. / Кейс каталогы - әрдайым бос."""
+    d = OUT_DIR / name
+    if d.exists():
+        shutil.rmtree(d)
+    d.mkdir(parents=True)
+    return d
+
+
+async def main(out_dir: Path | None = None) -> None:
+    """Прогнать T1-T8 в out_dir (None -> новый mkdtemp)."""
+    global OUT_DIR
+    prev_out_dir = OUT_DIR
     CAPTURED.clear()
     FAILURES.clear()
-    logger.remove()
-    logger.add(
-        lambda m: CAPTURED.append((m.record["level"].name, m.record["message"])),
-        level="DEBUG",
-    )
+    sink = logger.add(_capture, level="DEBUG")
+    try:
+        OUT_DIR = Path(out_dir) if out_dir is not None else Path(tempfile.mkdtemp(prefix="truncation_sim_"))
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
+        # Оба читаются parse_telegram в момент вызова: окно - в fetch_channel_posts
+        # и _log_walk_outcome, Message - в isinstance(msg, Message) (подменяем сам тип).
+        with (
+            mock.patch.multiple(cfg, COLLECTION_START=WINDOW_START, COLLECTION_END=WINDOW_END),
+            mock.patch.object(pt, "Message", StubMessage),
+        ):
+            await _run_cases()
+    finally:
+        logger.remove(sink)
+        OUT_DIR = prev_out_dir
 
 
-async def main() -> None:
-    _setup()
+async def _run_cases() -> None:
     print("=" * 78)
     print("ОФФЛАЙН-СИМУЛЯЦИЯ F1–F4  (окно "
           f"{WINDOW_START:%Y-%m-%d} … {WINDOW_END:%Y-%m-%d}, сети нет)")
@@ -316,7 +328,7 @@ async def main() -> None:
     rep_err["stop_reason"] = "error: ChannelPrivateError"
     reports_for_summary.append(rep_err)
 
-    summary_path = OUT_DIR / "truncation_summary_SIM.json"
+    summary_path = case_dir("t7") / "summary.json"
     mark = len(CAPTURED)
     written = pt.summarize_truncation(reports_for_summary, out_path=summary_path)
     show(mark)
@@ -345,7 +357,7 @@ async def main() -> None:
 
     # T8. F3: усечения нет -> говорим об этом явно
     print("\nT8. Прогон без усечения — сводка должна сказать это явно")
-    clean_path = OUT_DIR / "truncation_summary_SIM_clean.json"
+    clean_path = case_dir("t8") / "clean.json"   # короткое имя - см. T7
     mark = len(CAPTURED)
     pt.summarize_truncation([rep_t3], out_path=clean_path)
     show(mark)
@@ -365,14 +377,24 @@ async def main() -> None:
     print("=" * 78)
 
 
-def test_truncation_reporting() -> None:
-    """Точка входа для pytest. / pytest үшін кіру нүктесі."""
-    asyncio.run(main())
+def test_truncation_reporting(tmp_path: Path) -> None:
+    """Точка входа для pytest: артефакты - в tmp_path. / pytest үшін кіру нүктесі."""
+    asyncio.run(main(tmp_path))
 
 
 if __name__ == "__main__":
+    # Windows-консоль по умолчанию cp1251 -> кириллица и стрелки падают на print.
+    # Windows консолі әдепкіде cp1251 -> UTF-8-ке мәжбүрлеп ауыстырамыз.
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    # Процесс принадлежит скрипту: консоль без потока loguru, как и раньше
+    # (нужное печатает show()). Под pytest глобальный remove() не делаем.
+    logger.remove()
     try:
-        asyncio.run(main())
+        asyncio.run(main(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None))
     except AssertionError as exc:
         print(exc)
         sys.exit(1)

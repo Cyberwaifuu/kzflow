@@ -3,13 +3,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import shutil
 import sys
 import tempfile
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+_SCRIPTS = str(PROJECT_ROOT / "scripts")
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
 
 import pandas as pd  # noqa: E402
 from loguru import logger  # noqa: E402
@@ -17,29 +21,20 @@ from loguru import logger  # noqa: E402
 import config as cfg  # noqa: E402
 import parse_nationalbank_web as nbw  # noqa: E402
 
-for _stream in (sys.stdout, sys.stderr):
-    try:
-        _stream.reconfigure(encoding="utf-8")
-    except (AttributeError, ValueError):
-        pass
-
-OUT_DIR = (
-    Path(sys.argv[1]).resolve()
-    if len(sys.argv) > 1
-    else Path(tempfile.mkdtemp(prefix="nbk_web_merge_"))
-)
+# Каталог артефактов текущего прогона. Задаётся только внутри main(), там же
+OUT_DIR: Path | None = None
 
 CAPTURED: list[tuple[str, str]] = []
 FAILURES: list[str] = []
 REAL_V1 = PROJECT_ROOT / "data" / "filtered" / "all_documents.parquet"
 
 
-def _setup() -> None:
+def _setup() -> int:
+    """Чистый прогон: каталог артефактов, пустые списки, перехват loguru в память."""
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     CAPTURED.clear()
     FAILURES.clear()
-    logger.remove()
-    logger.add(
+    return logger.add(
         lambda m: CAPTURED.append((m.record["level"].name, m.record["message"])),
         level="DEBUG",
     )
@@ -53,6 +48,15 @@ def check(cond: bool, label: str) -> None:
 
 def sha(p: Path) -> str:
     return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def case_dir(name: str) -> Path:
+    """Пустой каталог случая: остатки прежнего прогона в том же out_dir удаляются."""
+    d = OUT_DIR / name
+    if d.exists():
+        shutil.rmtree(d)
+    d.mkdir(parents=True)
+    return d
 
 
 def make_rows(n: int = 3) -> list[dict]:
@@ -115,13 +119,14 @@ def make_temp_project(tmp: Path) -> Path:
 def run_merge(tmp: Path, *, do_merge: bool, rows=None) -> dict:
     """Вызвать merge_and_report в изолированном временном проекте."""
     v1_copy = make_temp_project(tmp)
-    real = (nbw.OUT_V2, nbw.PROJECT_ROOT, nbw.V1_FROZEN, nbw.OUT_RAW, nbw.OUT_REPORT)
-    nbw.OUT_V2 = tmp / "data" / "filtered" / "all_documents_v2.parquet"
-    nbw.PROJECT_ROOT = tmp
-    nbw.V1_FROZEN = v1_copy
-    nbw.OUT_RAW = tmp / "data" / "raw" / "news" / "nationalbank_web.parquet"
-    nbw.OUT_REPORT = tmp / "data" / "filtered" / "gov_web_report_v2.json"
-    try:
+    with mock.patch.multiple(
+        nbw,
+        OUT_V2=tmp / "data" / "filtered" / "all_documents_v2.parquet",
+        PROJECT_ROOT=tmp,
+        V1_FROZEN=v1_copy,
+        OUT_RAW=tmp / "data" / "raw" / "news" / "nationalbank_web.parquet",
+        OUT_REPORT=tmp / "data" / "filtered" / "gov_web_report_v2.json",
+    ):
         collect, build = diags()
         return nbw.merge_and_report(
             rows if rows is not None else make_rows(),
@@ -130,15 +135,12 @@ def run_merge(tmp: Path, *, do_merge: bool, rows=None) -> dict:
             ["press-relizy"], do_merge,
             raw_stats={}, cache_stats={},
         )
-    finally:
-        (nbw.OUT_V2, nbw.PROJECT_ROOT, nbw.V1_FROZEN,
-         nbw.OUT_RAW, nbw.OUT_REPORT) = real
 
 
 # N1. Все четыре плотности присутствуют (регрессия на NameError)
 def n1_all_four_densities() -> None:
     print("\nN1. Отчёт содержит ВСЕ четыре плотности (before/after × окно)")
-    tmp = OUT_DIR / "n1"; tmp.mkdir(parents=True, exist_ok=True)
+    tmp = case_dir("n1")
     v1_copy = make_temp_project(tmp); v1_before = sha(v1_copy)
     rep = run_merge(tmp, do_merge=True)
 
@@ -159,7 +161,7 @@ def n1_all_four_densities() -> None:
 # N2. Baseline v1 считается на замороженном окне статьи
 def n2_baseline_on_frozen_window() -> None:
     print("\nN2. Baseline целостности v1 — на cfg.V1_PAPER_WINDOW, не на текущем окне")
-    tmp = OUT_DIR / "n2"; tmp.mkdir(parents=True, exist_ok=True)
+    tmp = case_dir("n2")
     rep = run_merge(tmp, do_merge=True)
 
     pw = rep["v1_paper_window"]
@@ -183,16 +185,13 @@ def n2_baseline_on_frozen_window() -> None:
 # N3. Подделка эталона роняет прогон
 def n3_baseline_actually_guards() -> None:
     print("\nN3. Контроль действительно сторожит: неверный эталон → RuntimeError")
-    tmp = OUT_DIR / "n3"; tmp.mkdir(parents=True, exist_ok=True)
-    real = cfg.V1_PAPER_GOV_BASELINE
-    cfg.V1_PAPER_GOV_BASELINE = (999, 999)
+    tmp = case_dir("n3")
     raised = None
     try:
-        run_merge(tmp, do_merge=True)
+        with mock.patch.object(cfg, "V1_PAPER_GOV_BASELINE", (999, 999)):
+            run_merge(tmp, do_merge=True)
     except RuntimeError as exc:
         raised = str(exc)
-    finally:
-        cfg.V1_PAPER_GOV_BASELINE = real
     check(raised is not None, "несовпадение эталона → RuntimeError, а не тихий проход")
     check("999" in (raised or "") and "окне статьи" in (raised or ""),
           f"сообщение называет ожидание и окно: {(raised or '')[:90]}")
@@ -203,7 +202,7 @@ def n3_baseline_actually_guards() -> None:
 # N4. Плотность S_gov - на текущем аналитическом окне
 def n4_density_on_current_window() -> None:
     print("\nN4. Плотность S_gov считается на ТЕКУЩЕМ аналитическом окне")
-    tmp = OUT_DIR / "n4"; tmp.mkdir(parents=True, exist_ok=True)
+    tmp = case_dir("n4")
     rep = run_merge(tmp, do_merge=True)
     aw = rep["analysis_window"]
     check((aw["start"], aw["end"]) == cfg.analysis_local_day_bounds(),
@@ -222,7 +221,7 @@ def n4_density_on_current_window() -> None:
 # N5. Без --merge v2 не пишется, проекция всё равно считается
 def n5_no_merge_writes_nothing() -> None:
     print("\nN5. Без --merge файл v2 не пишется, а отчёт всё равно полон")
-    tmp = OUT_DIR / "n5"; tmp.mkdir(parents=True, exist_ok=True)
+    tmp = case_dir("n5")
     v1_copy = make_temp_project(tmp); v1_before = sha(v1_copy)
     rep = run_merge(tmp, do_merge=False)
     check(not (tmp / "all_documents_v2.parquet").exists(), "v2 НЕ создан без --merge")
@@ -236,7 +235,7 @@ def n5_no_merge_writes_nothing() -> None:
 # N6. v1 не меняется ни при каком исходе
 def n6_v1_never_changes() -> None:
     print("\nN6. Замороженный v1 не изменяется ни при каком исходе")
-    tmp = OUT_DIR / "n6"; tmp.mkdir(parents=True, exist_ok=True)
+    tmp = case_dir("n6")
     v1_copy = make_temp_project(tmp)
     before = sha(v1_copy)
     real_before = sha(REAL_V1)
@@ -255,35 +254,59 @@ def rep_guard_logged() -> bool:
     return any("v1 неизменен" in t for _, t in CAPTURED)
 
 
-def main() -> None:
-    _setup()
-    print("=" * 78)
-    print("NBK WEB merge_and_report — регрессия (находка 35: модуль был без тестов)")
-    print("=" * 78)
-    if not REAL_V1.exists():
-        print(f"  ПРОПУСК: не найден {REAL_V1}")
-        return
-    n1_all_four_densities()
-    n2_baseline_on_frozen_window()
-    n3_baseline_actually_guards()
-    n4_density_on_current_window()
-    n5_no_merge_writes_nothing()
-    n6_v1_never_changes()
-
-    print("\n" + "=" * 78)
-    if FAILURES:
-        print(f"ПРОВАЛЕНО ПРОВЕРОК: {len(FAILURES)}")
-        for f in FAILURES:
-            print(f"  ✗ {f}")
+def main(out_dir: Path | None = None) -> None:
+    """Все случаи - в out_dir (None - новый каталог mkdtemp). Провал - AssertionError,"""
+    global OUT_DIR
+    prev_out_dir, sink = OUT_DIR, None
+    try:
+        OUT_DIR = (Path(out_dir) if out_dir is not None
+                   else Path(tempfile.mkdtemp(prefix="nbk_web_merge_")))
+        sink = _setup()
         print("=" * 78)
-        sys.exit(1)
-    print("ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")
-    print("=" * 78)
+        print("NBK WEB merge_and_report — регрессия (находка 35: модуль был без тестов)")
+        print(f"Артефакты: {OUT_DIR}")
+        print("=" * 78)
+        if not REAL_V1.exists():
+            # Раньше здесь был тихий return: 0 проверок из 30 - и зелёный итог.
+            # Бұрын үнсіз return болатын: 0 тексеру - бірақ жасыл нәтиже.
+            raise AssertionError(
+                f"не найден замороженный v1 {REAL_V1} — проверки N1–N6 не выполнены")
+        n1_all_four_densities()
+        n2_baseline_on_frozen_window()
+        n3_baseline_actually_guards()
+        n4_density_on_current_window()
+        n5_no_merge_writes_nothing()
+        n6_v1_never_changes()
+
+        print("\n" + "=" * 78)
+        if FAILURES:
+            for f in FAILURES:
+                print(f"  ✗ {f}")
+            print("=" * 78)
+            raise AssertionError(f"ПРОВАЛЕНО ПРОВЕРОК: {len(FAILURES)}")
+        print("ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")
+        print("=" * 78)
+    finally:
+        if sink is not None:
+            logger.remove(sink)
+        OUT_DIR = prev_out_dir
 
 
-def test_nbk_web_merge_report() -> None:
-    main()
+def test_nbk_web_merge_report(tmp_path: Path) -> None:
+    """Точка входа для pytest. / pytest үшін кіру нүктесі."""
+    main(tmp_path)
 
 
 if __name__ == "__main__":
-    main()
+    # Режим скрипта: процесс принадлежит тесту. Консоль - в UTF-8: в cp1251
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    logger.remove()
+    try:
+        main(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None)
+    except AssertionError as exc:
+        print(exc)
+        sys.exit(1)

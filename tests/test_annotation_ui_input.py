@@ -1,60 +1,44 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import inspect
-import os
 import re
 import shutil
 import sys
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
+from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+_SCRIPTS = str(PROJECT_ROOT / "scripts")
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
 
 import pandas as pd  # noqa: E402
+import pyarrow as pa  # noqa: E402
 import pyarrow.parquet as pq  # noqa: E402
 from loguru import logger  # noqa: E402
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
 import annotation_helpers as H  # noqa: E402
-
-for _stream in (sys.stdout, sys.stderr):
-    try:
-        _stream.reconfigure(encoding="utf-8")
-    except (AttributeError, ValueError):
-        pass
-
-# sys.argv[1] - только при запуске скриптом: под pytest там аргументы самого
-# pytest (напр. `tests/`), и артефакты уехали бы в каталог с тестами.
-OUT_DIR = (
-    Path(sys.argv[1]).resolve()
-    if __name__ == "__main__" and len(sys.argv) > 1
-    else Path(tempfile.mkdtemp(prefix="annotation_ui_input_"))
-)
+from _live_labelling import is_live_labelling  # noqa: E402 - тот же список, что у стража pytest
 
 UI_SCRIPT = PROJECT_ROOT / "scripts" / "annotation_ui.py"
 GOLD = H.SAMPLE_PARQUET
 RECALL = H.ANNOTATION_DIR / "filter_rejected_sample_2026-09-10.parquet"
 TS = "20260924_120000"
+# Метка всех файлов теста: утечка в живые каталоги узнаётся по имени.
+MARKER = "under_test"
+FIXTURE_NAME = f"recall_copy_{MARKER}.parquet"
+# Файлы живой сессии разметки (отдельный процесс streamlit) меняются во время
+# теста законно и в сквозные сравнения не входят: шаблоны - tests/_live_labelling.py.
 
+OUT_DIR: Path | None = None
 CAPTURED: list[tuple[str, str]] = []
 FAILURES: list[str] = []
-
-
-def _setup() -> None:
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    CAPTURED.clear()
-    FAILURES.clear()
-    logger.remove()
-    logger.add(
-        lambda m: CAPTURED.append((m.record["level"].name, m.record["message"])),
-        level="DEBUG",
-    )
-    # Интерфейс подключил бы файловый лог в настоящий logs/ - тесту туда нельзя.
-    H._LOG_CONFIGURED = True
 
 
 def check(condition: bool, label: str) -> None:
@@ -81,11 +65,23 @@ def schema_of(path: Path) -> list[tuple[str, str]]:
 
 
 def tree_state(root: Path) -> dict[str, tuple[int, int]]:
-    """Файл -> (размер, mtime_ns) для всего под root: что тест мог бы тронуть."""
+    """Файл -> (размер, mtime_ns) для всего под root, кроме файлов живой сессии разметки."""
     return {
         str(p.relative_to(root)): (p.stat().st_size, p.stat().st_mtime_ns)
-        for p in root.rglob("*") if p.is_file()
+        for p in root.rglob("*")
+        if not is_live_labelling(p.relative_to(PROJECT_ROOT).as_posix()) and p.is_file()
     }
+
+
+def make_recall_fixture(dst_dir: Path) -> Path:
+    """Recall-выборка для случаев I4/I5: одно чтение живого файла, метки сброшены."""
+    table = pq.read_table(RECALL)
+    df = table.to_pandas()
+    for col in H.LABEL_COLS:
+        df[col] = None
+    out = dst_dir / FIXTURE_NAME
+    pq.write_table(pa.Table.from_pandas(df, schema=table.schema, preserve_index=False), out)
+    return out
 
 
 @contextmanager
@@ -97,6 +93,19 @@ def script_argv(*args: str):
         yield
     finally:
         sys.argv = saved
+
+
+@contextmanager
+def isolated_ui(log_dir: Path):
+    """Всё, что интерфейс под AppTest меняет в процессе, - на время прогона и назад."""
+    saved_main, saved_path = sys.modules.get("__main__"), list(sys.path)
+    try:
+        with mock.patch.object(H, "_LOG_CONFIGURED", True), mock.patch.object(H, "LOGS_DIR", log_dir):
+            yield
+    finally:
+        if saved_main is not None:
+            sys.modules["__main__"] = saved_main
+        sys.path[:] = saved_path
 
 
 def open_ui() -> AppTest:
@@ -163,8 +172,11 @@ def i3_backup_path() -> None:
     gold_dst = H.session_backup_path(GOLD, TS)
     check(gold_dst == H.BACKUPS_DIR / f"sample_before_session_{TS}.parquet",
           f"золотой набор — прежнее место и имя ({gold_dst.name})")
-    rel_gold = Path(os.path.relpath(GOLD))
-    check(H.is_gold_sample(rel_gold), "золотой набор узнаётся и по относительному пути")
+    # Относительный путь - от корня проекта, а не от случайного cwd (на Windows
+    # os.path.relpath между дисками падает); каталог возвращается сам.
+    with contextlib.chdir(PROJECT_ROOT):
+        check(H.is_gold_sample(Path("data/annotation/sample_for_labeling.parquet")),
+              "золотой набор узнаётся и по относительному пути")
 
     recall_dst = H.session_backup_path(RECALL, TS)
     check(recall_dst == H.BACKUPS_DIR / f"{RECALL.stem}_before_session_{TS}.parquet",
@@ -180,11 +192,11 @@ def i3_backup_path() -> None:
           "копия файла вне data/annotation — backups/ рядом с копией")
 
 
-def i4_helpers_round_trip() -> None:
+def i4_helpers_round_trip(fixture: Path) -> None:
     print("\nI4. Helpers на временной копии recall-выборки: две метки, запись, чтение")
     d = case_dir("i4")
-    work = d / RECALL.name
-    shutil.copy2(RECALL, work)
+    work = d / fixture.name
+    shutil.copy2(fixture, work)
     original = work.read_bytes()
     schema0 = schema_of(work)
     before_df = pd.read_parquet(work)
@@ -220,11 +232,11 @@ def i4_helpers_round_trip() -> None:
           f"колонки вне разметки идентичны ({len(untouched)} шт., вкл. sampled_reason)")
 
 
-def i5_ui_on_recall_copy() -> None:
+def i5_ui_on_recall_copy(fixture: Path) -> None:
     print("\nI5. Настоящий интерфейс с --input на копии recall-выборки")
     d = case_dir("i5")
-    work = d / RECALL.name
-    shutil.copy2(RECALL, work)
+    work = d / fixture.name
+    shutil.copy2(fixture, work)
     original = work.read_bytes()
     schema0 = schema_of(work)
     exceptions: list[str] = []
@@ -281,13 +293,9 @@ def i6_default_is_gold() -> None:
     fake_gold = d / GOLD.name
     shutil.copy2(GOLD, fake_gold)
     before = sha256(fake_gold)
-    saved = H.SAMPLE_PARQUET
-    H.SAMPLE_PARQUET = fake_gold  # interface's default and is_gold_sample follow it
-    try:
-        with script_argv():
-            at = open_ui()
-    finally:
-        H.SAMPLE_PARQUET = saved
+    # Значение --input по умолчанию и is_gold_sample смотрят на подменённый путь.
+    with mock.patch.object(H, "SAMPLE_PARQUET", fake_gold), script_argv():
+        at = open_ui()
     check(not at.exception, "без исключений")
     check(state(at, "input_path") == fake_gold.resolve(), "по умолчанию открыт золотой набор")
     banner = banner_of(at)
@@ -300,10 +308,10 @@ def i6_default_is_gold() -> None:
           "простое открытие ничего не записало и не скопировало")
 
 
-def i7_bad_args_and_missing_file() -> None:
+def i7_bad_args_and_missing_file(fixture: Path) -> None:
     print("\nI7. Опечатка в аргументах и несуществующий файл")
     d = case_dir("i7")
-    with script_argv("--inpt", str(RECALL)):
+    with script_argv("--inpt", str(fixture)):
         at = open_ui()
     check(any("Неверные аргументы" in e.value for e in at.error),
           "опечатка --inpt — сообщение об ошибке")
@@ -316,48 +324,76 @@ def i7_bad_args_and_missing_file() -> None:
     check(not missing.exists() and not any(d.iterdir()), "ничего не создано")
 
 
-def main() -> None:
-    _setup()
-    print("=" * 78)
-    print("Интерфейс разметки: --input (recall-выборка, золотой набор не трогается)")
-    print(f"Артефакты: {OUT_DIR}")
-    print("=" * 78)
-    gold_sha, recall_sha = sha256(GOLD), sha256(RECALL)
-    annotation_before, logs_before = tree_state(H.ANNOTATION_DIR), tree_state(H.LOGS_DIR)
+def main(out_dir: Path | None = None) -> None:
+    global OUT_DIR
+    prev_out = OUT_DIR
+    CAPTURED.clear()
+    FAILURES.clear()
+    sink = logger.add(
+        lambda m: CAPTURED.append((m.record["level"].name, m.record["message"])),
+        level="DEBUG",
+    )
+    try:
+        OUT_DIR = Path(out_dir) if out_dir is not None else Path(tempfile.mkdtemp(prefix="annotation_ui_input_"))
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
+        print("=" * 78)
+        print("Интерфейс разметки: --input (recall-выборка, золотой набор не трогается)")
+        print(f"Артефакты: {OUT_DIR}")
+        print("=" * 78)
+        gold_sha = sha256(GOLD)
+        annotation_before, logs_before = tree_state(H.ANNOTATION_DIR), tree_state(H.LOGS_DIR)
+        fixture = make_recall_fixture(OUT_DIR)
+        ui_logs = OUT_DIR / "ui_logs"
 
-    # Упавший случай - это FAIL, а не конец прогона: сквозные проверки живых
-    # файлов ниже должны выполниться всегда, особенно если что-то сломалось.
-    for case in (i2_no_hardcoded_gold, i3_backup_path, i4_helpers_round_trip,
-                 i5_ui_on_recall_copy, i6_default_is_gold, i7_bad_args_and_missing_file):
-        try:
-            case()
-        except Exception as exc:  # noqa: BLE001
-            check(False, f"{case.__name__} упал: {type(exc).__name__}: {exc}")
+        # Упавший случай - это FAIL, а не конец прогона: сквозные проверки живых
+        # файлов ниже должны выполниться всегда, особенно если что-то сломалось.
+        with isolated_ui(ui_logs):
+            for case, args in ((i2_no_hardcoded_gold, ()), (i3_backup_path, ()),
+                               (i4_helpers_round_trip, (fixture,)), (i5_ui_on_recall_copy, (fixture,)),
+                               (i6_default_is_gold, ()), (i7_bad_args_and_missing_file, (fixture,))):
+                try:
+                    case(*args)
+                except Exception as exc:  # noqa: BLE001
+                    check(False, f"{case.__name__} упал: {type(exc).__name__}: {exc}")
 
-    print("\nСквозное: живые файлы")
-    check(sha256(GOLD) == gold_sha, f"sha256 золотого набора не изменился ({gold_sha[:12]}…)")
-    check(sha256(RECALL) == recall_sha, f"sha256 recall-выборки не изменился ({recall_sha[:12]}…)")
-    check(tree_state(H.ANNOTATION_DIR) == annotation_before,
-          "в data/annotation/ (вкл. backups/) ни один файл не появился и не изменился")
-    check(tree_state(H.LOGS_DIR) == logs_before, "в logs/ ни один файл не появился и не изменился")
+        print("\nСквозное: живые файлы")
+        check(sha256(GOLD) == gold_sha, f"sha256 золотого набора не изменился ({gold_sha[:12]}…)")
+        leaked = [p for root in (H.ANNOTATION_DIR, H.LOGS_DIR) for p in root.rglob(f"*{MARKER}*")]
+        check(not leaked, f"в data/annotation/ и logs/ нет ни одного файла теста ({leaked[:3]})")
+        check(tree_state(H.ANNOTATION_DIR) == annotation_before,
+              "в data/annotation/ (вкл. backups/) ни один файл не появился и не изменился"
+              " (кроме файлов живой сессии разметки)")
+        session_logs = [p for p in H.LOGS_DIR.glob("annotation_session_*.log")
+                        if MARKER in p.read_text(encoding="utf-8", errors="replace")]
+        check(tree_state(H.LOGS_DIR) == logs_before and not session_logs and not ui_logs.exists(),
+              "в logs/ ни один файл не появился и не изменился (журнал живой сессии — без строк теста)")
 
-    print("\n" + "=" * 78)
-    if FAILURES:
-        for f in FAILURES:
-            print(f"  x {f}")
-        raise AssertionError(f"провалено проверок / тексеру сәтсіз: {len(FAILURES)}")
-    print("ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")
-    print("=" * 78)
+        print("\n" + "=" * 78)
+        if FAILURES:
+            for f in FAILURES:
+                print(f"  x {f}")
+            raise AssertionError(f"провалено проверок / тексеру сәтсіз: {len(FAILURES)}")
+        print("ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")
+        print("=" * 78)
+    finally:
+        logger.remove(sink)
+        OUT_DIR = prev_out
 
 
-def test_annotation_ui_input() -> None:
+def test_annotation_ui_input(tmp_path: Path) -> None:
     """Точка входа для pytest. / pytest үшін кіру нүктесі."""
-    main()
+    main(tmp_path)
 
 
 if __name__ == "__main__":
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    logger.remove()  # скрипт владеет процессом: консоль без служебных строк loguru
     try:
-        main()
+        main(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None)
     except AssertionError as exc:
         print(exc)
         sys.exit(1)

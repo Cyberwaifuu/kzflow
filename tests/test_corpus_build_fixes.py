@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 import tempfile
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+_SCRIPTS = str(PROJECT_ROOT / "scripts")
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
 
 import pandas as pd  # noqa: E402
 from loguru import logger  # noqa: E402
@@ -15,17 +18,9 @@ from loguru import logger  # noqa: E402
 import config as cfg  # noqa: E402
 import filter_and_annotate as fa  # noqa: E402
 
-for _stream in (sys.stdout, sys.stderr):
-    try:
-        _stream.reconfigure(encoding="utf-8")
-    except (AttributeError, ValueError):
-        pass
-
-OUT_DIR = (
-    Path(sys.argv[1]).resolve()
-    if len(sys.argv) > 1
-    else Path(tempfile.mkdtemp(prefix="corpus_build_fixes_"))
-)
+# Каталог артефактов текущего прогона: его задаёт только main() и возвращает
+# прежнее значение в finally. None вне прогона.
+OUT_DIR: Path | None = None
 
 CAPTURED: list[tuple[str, str]] = []
 FAILURES: list[str] = []
@@ -34,15 +29,8 @@ POST_COLS = ["id", "channel", "date", "text", "actor_type", "views", "forwards",
 COMMENT_COLS = ["id", "parent_post_id", "channel", "date", "text", "actor_type", "user_hash"]
 
 
-def _setup() -> None:
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    CAPTURED.clear()
-    FAILURES.clear()
-    logger.remove()
-    logger.add(
-        lambda m: CAPTURED.append((m.record["level"].name, m.record["message"])),
-        level="DEBUG",
-    )
+def _capture(message) -> None:
+    CAPTURED.append((message.record["level"].name, message.record["message"]))
 
 
 def check(condition: bool, label: str) -> None:
@@ -60,8 +48,11 @@ def since(m: int) -> list[tuple[str, str]]:
 
 
 def case_dir(name: str) -> Path:
+    """Каталог случая - всегда пустой. / Жағдай каталогы әрқашан бос."""
     d = OUT_DIR / name
-    d.mkdir(parents=True, exist_ok=True)
+    if d.exists():
+        shutil.rmtree(d)
+    d.mkdir(parents=True)
     return d
 
 
@@ -617,43 +608,63 @@ def c12_keyword_families() -> None:
     check(all(isinstance(r["member_keys"], list) for r in report["top_keyword_families_detail"]),
           "состав каждого семейства из топа перечислен")
 
-def main() -> None:
-    _setup()
-    print("=" * 78)
-    print("Регрессия находок 1, 10, 17, 18, 19, 23, 26, 29, 30, 33 (аудит 2026-09-04)")
-    print(f"Артефакты: {OUT_DIR}")
-    print("=" * 78)
+def main(out_dir: Path | None = None) -> None:
+    """Все случаи в out_dir (None - новый временный каталог). Состояние процесса"""
+    global OUT_DIR
+    prev_out = OUT_DIR
+    CAPTURED.clear()
+    FAILURES.clear()
+    sink = logger.add(_capture, level="DEBUG")
+    try:
+        OUT_DIR = (Path(out_dir) if out_dir is not None
+                   else Path(tempfile.mkdtemp(prefix="corpus_build_fixes_")))
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
+        print("=" * 78)
+        print("Регрессия находок 1, 10, 17, 18, 19, 23, 26, 29, 30, 33 (аудит 2026-09-04)")
+        print(f"Артефакты: {OUT_DIR}")
+        print("=" * 78)
 
-    c1_dry_run_writes_nothing()
-    c2_default_v3_and_no_overwrite()
-    c3_shared_keyword_counted_once()
-    c4_dedup_semantics()
-    c5_astana_day()
-    c6_unreadable_input_fails()
-    c7_truncation()
-    c8_unparseable_dates()
-    c9_run_identity_and_rationale()
-    c10_brand_key_removed()
-    c11_local_day_membership()
-    c12_keyword_families()
+        c1_dry_run_writes_nothing()
+        c2_default_v3_and_no_overwrite()
+        c3_shared_keyword_counted_once()
+        c4_dedup_semantics()
+        c5_astana_day()
+        c6_unreadable_input_fails()
+        c7_truncation()
+        c8_unparseable_dates()
+        c9_run_identity_and_rationale()
+        c10_brand_key_removed()
+        c11_local_day_membership()
+        c12_keyword_families()
 
-    print("\n" + "=" * 78)
-    if FAILURES:
-        for f in FAILURES:
-            print(f"  x {f}")
-        raise AssertionError(f"провалено проверок / тексеру сәтсіз: {len(FAILURES)}")
-    print("ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")
-    print("=" * 78)
+        print("\n" + "=" * 78)
+        if FAILURES:
+            for f in FAILURES:
+                print(f"  x {f}")
+            raise AssertionError(f"провалено проверок / тексеру сәтсіз: {len(FAILURES)}")
+        print("ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")
+        print("=" * 78)
+    finally:
+        logger.remove(sink)
+        OUT_DIR = prev_out
 
 
-def test_corpus_build_fixes() -> None:
-    """Точка входа для pytest. / pytest үшін кіру нүктесі."""
-    main()
+def test_corpus_build_fixes(tmp_path: Path) -> None:
+    """Точка входа для pytest: артефакты в tmp_path. / pytest үшін кіру нүктесі."""
+    main(tmp_path)
 
 
 if __name__ == "__main__":
+    # Скрипт владеет процессом: консоль в utf-8 (PYTHONIOENCODING не нужен) и без
+    # стандартного sink'а loguru - записи лога в консоль не идут, как и прежде.
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    logger.remove()
     try:
-        main()
+        main(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None)
     except AssertionError as exc:
         print(exc)
         sys.exit(1)

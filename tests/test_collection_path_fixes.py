@@ -3,13 +3,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+_SCRIPTS = str(PROJECT_ROOT / "scripts")
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
 
 import pandas as pd  # noqa: E402
 import pyarrow.parquet as pq  # noqa: E402
@@ -19,19 +23,8 @@ import config as cfg  # noqa: E402
 import parse_telegram as pt  # noqa: E402
 import utils as u  # noqa: E402
 
-# Windows-консоль по умолчанию cp1251 -> кириллица и стрелки падают на print.
-# Windows консолі әдепкіде cp1251 -> UTF-8-ке мәжбүрлеп ауыстырамыз.
-for _stream in (sys.stdout, sys.stderr):
-    try:
-        _stream.reconfigure(encoding="utf-8")
-    except (AttributeError, ValueError):
-        pass
-
-OUT_DIR = (
-    Path(sys.argv[1]).resolve()
-    if len(sys.argv) > 1
-    else Path(tempfile.mkdtemp(prefix="collection_path_fixes_"))
-)
+# Каталог артефактов: задаёт main() на время прогона / main() прогон уақытына орнатады.
+OUT_DIR: Path | None = None
 
 # Синтетическое окно теста / Тесттің синтетикалық терезесі.
 WIN_START = datetime(2025, 12, 1, 0, 0, 0, tzinfo=timezone.utc)
@@ -39,17 +32,6 @@ WIN_END = datetime(2026, 9, 4, 23, 59, 59, tzinfo=timezone.utc)
 
 CAPTURED: list[tuple[str, str]] = []
 FAILURES: list[str] = []
-
-
-def _setup() -> None:
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    CAPTURED.clear()
-    FAILURES.clear()
-    logger.remove()  # ни файла, ни консоли - только перехват в память
-    logger.add(
-        lambda m: CAPTURED.append((m.record["level"].name, m.record["message"])),
-        level="DEBUG",
-    )
 
 
 def check(condition: bool, label: str) -> None:
@@ -67,8 +49,11 @@ def since(m: int) -> list[tuple[str, str]]:
 
 
 def case_dir(name: str) -> Path:
+    """Каталог случая всегда пуст: B7/B8 не видят остатков прошлого прогона."""
     d = OUT_DIR / name
-    d.mkdir(parents=True, exist_ok=True)
+    if d.exists():
+        shutil.rmtree(d)
+    d.mkdir(parents=True)
     return d
 
 
@@ -285,10 +270,12 @@ def b1_window_guard() -> None:
 async def b2_comment_budget() -> None:
     print("\nB2. Бюджет ветки комментариев (находка 7)")
 
-    real_message, real_in_window = pt.Message, pt.in_window
-    pt.Message = StubReply
-    pt.in_window = lambda dt, start=WIN_START, end=WIN_END: start <= dt <= end
-    try:
+    # Подмена только на время B2; mock возвращает оригиналы на любом выходе.
+    with mock.patch.multiple(
+        pt,
+        Message=StubReply,
+        in_window=lambda dt, start=WIN_START, end=WIN_END: start <= dt <= end,
+    ):
         base = datetime(2026, 6, 1, 12, 0, tzinfo=timezone.utc)
 
         # Ветка: 16 «мусорных» сообщений новее, чем 4 полезных.
@@ -355,8 +342,6 @@ async def b2_comment_budget() -> None:
             cfg.MAX_COMMENTS_PER_POST == 1000,
             f"MAX_COMMENTS_PER_POST = 1000 (заметно выше 508); сейчас {cfg.MAX_COMMENTS_PER_POST}",
         )
-    finally:
-        pt.Message, pt.in_window = real_message, real_in_window
 
 
 # B3. Ветки выбираются с диска
@@ -619,39 +604,66 @@ def b8_verification_merge() -> None:
     check(any(lvl == "ERROR" for lvl, _ in since(m)), "об этом ERROR")
 
 
-def main() -> None:
-    _setup()
-    print("=" * 78)
-    print("Регрессия находок 4, 5, 6, 7, 8, 12, 20, 21 (аудит 2026-09-04)")
-    print(f"Артефакты: {OUT_DIR}")
-    print("=" * 78)
+def main(out_dir: Path | None = None) -> None:
+    """Прогнать B1-B8 с артефактами в out_dir (None -> новый временный каталог)."""
+    global OUT_DIR
+    previous_out_dir = OUT_DIR
+    try:
+        OUT_DIR = (
+            Path(out_dir) if out_dir is not None
+            else Path(tempfile.mkdtemp(prefix="collection_path_fixes_"))
+        )
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
+        CAPTURED.clear()
+        FAILURES.clear()
+        sink = logger.add(
+            lambda m: CAPTURED.append((m.record["level"].name, m.record["message"])),
+            level="DEBUG",
+        )
+        try:
+            print("=" * 78)
+            print("Регрессия находок 4, 5, 6, 7, 8, 12, 20, 21 (аудит 2026-09-04)")
+            print(f"Артефакты: {OUT_DIR}")
+            print("=" * 78)
 
-    b1_window_guard()
-    asyncio.run(b2_comment_budget())
-    b3_thread_repair_selection()
-    b4_null_ids()
-    b5_empty_run_keeps_columns()
-    b6_unknown_handle()
-    b7_summary_never_overwrites()
-    b8_verification_merge()
+            b1_window_guard()
+            asyncio.run(b2_comment_budget())
+            b3_thread_repair_selection()
+            b4_null_ids()
+            b5_empty_run_keeps_columns()
+            b6_unknown_handle()
+            b7_summary_never_overwrites()
+            b8_verification_merge()
 
-    print("\n" + "=" * 78)
-    if FAILURES:
-        for f in FAILURES:
-            print(f"  x {f}")
-        raise AssertionError(f"провалено проверок / тексеру сәтсіз: {len(FAILURES)}")
-    print("ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")
-    print("=" * 78)
+            print("\n" + "=" * 78)
+            if FAILURES:
+                for f in FAILURES:
+                    print(f"  x {f}")
+                raise AssertionError(f"провалено проверок / тексеру сәтсіз: {len(FAILURES)}")
+            print("ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")
+            print("=" * 78)
+        finally:
+            logger.remove(sink)
+    finally:
+        OUT_DIR = previous_out_dir
 
 
-def test_collection_path_fixes() -> None:
-    """Точка входа для pytest. / pytest үшін кіру нүктесі."""
-    main()
+def test_collection_path_fixes(tmp_path: Path) -> None:
+    """Точка входа для pytest: артефакты - в tmp_path. / pytest үшін кіру нүктесі."""
+    main(tmp_path)
 
 
 if __name__ == "__main__":
+    # Windows-консоль по умолчанию cp1251 -> кириллица и стрелки падают на print.
+    # Windows консолі әдепкіде cp1251 -> UTF-8-ке мәжбүрлеп ауыстырамыз.
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    logger.remove()  # ни файла, ни консоли - только перехват в память
     try:
-        main()
+        main(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None)
     except AssertionError as exc:
         print(exc)
         sys.exit(1)

@@ -2,50 +2,52 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
+from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+_SCRIPTS = str(PROJECT_ROOT / "scripts")
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
 
 from loguru import logger  # noqa: E402
 
 import config as cfg  # noqa: E402
 import parse_telegram as pt  # noqa: E402
 
+# Синтетическое окно; в cfg попадает только внутри main() (mock.patch).
 WINDOW_START = datetime(2025, 12, 1, tzinfo=timezone.utc)
 WINDOW_END = datetime(2026, 5, 25, 23, 59, 59, tzinfo=timezone.utc)
 
-OUT_DIR = (
-    Path(sys.argv[1]).resolve()
-    if len(sys.argv) > 1
-    else Path(tempfile.mkdtemp(prefix="allclear_regr_"))
-)
+# Каталог артефактов назначает main() на время прогона и затем возвращает прежний.
+# Артефакттар каталогын main() прогон уақытына тағайындайды.
+OUT_DIR: Path | None = None
 
 CAPTURED: list[tuple[str, str]] = []
 FAILURES: list[str] = []
 
 
-def _setup() -> None:
-    """Перенастроить глобальное состояние под этот тест (см. соседние тест-модули)."""
-    cfg.COLLECTION_START = WINDOW_START
-    cfg.COLLECTION_END = WINDOW_END
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    CAPTURED.clear()
-    FAILURES.clear()
-    logger.remove()
-    logger.add(
-        lambda m: CAPTURED.append((m.record["level"].name, m.record["message"])),
-        level="DEBUG",
-    )
+def _capture(message) -> None:
+    CAPTURED.append((message.record["level"].name, message.record["message"]))
 
 
 def check(condition: bool, label: str) -> None:
     if not condition:
         FAILURES.append(label)
     print(f"  [{'PASS' if condition else 'FAIL'}] {label}")
+
+
+def case_dir(name: str) -> Path:
+    """Каталог кейса внутри OUT_DIR - всегда пустой. / Кейс каталогы - әрдайым бос."""
+    d = OUT_DIR / name
+    if d.exists():
+        shutil.rmtree(d)
+    d.mkdir(parents=True)
+    return d
 
 
 def show(mark: int) -> None:
@@ -64,21 +66,40 @@ def mk(handle: str, reason: str, oldest=None, gap=None, posts: int = 10) -> dict
     return report
 
 
-def main() -> None:
-    _setup()
+def main(out_dir: Path | None = None) -> None:
+    """Прогнать R1-R4 в out_dir (None -> новый mkdtemp)."""
+    global OUT_DIR
+    prev_out_dir = OUT_DIR
+    CAPTURED.clear()
+    FAILURES.clear()
+    sink = logger.add(_capture, level="DEBUG")
+    try:
+        OUT_DIR = Path(out_dir) if out_dir is not None else Path(tempfile.mkdtemp(prefix="allclear_regr_"))
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
+        # Ни одна проверка от окна не зависит (оно лишь в тексте логов и в window_*
+        # JSON), но держим его, чтобы вывод совпадал с прежним.
+        with mock.patch.multiple(cfg, COLLECTION_START=WINDOW_START, COLLECTION_END=WINDOW_END):
+            _run_cases()
+    finally:
+        logger.remove(sink)
+        OUT_DIR = prev_out_dir
+
+
+def _run_cases() -> None:
     print("=" * 78)
     print("РЕГРЕССИЯ: ложный «all-clear» в сводке прогона")
     print("=" * 78)
 
     # R1
     print("\nR1. reached_start + channel_exhausted (73 дн. не покрыто)")
+    r1_path = case_dir("r1") / "r1.json"
     mark = len(CAPTURED)
     pt.summarize_truncation(
         [
             mk("@full", "reached_start", datetime(2025, 11, 30, tzinfo=timezone.utc), 0, 200),
             mk("@young", "channel_exhausted", datetime(2026, 2, 12, tzinfo=timezone.utc), 73, 40),
         ],
-        out_path=OUT_DIR / "r1.json",
+        out_path=r1_path,
     )
     show(mark)
     check(
@@ -89,7 +110,7 @@ def main() -> None:
         any(lvl == "WARNING" and "ПОЛНОТА НЕ ПОДТВЕРЖДЕНА" in m for lvl, m in CAPTURED[mark:]),
         "есть WARNING «ПОЛНОТА НЕ ПОДТВЕРЖДЕНА»",
     )
-    payload = json.loads((OUT_DIR / "r1.json").read_text(encoding="utf-8"))
+    payload = json.loads(r1_path.read_text(encoding="utf-8"))
     check(payload["all_channels_reached_window_start"] is False,
           "JSON: all_channels_reached_window_start=False")
     check(payload["channels_not_reaching_window_start"] == 1,
@@ -102,7 +123,7 @@ def main() -> None:
     mark = len(CAPTURED)
     pt.summarize_truncation(
         [mk("@full", "reached_start", None, 0), mk("@killed", "not_started")],
-        out_path=OUT_DIR / "r2.json",
+        out_path=case_dir("r2") / "r2.json",
     )
     show(mark)
     check(
@@ -114,10 +135,11 @@ def main() -> None:
 
     # R3
     print("\nR3. Все каналы дошли до начала окна — all-clear должен остаться")
+    r3_path = case_dir("r3") / "r3.json"
     mark = len(CAPTURED)
     pt.summarize_truncation(
         [mk("@a", "reached_start"), mk("@b", "reached_start")],
-        out_path=OUT_DIR / "r3.json",
+        out_path=r3_path,
     )
     show(mark)
     check(
@@ -125,7 +147,7 @@ def main() -> None:
         "«УСЕЧЕНИЯ НЕТ» на месте",
     )
     check(
-        json.loads((OUT_DIR / "r3.json").read_text(encoding="utf-8"))["all_channels_reached_window_start"] is True,
+        json.loads(r3_path.read_text(encoding="utf-8"))["all_channels_reached_window_start"] is True,
         "JSON: all_channels_reached_window_start=True",
     )
 
@@ -134,15 +156,16 @@ def main() -> None:
     capped = mk("@chatty", "reached_start")
     capped["comments_truncated"] = True
     capped["posts_with_comment_cap_hit"] = 7
+    r4_path = case_dir("r4") / "r4.json"
     mark = len(CAPTURED)
-    pt.summarize_truncation([capped], out_path=OUT_DIR / "r4.json")
+    pt.summarize_truncation([capped], out_path=r4_path)
     show(mark)
     check(
         not any(lvl == "SUCCESS" and "УСЕЧЕНИЯ НЕТ" in m for lvl, m in CAPTURED[mark:]),
         "НЕТ all-clear при обрезанных ветках",
     )
     check(
-        json.loads((OUT_DIR / "r4.json").read_text(encoding="utf-8"))["any_truncation"] is True,
+        json.loads(r4_path.read_text(encoding="utf-8"))["any_truncation"] is True,
         "JSON: any_truncation=True",
     )
 
@@ -155,14 +178,24 @@ def main() -> None:
     print("=" * 78)
 
 
-def test_summary_all_clear() -> None:
-    """Точка входа для pytest. / pytest үшін кіру нүктесі."""
-    main()
+def test_summary_all_clear(tmp_path: Path) -> None:
+    """Точка входа для pytest: артефакты - в tmp_path. / pytest үшін кіру нүктесі."""
+    main(tmp_path)
 
 
 if __name__ == "__main__":
+    # Windows-консоль по умолчанию cp1251 -> кириллица и казахские буквы падают на print.
+    # Windows консолі әдепкіде cp1251 -> UTF-8-ке мәжбүрлеп ауыстырамыз.
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    # Процесс принадлежит скрипту: консоль без потока loguru, как и раньше
+    # (нужное печатает show()). Под pytest глобальный remove() не делаем.
+    logger.remove()
     try:
-        main()
+        main(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None)
     except AssertionError as exc:
         print(exc)
         sys.exit(1)

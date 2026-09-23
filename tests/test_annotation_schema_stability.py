@@ -1,12 +1,15 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import shutil
 import sys
 import tempfile
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+_SCRIPTS = str(PROJECT_ROOT / "scripts")
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
 
 import pandas as pd  # noqa: E402
 import pyarrow.parquet as pq  # noqa: E402
@@ -14,28 +17,19 @@ from loguru import logger  # noqa: E402
 
 import annotation_helpers as ah  # noqa: E402
 
-for _stream in (sys.stdout, sys.stderr):
-    try:
-        _stream.reconfigure(encoding="utf-8")
-    except (AttributeError, ValueError):
-        pass
-
-OUT_DIR = (
-    Path(sys.argv[1]).resolve()
-    if len(sys.argv) > 1
-    else Path(tempfile.mkdtemp(prefix="annotation_schema_"))
-)
+# Каталог артефактов текущего прогона. Задаётся только внутри main(), там же
+OUT_DIR: Path | None = None
 
 CAPTURED: list[tuple[str, str]] = []
 FAILURES: list[str] = []
 
 
-def _setup() -> None:
+def _setup() -> int:
+    """Чистый прогон: каталог артефактов, пустые списки, перехват loguru в память."""
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     CAPTURED.clear()
     FAILURES.clear()
-    logger.remove()
-    logger.add(
+    return logger.add(
         lambda m: CAPTURED.append((m.record["level"].name, m.record["message"])),
         level="DEBUG",
     )
@@ -45,6 +39,15 @@ def check(condition: bool, label: str) -> None:
     if not condition:
         FAILURES.append(label)
     print(f"  [{'PASS' if condition else 'FAIL'}] {label}")
+
+
+def case_dir(name: str) -> Path:
+    """Пустой каталог случая: остатки прежнего прогона в том же out_dir удаляются."""
+    d = OUT_DIR / name
+    if d.exists():
+        shutil.rmtree(d)
+    d.mkdir(parents=True)
+    return d
 
 
 def schema_of(path: Path) -> list[tuple[str, str]]:
@@ -90,7 +93,7 @@ def labeling_session(path: Path, row: int, sentiment: int) -> None:
 
 def e1_e2_session_keeps_schema() -> None:
     print("\nE1/E2. Сессия разметки не меняет схему Arrow (находка 36)")
-    path = OUT_DIR / "labeled.parquet"
+    path = case_dir("e1") / "labeled.parquet"
     make_file(path, labeled=True)
     before = schema_of(path)
     before_df = pd.read_parquet(path)
@@ -128,7 +131,7 @@ def e1_e2_session_keeps_schema() -> None:
 
 def e3_repeated_sessions() -> None:
     print("\nE3. Десять сессий подряд — медленного дрейфа нет")
-    path = OUT_DIR / "repeat.parquet"
+    path = case_dir("e3") / "repeat.parquet"
     make_file(path, labeled=True)
     schema0 = schema_of(path)
     drift_at = None
@@ -144,7 +147,7 @@ def e3_repeated_sessions() -> None:
 
 def e4_new_column() -> None:
     print("\nE4. Добавление колонки не двигает типы прежних")
-    path = OUT_DIR / "newcol.parquet"
+    path = case_dir("e4") / "newcol.parquet"
     make_file(path, labeled=True)
     before = dict(schema_of(path))
 
@@ -162,7 +165,7 @@ def e4_new_column() -> None:
 
 def e5_null_typed_prior() -> None:
     print("\nE5. Прежний файл с пустыми метками (тип null) не блокирует запись")
-    path = OUT_DIR / "unlabeled.parquet"
+    path = case_dir("e5") / "unlabeled.parquet"
     make_file(path, labeled=False)
     before = dict(schema_of(path))
     check(before["label_sentiment"] == "null",
@@ -179,7 +182,7 @@ def e5_null_typed_prior() -> None:
 
 def e6_no_prior_file() -> None:
     print("\nE6. Файла ещё нет — запись проходит")
-    path = OUT_DIR / "brand_new.parquet"
+    path = case_dir("e6") / "brand_new.parquet"
     df = pd.DataFrame([{"doc_id": "tgpost_@a:1", "label_sentiment": None, "notes": None}])
     ah.atomic_save(df, path)
     check(path.exists() and len(pd.read_parquet(path)) == 1, "файл создан")
@@ -187,7 +190,7 @@ def e6_no_prior_file() -> None:
 
 def e7_incompatible_prior_falls_back() -> None:
     print("\nE7. Несовместимая прежняя схема — откат на вывод типов, но вслух")
-    path = OUT_DIR / "incompatible.parquet"
+    path = case_dir("e7") / "incompatible.parquet"
     pd.DataFrame([{"doc_id": "a", "value": 1}]).to_parquet(path, index=False)
     mark = len(CAPTURED)
     # Та же колонка стала текстовой - прежний int64 не подойдёт.
@@ -198,37 +201,54 @@ def e7_incompatible_prior_falls_back() -> None:
           "о невозможности сохранить прежнюю схему сказано WARNING")
 
 
-def main() -> None:
-    _setup()
-    print("=" * 78)
-    print("Регрессия находки 36 (дрейф схемы Arrow при сохранении разметки)")
-    print(f"Артефакты: {OUT_DIR}")
-    print("=" * 78)
+def main(out_dir: Path | None = None) -> None:
+    """Все случаи - в out_dir (None - новый каталог mkdtemp). Провал - AssertionError."""
+    global OUT_DIR
+    prev_out_dir, sink = OUT_DIR, None
+    try:
+        OUT_DIR = (Path(out_dir) if out_dir is not None
+                   else Path(tempfile.mkdtemp(prefix="annotation_schema_")))
+        sink = _setup()
+        print("=" * 78)
+        print("Регрессия находки 36 (дрейф схемы Arrow при сохранении разметки)")
+        print(f"Артефакты: {OUT_DIR}")
+        print("=" * 78)
 
-    e1_e2_session_keeps_schema()
-    e3_repeated_sessions()
-    e4_new_column()
-    e5_null_typed_prior()
-    e6_no_prior_file()
-    e7_incompatible_prior_falls_back()
+        e1_e2_session_keeps_schema()
+        e3_repeated_sessions()
+        e4_new_column()
+        e5_null_typed_prior()
+        e6_no_prior_file()
+        e7_incompatible_prior_falls_back()
 
-    print("\n" + "=" * 78)
-    if FAILURES:
-        for f in FAILURES:
-            print(f"  x {f}")
-        raise AssertionError(f"провалено проверок / тексеру сәтсіз: {len(FAILURES)}")
-    print("ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")
-    print("=" * 78)
+        print("\n" + "=" * 78)
+        if FAILURES:
+            for f in FAILURES:
+                print(f"  x {f}")
+            raise AssertionError(f"провалено проверок / тексеру сәтсіз: {len(FAILURES)}")
+        print("ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")
+        print("=" * 78)
+    finally:
+        if sink is not None:
+            logger.remove(sink)
+        OUT_DIR = prev_out_dir
 
 
-def test_annotation_schema_stability() -> None:
+def test_annotation_schema_stability(tmp_path: Path) -> None:
     """Точка входа для pytest. / pytest үшін кіру нүктесі."""
-    main()
+    main(tmp_path)
 
 
 if __name__ == "__main__":
+    # Режим скрипта: процесс принадлежит тесту. Консоль - в UTF-8: в cp1251
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    logger.remove()
     try:
-        main()
+        main(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None)
     except AssertionError as exc:
         print(exc)
         sys.exit(1)

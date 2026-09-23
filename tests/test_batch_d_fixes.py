@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 from __future__ import annotations
 
+import inspect
 import json
 import os
 import shutil
@@ -9,9 +10,12 @@ import tempfile
 import traceback
 from datetime import date
 from pathlib import Path
+from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+_SCRIPTS = str(PROJECT_ROOT / "scripts")
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
 
 import pandas as pd  # noqa: E402
 import pyarrow.parquet as pq  # noqa: E402
@@ -107,7 +111,7 @@ class StubFetcher:
 
 
 # D1 - счётчики обрывов обхода
-def test_d1_crawl_counters(w) -> None:
+def case_d1_crawl_counters(w) -> None:
     print("\nD1 — обрывы обхода считаются и логируются громко (находка 11)")
     d_from, d_to = date(2026, 3, 1), date(2026, 3, 31)
 
@@ -183,7 +187,7 @@ def _raw_row(sid: str, day: str, extra: dict | None = None) -> dict:
     return r
 
 
-def test_d2_raw_layer(w, tmp: Path) -> None:
+def case_d2_raw_layer(w, tmp: Path) -> None:
     print("\nD2 — узкое окно не ужимает сырой слой (находка 15)")
     path = tmp / "nationalbank_web.parquet"
 
@@ -235,7 +239,7 @@ def _rss_row(link: str, day: str) -> dict:
             "matched_keywords_ru": [], "matched_keywords_kz": [], "passes_keyword": True}
 
 
-def test_d3_rss_layer(r, tmp: Path) -> None:
+def case_d3_rss_layer(r, tmp: Path) -> None:
     print("\nD3 — RSS-слой накапливает выпавшие из фида записи (находка 16)")
     path = tmp / "nationalbank_rss.parquet"
 
@@ -265,7 +269,7 @@ def test_d3_rss_layer(r, tmp: Path) -> None:
 
 
 # D4 - уникальные temp-имена
-def test_d4_tmp_names(w, tmp: Path) -> None:
+def case_d4_tmp_names(w, r, tmp: Path) -> None:
     print("\nD4 — temp-файлы уникальны (находка 27)")
     p = tmp / "x.parquet"
     names = {w._tmp_path(p).name for _ in range(200)}
@@ -273,6 +277,19 @@ def test_d4_tmp_names(w, tmp: Path) -> None:
     check("D4 имя скрыто точкой (не попадёт в glob '*.parquet')",
           all(n.startswith(".") for n in names))
     check("D4 в имени есть pid", all(str(os.getpid()) in n for n in names))
+    w.atomic_to_parquet(pd.DataFrame({"a": [1, 2]}), p)             # новая цель
+    w.atomic_to_parquet(pd.DataFrame({"a": [3, 4, 5]}), p)          # поверх прежней
+    w.atomic_write_text("{}", tmp / "x.json")
+    raw = tmp / "raw.parquet"
+    w.merge_raw_layer(pd.DataFrame([_raw_row("1", "2026-03-01")]), raw)   # файла ещё нет
+    w.merge_raw_layer(pd.DataFrame([_raw_row("2", "2026-03-02")]), raw)   # слияние с диском
+    broken = tmp / "broken.parquet"
+    broken.write_bytes(b"not parquet")
+    with LogCapture():                                               # ERROR о карантине - ожидаем
+        w.merge_raw_layer(pd.DataFrame([_raw_row("3", "2026-03-03")]), broken)
+    rss = tmp / "rss.parquet"
+    r.merge_rss_raw_layer(pd.DataFrame([_rss_row("https://n.kz/a/1", "2026-03-01")]), rss)
+    r.merge_rss_raw_layer(pd.DataFrame([_rss_row("https://n.kz/a/2", "2026-03-02")]), rss)
     leftover = list(tmp.glob("*.tmp"))
     check("D4 после успешной записи мусора не остаётся", leftover == [], str(leftover))
 
@@ -298,12 +315,12 @@ class CountingFetcher:
         return self.w.Fetcher.get_article_html(self, section, art_id, url)
 
 
-def test_d5_cache_validation(w, tmp: Path) -> None:
+def case_d5_cache_validation(w, tmp: Path) -> None:
     print("\nD5 — кэш статей проверяется, а не принимается на веру (находка 28)")
     cache_dir = tmp / "html"
-    orig = w.HTML_CACHE_DIR
-    w.HTML_CACHE_DIR = cache_dir
-    try:
+    # Fetcher.get_article_html читает w.HTML_CACHE_DIR при вызове: без подмены кейс
+    # писал бы в настоящий кэш проекта. patch.object возвращает её на любом пути.
+    with mock.patch.object(w, "HTML_CACHE_DIR", cache_dir):
         good = make_article()
         soft404 = "<html><body><h1>Страница не найдена</h1></body></html>" + ("<!--pad-->" * 500)
 
@@ -345,11 +362,9 @@ def test_d5_cache_validation(w, tmp: Path) -> None:
         check("D5d невалидная закачка не попала в кэш",
               not (cache_dir / "press-relizy" / "9.html").exists())
         check("D5d и об этом сказано", cap4.any_contains("WARNING", "не прошла проверку"))
-    finally:
-        w.HTML_CACHE_DIR = orig
 
 
-def test_d5_existing_cache_report(w) -> int:
+def case_d5_existing_cache_report(w) -> int:
     """Сколько реальных кэш-файлов не прошли бы новую валидацию. Ничего не удаляем."""
     print("\nD5 — проверка существующего кэша проекта (только чтение)")
     cache_dir = PROJECT_ROOT / "data" / "raw" / "news" / "nationalbank_html"
@@ -368,7 +383,7 @@ def test_d5_existing_cache_report(w) -> int:
 
 
 # D6 - воспроизводимая подвыборка валидатора
-def test_d6_validator_seed(w) -> None:
+def case_d6_validator_seed(w) -> None:
     print("\nD6 — validate_rows берёт одну и ту же подвыборку (находка 31)")
     rows = [{"doc_id": f"nbweb_{i}", "date": "2026-03-02T09:00:00+00:00",
              "text": f"слово{i} " * (i + 2), "language": "ru",
@@ -377,10 +392,14 @@ def test_d6_validator_seed(w) -> None:
         r["word_count"] = len(r["text"].split())
     import random as _r
     picks = []
-    for _ in range(3):
-        _r.seed()                       # шумим глобальным random - он не должен влиять
-        rng = _r.Random(w.VALIDATION_SAMPLE_SEED)
-        picks.append([x["doc_id"] for x in rng.sample(rows, w.VALIDATION_SAMPLE_SIZE)])
+    state = _r.getstate()               # глобальный random - общий на процесс: вернём как был
+    try:
+        for _ in range(3):
+            _r.seed()                   # шумим глобальным random - он не должен влиять
+            rng = _r.Random(w.VALIDATION_SAMPLE_SEED)
+            picks.append([x["doc_id"] for x in rng.sample(rows, w.VALIDATION_SAMPLE_SIZE)])
+    finally:
+        _r.setstate(state)
     check("D6 подвыборка воспроизводится между прогонами", picks[0] == picks[1] == picks[2],
           f"первые 3: {picks[0][:3]}")
     w.validate_rows(rows, date(2026, 3, 1), date(2026, 3, 31))
@@ -412,7 +431,7 @@ def _label(df: pd.DataFrame, pos: int, sent: int, who: str, ts: str) -> None:
     df.at[pos, "label_confidence"] = 3
 
 
-def test_d7_concurrent_sessions(H, tmp: Path) -> None:
+def case_d7_concurrent_sessions(H, tmp: Path) -> None:
     print("\nD7 — две вкладки разметки не теряют метки (находка 22)")
     path = tmp / "sample.parquet"
     _sample_frame().to_parquet(path, index=False)
@@ -489,7 +508,7 @@ def test_d7_concurrent_sessions(H, tmp: Path) -> None:
           list(merged2.index) == list(range(len(merged2))))
 
 
-def test_d7_schema_still_pinned(H, tmp: Path) -> None:
+def case_d7_schema_still_pinned(H, tmp: Path) -> None:
     """Слияние (D7) не должно ломать закрепление схемы."""
     print("\nD7f — слияние не ломает закрепление arrow-схемы (находка 36)")
     path = tmp / "schema.parquet"
@@ -521,7 +540,7 @@ def test_d7_schema_still_pinned(H, tmp: Path) -> None:
 # Регрессии, найденные состязательным разбором самого батча D (2026-09-06).
 # Каждая из них была воспроизведена на первой редакции этих же исправлений.
 # D батчының өз кодынан табылған регрессиялар.
-def test_d_self_inflicted(w, r, H, tmp: Path) -> None:
+def case_d_self_inflicted(w, r, H, tmp: Path) -> None:
     print('\nD* — дефекты, внесённые самим батчом D и закрытые здесь же')
 
     # (1) RSS: пустой ключ link не должен вытеснять все прежние безключевые строки
@@ -564,15 +583,13 @@ def test_d_self_inflicted(w, r, H, tmp: Path) -> None:
     def lossy_concat(objs, **kw):
         out = orig_concat(objs, **kw)
         return out.iloc[1:]                      # молча теряем строку
-    pd.concat = lossy_concat
     caught = False
     try:
-        with LogCapture():
+        # pd.concat подменяется только на время слияния и возвращается на любом пути.
+        with mock.patch.object(pd, "concat", lossy_concat), LogCapture():
             w.merge_raw_layer(pd.DataFrame([_raw_row("3", "2026-03-03")]), p4)
     except RuntimeError as exc:
         caught = "потеряло" in str(exc)
-    finally:
-        pd.concat = orig_concat
     check("D*4 проверка слияния ЛОВИТ потерю ключа (не тождество)", caught)
 
     # (5) crawl_complete не бывает True, если рубрика-год не дала элементов
@@ -646,30 +663,116 @@ def test_d_self_inflicted(w, r, H, tmp: Path) -> None:
           cc8["crawl_complete"] is True, str(cc8["incomplete_reasons"]))
 
 
-def main() -> int:
-    logger.remove()
+# Запуск кейсов: общий для pytest и режима скрипта.
+# Кейстерді іске қосу: pytest пен скрипт режиміне ортақ.
+# Порядок режима скрипта - тот же, что и до разбиения на кейсы.
+CASES = (case_d1_crawl_counters, case_d2_raw_layer, case_d3_rss_layer, case_d4_tmp_names,
+         case_d5_cache_validation, case_d5_existing_cache_report, case_d6_validator_seed,
+         case_d7_concurrent_sessions, case_d7_schema_still_pinned, case_d_self_inflicted)
+
+
+def _modules():
+    """Модули скриптов (w, r, H) - лениво: импорт этого файла scripts/ не тянет."""
     import parse_nationalbank_web as w
     import fetch_nationalbank_rss as r
     import annotation_helpers as H
+    return w, r, H
 
-    tmpdir = Path(tempfile.mkdtemp(prefix="batchd_"))
+
+def _needs_tmp(fn) -> bool:
+    return "tmp" in inspect.signature(fn).parameters
+
+
+def _case_args(fn, tmp: Path | None) -> list:
+    """Аргументы кейса по именам его параметров: w, r, H - модули, tmp - каталог кейса."""
+    w, r, H = _modules()
+    pool = {"w": w, "r": r, "H": H, "tmp": tmp}
+    return [pool[name] for name in inspect.signature(fn).parameters]
+
+
+def case_dir(root: Path, name: str) -> Path:
+    """Свой каталог кейса, всегда пустой - как tmp_path у теста pytest."""
+    d = root / name
+    if d.exists():
+        shutil.rmtree(d)
+    d.mkdir(parents=True)
+    return d
+
+
+def _run_case(fn, tmp_path: Path) -> None:
+    """Один кейс под pytest. check() только копит RESULTS и не бросает, поэтому"""
+    start = len(RESULTS)
+    fn(*_case_args(fn, tmp_path))
+    failed = [name for name, ok, _ in RESULTS[start:] if not ok]
+    assert not failed, (f"{fn.__name__}: провалено проверок / тексеру сәтсіз: {len(failed)}: "
+                        + "; ".join(failed))
+
+
+# --- Точки входа pytest: по одной на кейс, tmp - собственный tmp_path теста ---
+def test_d1_crawl_counters(tmp_path: Path) -> None:
+    _run_case(case_d1_crawl_counters, tmp_path)
+
+
+def test_d2_raw_layer(tmp_path: Path) -> None:
+    _run_case(case_d2_raw_layer, tmp_path)
+
+
+def test_d3_rss_layer(tmp_path: Path) -> None:
+    _run_case(case_d3_rss_layer, tmp_path)
+
+
+def test_d4_tmp_names(tmp_path: Path) -> None:
+    _run_case(case_d4_tmp_names, tmp_path)
+
+
+def test_d5_cache_validation(tmp_path: Path) -> None:
+    _run_case(case_d5_cache_validation, tmp_path)
+
+
+def test_d5_existing_cache_report(tmp_path: Path) -> None:
+    _run_case(case_d5_existing_cache_report, tmp_path)
+
+
+def test_d6_validator_seed(tmp_path: Path) -> None:
+    _run_case(case_d6_validator_seed, tmp_path)
+
+
+def test_d7_concurrent_sessions(tmp_path: Path) -> None:
+    _run_case(case_d7_concurrent_sessions, tmp_path)
+
+
+def test_d7_schema_still_pinned(tmp_path: Path) -> None:
+    _run_case(case_d7_schema_still_pinned, tmp_path)
+
+
+def test_d_self_inflicted(tmp_path: Path) -> None:
+    _run_case(case_d_self_inflicted, tmp_path)
+
+
+def main(tmpdir: Path | None = None) -> int:
+    """
+    Режим скрипта: все кейсы подряд, каждый в своём try - исключение в одном не
+    съедает проверки остальных. Каждый кейс с tmp получает свой пустой
+    """
+    RESULTS.clear()
+    _modules()                  # сломанный импорт скриптов виден сразу, как и раньше
+    owned = tmpdir is None
+    root = Path(tempfile.mkdtemp(prefix="batchd_")) if owned else Path(tmpdir)
+    root.mkdir(parents=True, exist_ok=True)
     n_bad_cache = 0
     try:
-        test_d1_crawl_counters(w)
-        test_d2_raw_layer(w, tmpdir)
-        test_d3_rss_layer(r, tmpdir)
-        test_d4_tmp_names(w, tmpdir)
-        test_d5_cache_validation(w, tmpdir)
-        n_bad_cache = test_d5_existing_cache_report(w)
-        test_d6_validator_seed(w)
-        test_d7_concurrent_sessions(H, tmpdir)
-        test_d7_schema_still_pinned(H, tmpdir)
-        test_d_self_inflicted(w, r, H, tmpdir)
-    except Exception:
-        traceback.print_exc()
-        RESULTS.append(("НЕОЖИДАННОЕ ИСКЛЮЧЕНИЕ", False, "см. traceback"))
+        for fn in CASES:
+            try:
+                tmp = case_dir(root, fn.__name__) if _needs_tmp(fn) else None
+                out = fn(*_case_args(fn, tmp))
+                if fn is case_d5_existing_cache_report:
+                    n_bad_cache = out
+            except Exception:
+                traceback.print_exc()
+                RESULTS.append((f"НЕОЖИДАННОЕ ИСКЛЮЧЕНИЕ в {fn.__name__}", False, "см. traceback"))
     finally:
-        shutil.rmtree(tmpdir, ignore_errors=True)
+        if owned:
+            shutil.rmtree(root, ignore_errors=True)
 
     passed = sum(1 for _, ok, _ in RESULTS if ok)
     failed = [n for n, ok, _ in RESULTS if not ok]
@@ -685,4 +788,12 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    # Процесс принадлежит скрипту: UTF-8 на консоль (метки с «->» не падают на cp1251)
+    # и тихая консоль без stderr-sink'а loguru, как раньше.
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    logger.remove()
+    sys.exit(main(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None))

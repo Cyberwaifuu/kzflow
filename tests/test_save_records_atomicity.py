@@ -2,31 +2,24 @@
 from __future__ import annotations
 
 import os
+import shutil
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+_SCRIPTS = str(PROJECT_ROOT / "scripts")
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
 
 import pandas as pd  # noqa: E402
 from loguru import logger  # noqa: E402
 
 import utils as u  # noqa: E402
 
-# Windows-консоль по умолчанию cp1251 -> кириллица и стрелки падают на print.
-# Windows консолі әдепкіде cp1251 -> UTF-8-ке мәжбүрлеп ауыстырамыз.
-for _stream in (sys.stdout, sys.stderr):
-    try:
-        _stream.reconfigure(encoding="utf-8")
-    except (AttributeError, ValueError):
-        pass
-
-OUT_DIR = (
-    Path(sys.argv[1]).resolve()
-    if len(sys.argv) > 1
-    else Path(tempfile.mkdtemp(prefix="save_records_regr_"))
-)
+# Каталог артефактов текущего прогона. Задаётся только внутри main(), там же
+OUT_DIR: Path | None = None
 
 COLS = ["id", "text", "date"]
 
@@ -35,12 +28,12 @@ FAILURES: list[str] = []
 
 
 # Инфраструктура теста
-def _setup() -> None:
+def _setup() -> int:
+    """Чистый прогон: каталог артефактов, пустые списки, перехват loguru в память."""
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     CAPTURED.clear()
     FAILURES.clear()
-    logger.remove()  # ни файла, ни консоли - только перехват в память
-    logger.add(
+    return logger.add(
         lambda m: CAPTURED.append((m.record["level"].name, m.record["message"])),
         level="DEBUG",
     )
@@ -65,8 +58,11 @@ def recs(*ids: int, tag: str = "v1") -> list[dict]:
 
 
 def case_dir(name: str) -> Path:
+    """Пустой каталог случая. Остатки прежнего прогона в том же out_dir (карантины,"""
     d = OUT_DIR / name
-    d.mkdir(parents=True, exist_ok=True)
+    if d.exists():
+        shutil.rmtree(d)
+    d.mkdir(parents=True)
     return d
 
 
@@ -145,22 +141,20 @@ def a3_interrupt_keeps_original() -> None:
     u.save_records(recs(1, 2, 3), path, COLS)
     before = path.read_bytes()
 
-    real_to_parquet = pd.DataFrame.to_parquet
-
     def killed_mid_write(self, where, *args, **kwargs):
         """Пишем огрызок и «получаем kill» - как обрыв процесса на середине."""
         Path(where).write_bytes(b"PAR1\x00\x00oborvannaya-zapis")
         raise KeyboardInterrupt("процесс убит посреди записи")
 
-    pd.DataFrame.to_parquet = killed_mid_write
+    # patch.object возвращает настоящий DataFrame.to_parquet при выходе из with -
+    # и на KeyboardInterrupt тоже, до того как его поймает except ниже.
     try:
-        u.save_records(recs(4, 5), path, COLS)
+        with mock.patch.object(pd.DataFrame, "to_parquet", killed_mid_write):
+            u.save_records(recs(4, 5), path, COLS)
     except KeyboardInterrupt:
         interrupted = True
     else:
         interrupted = False
-    finally:
-        pd.DataFrame.to_parquet = real_to_parquet
 
     check(interrupted, "KeyboardInterrupt пробрасывается наружу")
     check(path.read_bytes() == before, "целевой файл побайтово НЕ изменился")
@@ -169,20 +163,17 @@ def a3_interrupt_keeps_original() -> None:
     check(not strays(d), "оборванный temp удалён (BaseException-очистка)")
 
     # Тот же сценарий, но убийство ровно на os.replace.
-    real_replace = os.replace
-
+    # u.os - это модуль os: подмена действует на весь процесс, пока открыт with.
     def killed_at_swap(src, dst, *args, **kwargs):
         raise KeyboardInterrupt("процесс убит на подмене")
 
-    u.os.replace = killed_at_swap
     try:
-        u.save_records(recs(6, 7), path, COLS)
+        with mock.patch.object(u.os, "replace", killed_at_swap):
+            u.save_records(recs(6, 7), path, COLS)
     except KeyboardInterrupt:
         interrupted_swap = True
     else:
         interrupted_swap = False
-    finally:
-        u.os.replace = real_replace
 
     check(interrupted_swap, "прерывание на os.replace пробрасывается")
     check(path.read_bytes() == before, "после обрыва на подмене цель не изменилась")
@@ -200,16 +191,15 @@ def a4_rowcount_verification() -> None:
     real_rowcount = u._rowcount_on_disk
 
     # (1) Расхождение до подмены: цель обязана остаться нетронутой, temp - сохранён.
-    u._rowcount_on_disk = lambda p, c: real_rowcount(p, c) - 1
     m = mark()
     try:
-        u.save_records(recs(4, 5), path, COLS)
+        with mock.patch.object(u, "_rowcount_on_disk",
+                               lambda p, c: real_rowcount(p, c) - 1):
+            u.save_records(recs(4, 5), path, COLS)
     except RuntimeError:
         raised_pre = True
     else:
         raised_pre = False
-    finally:
-        u._rowcount_on_disk = real_rowcount
 
     check(raised_pre, "расхождение до подмены → RuntimeError")
     check(any(lvl == "ERROR" and "ПРОВЕРКА ЗАПИСИ НЕ ПРОШЛА" in msg
@@ -230,16 +220,14 @@ def a4_rowcount_verification() -> None:
         n = real_rowcount(p, c)
         return n if state["calls"] == 1 else n + 7   # 1-й вызов - temp, 2-й - цель
 
-    u._rowcount_on_disk = lying_after_swap
     m = mark()
     try:
-        u.save_records(recs(4, 5), path, COLS)
+        with mock.patch.object(u, "_rowcount_on_disk", lying_after_swap):
+            u.save_records(recs(4, 5), path, COLS)
     except RuntimeError:
         raised_post = True
     else:
         raised_post = False
-    finally:
-        u._rowcount_on_disk = real_rowcount
 
     check(raised_post, "расхождение после os.replace → RuntimeError")
     check(any(lvl == "ERROR" and "ПРОВЕРКА ПОСЛЕ ЗАПИСИ НЕ ПРОШЛА" in msg
@@ -291,16 +279,14 @@ def a6_failed_quarantine_writes_nothing() -> None:
             raise OSError(13, "Permission denied")
         return real_replace(src, dst, *args, **kwargs)
 
-    u.os.replace = replace_refusing_quarantine
     m = mark()
     try:
-        u.save_records(recs(9,), path, COLS)
+        with mock.patch.object(u.os, "replace", replace_refusing_quarantine):
+            u.save_records(recs(9,), path, COLS)
     except RuntimeError:
         raised = True
     else:
         raised = False
-    finally:
-        u.os.replace = real_replace
 
     check(raised, "невозможность карантина → RuntimeError, а не тихая запись")
     check(path.read_bytes() == broken, "старые байты остались на исходном месте")
@@ -309,37 +295,54 @@ def a6_failed_quarantine_writes_nothing() -> None:
     check(not strays(d), "temp-файлов не осталось")
 
 
-def main() -> None:
-    _setup()
-    print("=" * 78)
-    print("Регрессия находки 4 (utils.save_records / load_existing_ids)")
-    print(f"Артефакты: {OUT_DIR}")
-    print("=" * 78)
+def main(out_dir: Path | None = None) -> None:
+    """Все случаи - в out_dir (None - новый каталог mkdtemp). Провал - AssertionError."""
+    global OUT_DIR
+    prev_out_dir, sink = OUT_DIR, None
+    try:
+        OUT_DIR = (Path(out_dir) if out_dir is not None
+                   else Path(tempfile.mkdtemp(prefix="save_records_regr_")))
+        sink = _setup()
+        print("=" * 78)
+        print("Регрессия находки 4 (utils.save_records / load_existing_ids)")
+        print(f"Артефакты: {OUT_DIR}")
+        print("=" * 78)
 
-    a1_append_preserves_history()
-    a2_corrupt_is_quarantined_not_lost()
-    a3_interrupt_keeps_original()
-    a4_rowcount_verification()
-    a5_load_existing_ids_is_loud()
-    a6_failed_quarantine_writes_nothing()
+        a1_append_preserves_history()
+        a2_corrupt_is_quarantined_not_lost()
+        a3_interrupt_keeps_original()
+        a4_rowcount_verification()
+        a5_load_existing_ids_is_loud()
+        a6_failed_quarantine_writes_nothing()
 
-    print("\n" + "=" * 78)
-    if FAILURES:
-        for f in FAILURES:
-            print(f"  ✗ {f}")
-        raise AssertionError(f"провалено проверок / тексеру сәтсіз: {len(FAILURES)}")
-    print("ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")
-    print("=" * 78)
+        print("\n" + "=" * 78)
+        if FAILURES:
+            for f in FAILURES:
+                print(f"  ✗ {f}")
+            raise AssertionError(f"провалено проверок / тексеру сәтсіз: {len(FAILURES)}")
+        print("ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")
+        print("=" * 78)
+    finally:
+        if sink is not None:
+            logger.remove(sink)
+        OUT_DIR = prev_out_dir
 
 
-def test_save_records_atomicity() -> None:
+def test_save_records_atomicity(tmp_path: Path) -> None:
     """Точка входа для pytest. / pytest үшін кіру нүктесі."""
-    main()
+    main(tmp_path)
 
 
 if __name__ == "__main__":
+    # Режим скрипта: процесс принадлежит тесту.
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    logger.remove()  # ни файла, ни консоли - только перехват main() в память
     try:
-        main()
+        main(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None)
     except AssertionError as exc:
         print(exc)
         sys.exit(1)

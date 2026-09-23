@@ -3,13 +3,17 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 import sys
 import tempfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+_SCRIPTS = str(PROJECT_ROOT / "scripts")
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
 
 from loguru import logger  # noqa: E402
 from telethon.errors import FloodWaitError  # noqa: E402
@@ -17,19 +21,8 @@ from telethon.errors import FloodWaitError  # noqa: E402
 import config as cfg  # noqa: E402
 import parse_telegram as pt  # noqa: E402
 
-# Windows-консоль по умолчанию cp1251 -> кириллица падает на print.
-# Windows консолі әдепкіде cp1251 -> UTF-8-ке мәжбүрлеп ауыстырамыз.
-for _stream in (sys.stdout, sys.stderr):
-    try:
-        _stream.reconfigure(encoding="utf-8")
-    except (AttributeError, ValueError):
-        pass
-
-OUT_DIR = (
-    Path(sys.argv[1]).resolve()
-    if len(sys.argv) > 1
-    else Path(tempfile.mkdtemp(prefix="connection_resilience_"))
-)
+# Каталог артефактов: задаёт main() на время прогона / main() прогон уақытына орнатады.
+OUT_DIR: Path | None = None
 
 WIN_START = datetime(2025, 12, 1, tzinfo=timezone.utc)
 WIN_END = datetime(2026, 5, 25, 23, 59, 59, tzinfo=timezone.utc)
@@ -128,25 +121,6 @@ class StubClient:
         return _gen()
 
 
-def _setup() -> None:
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    cfg.COLLECTION_START = WIN_START
-    cfg.COLLECTION_END = WIN_END
-    pt.Message = StubMessage
-    # Ускоряем паузы: проверяем логику ограничения, а не реальные секунды.
-    # Кідірістерді жылдамдатамыз: логиканы тексереміз, нақты секундтарды емес.
-    cfg.RECONNECT_BACKOFF_BASE_SECONDS = 0.001
-    cfg.RECONNECT_MAX_TOTAL_SECONDS = 30.0
-    cfg.RECONNECT_MAX_ATTEMPTS = 5
-    CAPTURED.clear()
-    FAILURES.clear()
-    logger.remove()
-    logger.add(
-        lambda m: CAPTURED.append((m.record["level"].name, m.record["message"])),
-        level="DEBUG",
-    )
-
-
 def check(cond: bool, label: str) -> None:
     if not cond:
         FAILURES.append(label)
@@ -162,8 +136,11 @@ def since(m: int) -> list[tuple[str, str]]:
 
 
 def case_dir(name: str) -> Path:
+    """Каталог случая всегда пуст: остатки прошлого прогона не влияют на проверки."""
     d = OUT_DIR / name
-    d.mkdir(parents=True, exist_ok=True)
+    if d.exists():
+        shutil.rmtree(d)
+    d.mkdir(parents=True)
     return d
 
 
@@ -250,94 +227,96 @@ async def r2_bounded_reconnect_then_abort() -> None:
 async def r3_cascade_is_classified() -> None:
     print("\nR3. Три исхода каскада различаются (раньше все были channels_failed)")
     d = case_dir("r3")
-    cfg.TELEGRAM_OUT_DIR = d
-    history = daily(WIN_END, datetime(2025, 11, 20, tzinfo=timezone.utc))
-    reports: list[dict] = []
-    state = pt.RunState()
-    sem = asyncio.Semaphore(1)
+    # process_channel читает и пишет в cfg.TELEGRAM_OUT_DIR - только каталог случая.
+    with mock.patch.object(cfg, "TELEGRAM_OUT_DIR", d):
+        history = daily(WIN_END, datetime(2025, 11, 20, tzinfo=timezone.utc))
+        reports: list[dict] = []
+        state = pt.RunState()
+        sem = asyncio.Semaphore(1)
 
-    # (а) Канал-первопричина: связь была, потерялась и не вернулась.
-    origin_client = StubClient(history, drop_after=5, reconnect_ok=False, max_drops=99)
-    m = mark()
-    res = await pt.process_channel(
-        origin_client, {"handle": "@origin"}, "blogger",
-        post_limit=500, comment_limit=1000, semaphore=sem, reports=reports, state=state,
-    )
-    origin = reports[-1]
-    check(res is None, "канал-первопричина не вернул результат")
-    check(origin["stop_reason"] == "error: ConnectionError",
-          f"первопричина помечена как ОШИБКА КАНАЛА: {origin['stop_reason']}")
-    check(origin["error"] is not None, "у первопричины заполнено поле error")
-    check(any("СВЯЗЬ ПОТЕРЯНА ЗДЕСЬ" in t for lvl, t in since(m) if lvl == "ERROR"),
-          "лог прямо называет канал, на котором связь оборвалась")
+        # (а) Канал-первопричина: связь была, потерялась и не вернулась.
+        origin_client = StubClient(history, drop_after=5, reconnect_ok=False, max_drops=99)
+        m = mark()
+        res = await pt.process_channel(
+            origin_client, {"handle": "@origin"}, "blogger",
+            post_limit=500, comment_limit=1000, semaphore=sem, reports=reports, state=state,
+        )
+        origin = reports[-1]
+        check(res is None, "канал-первопричина не вернул результат")
+        check(origin["stop_reason"] == "error: ConnectionError",
+              f"первопричина помечена как ОШИБКА КАНАЛА: {origin['stop_reason']}")
+        check(origin["error"] is not None, "у первопричины заполнено поле error")
+        check(any("СВЯЗЬ ПОТЕРЯНА ЗДЕСЬ" in t for lvl, t in since(m) if lvl == "ERROR"),
+              "лог прямо называет канал, на котором связь оборвалась")
 
-    # (б) Канал, шедший параллельно: наткнулся на уже мёртвого клиента.
-    victim_client = StubClient(history, drop_after=0, reconnect_ok=False, max_drops=99)
-    victim_client.connected = False
-    m = mark()
-    await pt.process_channel(
-        victim_client, {"handle": "@victim"}, "blogger",
-        post_limit=500, comment_limit=1000, semaphore=sem, reports=reports, state=state,
-    )
-    victim = reports[-1]
-    check(victim["stop_reason"] in pt.NEVER_ATTEMPTED_REASONS + pt.ABORTED_REASONS,
-          f"жертва каскада НЕ помечена ошибкой: {victim['stop_reason']}")
-    check(victim["error"] is None, "жертве каскада ошибка НЕ приписана")
-    check(victim_client.connect_calls == 0,
-          f"жертва НЕ тратила свои {cfg.RECONNECT_MAX_ATTEMPTS} попыток на мёртвый клиент "
-          f"(connect_calls={victim_client.connect_calls})")
+        # (б) Канал, шедший параллельно: наткнулся на уже мёртвого клиента.
+        victim_client = StubClient(history, drop_after=0, reconnect_ok=False, max_drops=99)
+        victim_client.connected = False
+        m = mark()
+        await pt.process_channel(
+            victim_client, {"handle": "@victim"}, "blogger",
+            post_limit=500, comment_limit=1000, semaphore=sem, reports=reports, state=state,
+        )
+        victim = reports[-1]
+        check(victim["stop_reason"] in pt.NEVER_ATTEMPTED_REASONS + pt.ABORTED_REASONS,
+              f"жертва каскада НЕ помечена ошибкой: {victim['stop_reason']}")
+        check(victim["error"] is None, "жертве каскада ошибка НЕ приписана")
+        check(victim_client.connect_calls == 0,
+              f"жертва НЕ тратила свои {cfg.RECONNECT_MAX_ATTEMPTS} попыток на мёртвый клиент "
+              f"(connect_calls={victim_client.connect_calls})")
 
-    # (в) Канал, который вовсе не начинался.
-    late_client = StubClient(history)
-    await pt.process_channel(
-        late_client, {"handle": "@never"}, "blogger",
-        post_limit=500, comment_limit=1000, semaphore=sem, reports=reports, state=state,
-    )
-    never = reports[-1]
-    check(never["stop_reason"] == "never_attempted_client_disconnected",
-          f"не начатый канал: {never['stop_reason']}")
-    check(never["error"] is None, "не начатому каналу ошибка НЕ приписана")
-    check(late_client.served_total == 0, "не начатый канал не сделал ни одного запроса")
-    check(never["posts_collected"] == 0 and never["messages_walked"] == 0,
-          "у не начатого канала нулевые счётчики — состояние на диске не тронуто")
+        # (в) Канал, который вовсе не начинался.
+        late_client = StubClient(history)
+        await pt.process_channel(
+            late_client, {"handle": "@never"}, "blogger",
+            post_limit=500, comment_limit=1000, semaphore=sem, reports=reports, state=state,
+        )
+        never = reports[-1]
+        check(never["stop_reason"] == "never_attempted_client_disconnected",
+              f"не начатый канал: {never['stop_reason']}")
+        check(never["error"] is None, "не начатому каналу ошибка НЕ приписана")
+        check(late_client.served_total == 0, "не начатый канал не сделал ни одного запроса")
+        check(never["posts_collected"] == 0 and never["messages_walked"] == 0,
+              "у не начатого канала нулевые счётчики — состояние на диске не тронуто")
 
 
 # R4. Сторожевой таймер снимает зависший обход
 async def r4_watchdog_fires_on_stall() -> None:
     print("\nR4. Сторожевой таймер: зависший обход снимается, прогон не живёт вечно")
     d = case_dir("r4")
-    cfg.TELEGRAM_OUT_DIR = d
-    hung = StubClient([], hang=True)
-    reports: list[dict] = []
-    state = pt.RunState(stall_timeout=0.25)
-    sem = asyncio.Semaphore(1)
-    m = mark()
+    # Подмена живёт, пока задача не снята: gather ждёт её внутри блока.
+    with mock.patch.object(cfg, "TELEGRAM_OUT_DIR", d):
+        hung = StubClient([], hang=True)
+        reports: list[dict] = []
+        state = pt.RunState(stall_timeout=0.25)
+        sem = asyncio.Semaphore(1)
+        m = mark()
 
-    task = asyncio.ensure_future(
-        pt.process_channel(
-            hung, {"handle": "@hung"}, "blogger",
-            post_limit=500, comment_limit=1000, semaphore=sem, reports=reports, state=state,
+        task = asyncio.ensure_future(
+            pt.process_channel(
+                hung, {"handle": "@hung"}, "blogger",
+                post_limit=500, comment_limit=1000, semaphore=sem, reports=reports, state=state,
+            )
         )
-    )
-    watchdog = asyncio.ensure_future(
-        pt.stall_watchdog(state, [task], timeout=0.25, interval=0.05)
-    )
-    results = await asyncio.gather(task, return_exceptions=True)
-    state.finish()
-    watchdog.cancel()
+        watchdog = asyncio.ensure_future(
+            pt.stall_watchdog(state, [task], timeout=0.25, interval=0.05)
+        )
+        results = await asyncio.gather(task, return_exceptions=True)
+        state.finish()
+        watchdog.cancel()
 
-    check(isinstance(results[0], asyncio.CancelledError),
-          f"зависшая задача СНЯТА ({type(results[0]).__name__})")
-    check(state.aborted and state.abort_kind == "stall",
-          f"объявлена авария по зависанию: aborted={state.aborted} kind={state.abort_kind}")
-    check(reports and reports[-1]["stop_reason"] == "aborted_stalled",
-          f"канал помечен aborted_stalled: {reports[-1]['stop_reason'] if reports else '—'}")
-    check(reports and reports[-1]["error"] is None,
-          "зависание НЕ приписано каналу как его ошибка")
-    logs = [t for lvl, t in since(m) if lvl == "ERROR"]
-    check(any("СТОРОЖЕВОЙ ТАЙМЕР" in t for t in logs), "сторож объявил себя в логе")
-    check(any("нет продвижения" in (state.abort_reason or "") for _ in [0]),
-          f"причина названа: {state.abort_reason}")
+        check(isinstance(results[0], asyncio.CancelledError),
+              f"зависшая задача СНЯТА ({type(results[0]).__name__})")
+        check(state.aborted and state.abort_kind == "stall",
+              f"объявлена авария по зависанию: aborted={state.aborted} kind={state.abort_kind}")
+        check(reports and reports[-1]["stop_reason"] == "aborted_stalled",
+              f"канал помечен aborted_stalled: {reports[-1]['stop_reason'] if reports else '—'}")
+        check(reports and reports[-1]["error"] is None,
+              "зависание НЕ приписано каналу как его ошибка")
+        logs = [t for lvl, t in since(m) if lvl == "ERROR"]
+        check(any("СТОРОЖЕВОЙ ТАЙМЕР" in t for t in logs), "сторож объявил себя в логе")
+        check(any("нет продвижения" in (state.abort_reason or "") for _ in [0]),
+              f"причина названа: {state.abort_reason}")
 
 
 # R5. Законные паузы не считаются зависанием
@@ -391,60 +370,61 @@ async def r5_legitimate_pauses_do_not_trip_watchdog() -> None:
 async def r7_unknown_is_not_disconnected() -> None:
     print("\nR7. Клиент без is_connected() не считается отключённым (иначе выдуманный обрыв)")
     d = case_dir("r7")
-    cfg.TELEGRAM_OUT_DIR = d
-    history = daily(WIN_END, datetime(2025, 11, 20, tzinfo=timezone.utc))
+    # @silent доходит до save_records - parquet ложатся только в каталог случая.
+    with mock.patch.object(cfg, "TELEGRAM_OUT_DIR", d):
+        history = daily(WIN_END, datetime(2025, 11, 20, tzinfo=timezone.utc))
 
-    class SilentClient(StubClient):
-        """Клиент, который вообще не умеет отвечать на is_connected."""
-        is_connected = None   # атрибута фактически нет
+        class SilentClient(StubClient):
+            """Клиент, который вообще не умеет отвечать на is_connected."""
+            is_connected = None   # атрибута фактически нет
 
-        def __getattribute__(self, name):
-            if name == "is_connected":
-                raise AttributeError(name)
-            return super().__getattribute__(name)
+            def __getattribute__(self, name):
+                if name == "is_connected":
+                    raise AttributeError(name)
+                return super().__getattribute__(name)
 
-    check(pt._probe_connected(SilentClient(history)) is None,
-          "у клиента без метода ответ «не знаю» (None), а не False")
+        check(pt._probe_connected(SilentClient(history)) is None,
+              "у клиента без метода ответ «не знаю» (None), а не False")
 
-    class RaisingProbe(StubClient):
-        def is_connected(self):
-            raise RuntimeError("зонд сломан")
+        class RaisingProbe(StubClient):
+            def is_connected(self):
+                raise RuntimeError("зонд сломан")
 
-    check(pt._probe_connected(RaisingProbe(history)) is None,
-          "сломанный зонд тоже даёт «не знаю», а не False")
+        check(pt._probe_connected(RaisingProbe(history)) is None,
+              "сломанный зонд тоже даёт «не знаю», а не False")
 
-    # Такой клиент обязан спокойно отработать канал целиком.
-    reports: list[dict] = []
-    state = pt.RunState()
-    res = await pt.process_channel(
-        SilentClient(history), {"handle": "@silent"}, "blogger",
-        post_limit=500, comment_limit=1000,
-        semaphore=asyncio.Semaphore(1), reports=reports, state=state,
-    )
-    check(res is not None, "канал без is_connected() собрался нормально")
-    check(reports[-1]["stop_reason"] == "reached_start",
-          f"stop_reason={reports[-1]['stop_reason']} — выдуманного обрыва нет")
-    check(not state.aborted, "прогон НЕ объявлен аварийным на пустом месте")
+        # Такой клиент обязан спокойно отработать канал целиком.
+        reports: list[dict] = []
+        state = pt.RunState()
+        res = await pt.process_channel(
+            SilentClient(history), {"handle": "@silent"}, "blogger",
+            post_limit=500, comment_limit=1000,
+            semaphore=asyncio.Semaphore(1), reports=reports, state=state,
+        )
+        check(res is not None, "канал без is_connected() собрался нормально")
+        check(reports[-1]["stop_reason"] == "reached_start",
+              f"stop_reason={reports[-1]['stop_reason']} — выдуманного обрыва нет")
+        check(not state.aborted, "прогон НЕ объявлен аварийным на пустом месте")
 
-    # А прикладная ошибка канала по-прежнему остаётся ошибкой канала.
-    class Breaking(StubClient):
-        def iter_messages(self, *a, **kw):
-            async def g():
-                raise RuntimeError("ChannelPrivateError-подобный сбой")
-                yield  # pragma: no cover
-            return g()
+        # А прикладная ошибка канала по-прежнему остаётся ошибкой канала.
+        class Breaking(StubClient):
+            def iter_messages(self, *a, **kw):
+                async def g():
+                    raise RuntimeError("ChannelPrivateError-подобный сбой")
+                    yield  # pragma: no cover
+                return g()
 
-    reports2: list[dict] = []
-    state2 = pt.RunState()
-    await pt.process_channel(
-        Breaking(history), {"handle": "@breaks"}, "blogger",
-        post_limit=500, comment_limit=1000,
-        semaphore=asyncio.Semaphore(1), reports=reports2, state=state2,
-    )
-    check(reports2[-1]["stop_reason"] == "error: RuntimeError",
-          f"прикладная ошибка осталась ошибкой канала: {reports2[-1]['stop_reason']}")
-    check(reports2[-1]["error"] is not None, "у неё заполнено поле error")
-    check(not state2.aborted, "прикладная ошибка НЕ прерывает весь прогон")
+        reports2: list[dict] = []
+        state2 = pt.RunState()
+        await pt.process_channel(
+            Breaking(history), {"handle": "@breaks"}, "blogger",
+            post_limit=500, comment_limit=1000,
+            semaphore=asyncio.Semaphore(1), reports=reports2, state=state2,
+        )
+        check(reports2[-1]["stop_reason"] == "error: RuntimeError",
+              f"прикладная ошибка осталась ошибкой канала: {reports2[-1]['stop_reason']}")
+        check(reports2[-1]["error"] is not None, "у неё заполнено поле error")
+        check(not state2.aborted, "прикладная ошибка НЕ прерывает весь прогон")
 
 
 # R6. Сводка различает три исхода и говорит, что нужно повторить
@@ -503,34 +483,81 @@ def r6_summary_distinguishes_outcomes() -> None:
     check("ЧТО ДОЛЖЕН ПОКРЫТЬ" not in logs2, "план повтора на чистом прогоне не печатается")
 
 
-async def main() -> None:
-    _setup()
-    print("=" * 78)
-    print("НАХОДКА 38: УСТОЙЧИВОСТЬ К РАЗРЫВУ СВЯЗИ И ЗАВИСАНИЮ (сети нет)")
-    print("=" * 78)
-    await r1_reconnect_and_resume()
-    await r2_bounded_reconnect_then_abort()
-    await r3_cascade_is_classified()
-    await r4_watchdog_fires_on_stall()
-    await r5_legitimate_pauses_do_not_trip_watchdog()
-    await r7_unknown_is_not_disconnected()
-    r6_summary_distinguishes_outcomes()
+async def main(out_dir: Path | None = None) -> None:
+    """Прогнать R1-R7 с артефактами в out_dir (None -> новый временный каталог)."""
+    global OUT_DIR
+    previous_out_dir = OUT_DIR
+    try:
+        OUT_DIR = (
+            Path(out_dir) if out_dir is not None
+            else Path(tempfile.mkdtemp(prefix="connection_resilience_"))
+        )
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
+        CAPTURED.clear()
+        FAILURES.clear()
+        sink = logger.add(
+            lambda m: CAPTURED.append((m.record["level"].name, m.record["message"])),
+            level="DEBUG",
+        )
+        try:
+            with (
+                mock.patch.multiple(
+                    cfg,
+                    COLLECTION_START=WIN_START,
+                    COLLECTION_END=WIN_END,
+                    # Ускоряем паузы: проверяем логику ограничения, а не реальные секунды.
+                    # Кідірістерді жылдамдатамыз: логиканы тексереміз, нақты секундтарды емес.
+                    RECONNECT_BACKOFF_BASE_SECONDS=0.001,
+                    RECONNECT_MAX_TOTAL_SECONDS=30.0,
+                    RECONNECT_MAX_ATTEMPTS=5,
+                    # Запасной каталог на весь прогон: случай, забывший свой патч,
+                    # не дотянется до настоящего data/raw/telegram. R3/R4/R7 кладут
+                    TELEGRAM_OUT_DIR=OUT_DIR / "telegram",
+                ),
+                mock.patch.object(pt, "Message", StubMessage),
+            ):
+                print("=" * 78)
+                print("НАХОДКА 38: УСТОЙЧИВОСТЬ К РАЗРЫВУ СВЯЗИ И ЗАВИСАНИЮ (сети нет)")
+                print("=" * 78)
+                await r1_reconnect_and_resume()
+                await r2_bounded_reconnect_then_abort()
+                await r3_cascade_is_classified()
+                await r4_watchdog_fires_on_stall()
+                await r5_legitimate_pauses_do_not_trip_watchdog()
+                await r7_unknown_is_not_disconnected()
+                r6_summary_distinguishes_outcomes()
 
-    print("\n" + "=" * 78)
-    if FAILURES:
-        print(f"ПРОВАЛЕНО ПРОВЕРОК: {len(FAILURES)}")
-        for f in FAILURES:
-            print(f"  ✗ {f}")
-        print("=" * 78)
-        sys.exit(1)
-    print("ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")
-    print("=" * 78)
+            print("\n" + "=" * 78)
+            if FAILURES:
+                for f in FAILURES:
+                    print(f"  ✗ {f}")
+                print("=" * 78)
+                raise AssertionError(f"ПРОВАЛЕНО ПРОВЕРОК: {len(FAILURES)}")
+            print("ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")
+            print("=" * 78)
+        finally:
+            logger.remove(sink)
+    finally:
+        OUT_DIR = previous_out_dir
 
 
-def test_connection_resilience() -> None:
-    """Точка входа для pytest."""
-    asyncio.run(main())
+def test_connection_resilience(tmp_path: Path) -> None:
+    """Точка входа для pytest: артефакты - в tmp_path. / pytest үшін кіру нүктесі."""
+    asyncio.run(main(tmp_path))
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    # Windows-консоль по умолчанию cp1251 -> кириллица падает на print.
+    # Windows консолі әдепкіде cp1251 -> UTF-8-ке мәжбүрлеп ауыстырамыз.
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    # Процесс принадлежит скрипту: консоль тихая, логи - только в перехват main().
+    logger.remove()
+    try:
+        asyncio.run(main(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None))
+    except AssertionError as exc:
+        print(exc)
+        sys.exit(1)
