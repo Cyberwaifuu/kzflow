@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import hashlib
+import json
 import shutil
 import sys
 import tempfile
@@ -310,6 +312,87 @@ def d3_input_and_no_globals() -> None:
           "после прогона модульные константы не изменились")
 
 
+# Доля mixed, output_file отчёта, окно по местному дню
+MIXED_CAP_SPEC = 0.20   # спецификация автора: mixed - не больше 20 % квоты актёра
+
+
+def synthetic_corpus(path: Path, per_cell: int = 60) -> Path:
+    """Корпус, где mixed в изобилии у каждого актёра (как в v4). / mixed көп корпус."""
+    rows, n = [], 0
+    for actor in ("mass", "blogger", "government"):
+        for lang in ("ru", "kz", "mixed"):
+            for i in range(per_cell):
+                n += 1
+                rows.append({
+                    "doc_id": f"doc_{n}", "date": f"2026-03-{1 + i % 28:02d}T10:00:00+00:00",
+                    "text": " ".join(["инфляция"] * 12), "word_count": 12, "char_length": 107,
+                    "actor_type": actor, "language": lang, "is_codeswitched": lang == "mixed",
+                    "channel_or_portal": f"@{actor}_{i % 10}",
+                })
+    pd.DataFrame(rows).to_parquet(path, index=False)
+    return path
+
+
+def s1_mixed_is_capped() -> None:
+    print()
+    print("S1. mixed ограничен долей квоты, а не берётся целиком (строка 5)")
+    cap = int(MIXED_CAP_SPEC * 275)
+    take = bas.allocate_language_targets(275, {"mixed": 396, "kz": 3037, "ru": 31505})
+    check(take["mixed"] <= cap, f"квота mass 275, mixed в наличии 396: взято {take['mixed']} (≤ {cap})")
+    check(sum(take.values()) == 275, f"квота заполнена целиком: {sum(take.values())}")
+    scarce = bas.allocate_language_targets(275, {"mixed": 10, "kz": 3037, "ru": 31505})
+    check(scarce["mixed"] == 10, f"редкий mixed (10) по-прежнему берётся весь: {scarce['mixed']}")
+    check(sum(bas.allocate_language_targets(0, {}).values()) == 0, "квота 0 — пустой набор")
+
+    d = case_dir("s1")
+    elig, _ = bas.load_eligible(synthetic_corpus(d / "corpus.parquet"))
+    sample, meta = bas.build_sample(elig, 100, 42)
+    for actor, quota in meta["actor_quotas"].items():
+        got = int(((sample["actor_type"] == actor) & (sample["language"] == "mixed")).sum())
+        limit = int(MIXED_CAP_SPEC * quota)
+        check(got <= limit, f"выборка 100: {actor} — mixed {got} из квоты {quota} (≤ {limit})")
+    check(len(sample) == 100, f"размер выборки сохранён: {len(sample)}")
+
+
+def s2_report_names_real_output() -> None:
+    print()
+    print("S2. Отчёт называет настоящий --output, а не золотой набор (строка 6)")
+    d = case_dir("s2")
+    corpus = synthetic_corpus(d / "corpus.parquet")
+    out = d / "wave2.parquet"
+    gold_sha = hashlib.sha256(bas.DEFAULT_OUT_PARQUET.read_bytes()).hexdigest()
+    bas.run(target_size=100, seed=42, output=out, input_path=corpus)
+    report_path = bas.derive_report_path(out)
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    check(report["output_file"] == str(out), f"output_file = {report['output_file']}")
+    check(report["output_file"] != str(bas.DEFAULT_OUT_PARQUET), "в отчёте не путь золотого набора")
+    check(hashlib.sha256(bas.DEFAULT_OUT_PARQUET.read_bytes()).hexdigest() == gold_sha,
+          "золотой набор не тронут")
+
+
+def s3_window_by_local_day() -> None:
+    print()
+    print("S3. Окно сэмплера — по календарному дню Астаны, как в сборке корпуса (строка 33)")
+    d = case_dir("s3")
+    dates = {
+        "in_start": "2025-11-30T19:30:00+00:00",   # 01.12 00:30 Астаны - В окне
+        "out_start": "2025-11-30T18:30:00+00:00",  # 30.11 23:30 Астаны - вне
+        "in_end": "2026-08-31T18:00:00+00:00",     # 31.08 23:00 Астаны - в окне
+        "out_end": "2026-08-31T20:00:00+00:00",    # 01.09 01:00 Астаны - вне
+        "bad_date": "не дата",
+    }
+    rows = [{"doc_id": k, "date": v, "text": " ".join(["тенге"] * 12), "word_count": 12,
+             "char_length": 71, "actor_type": "mass", "language": "ru", "is_codeswitched": False,
+             "channel_or_portal": "@x"} for k, v in dates.items()]
+    src = d / "edges.parquet"
+    pd.DataFrame(rows).to_parquet(src, index=False)
+    elig, diag = bas.load_eligible(src)
+    got = set(elig["doc_id"])
+    check(got == {"in_start", "in_end"}, f"в окне ровно два края по местному дню: {sorted(got)}")
+    check(diag["dropped_out_of_window"] == 3,
+          f"вне окна 3 (два края и непарсимая дата): {diag['dropped_out_of_window']}")
+
+
 def main(out_dir: Path | None = None) -> None:
     """Все случаи в out_dir (None - новый временный каталог). Состояние процесса"""
     global OUT_DIR
@@ -330,6 +413,9 @@ def main(out_dir: Path | None = None) -> None:
         d2_sampler_refuses_to_clobber_labels()
         d2b_backup_before_write()
         d3_input_and_no_globals()
+        s1_mixed_is_capped()
+        s2_report_names_real_output()
+        s3_window_by_local_day()
 
         print("\n" + "=" * 78)
         if FAILURES:

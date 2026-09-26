@@ -12,6 +12,7 @@ if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 
 import pandas as pd  # noqa: E402
+import pyarrow as pa  # noqa: E402
 import pyarrow.parquet as pq  # noqa: E402
 from loguru import logger  # noqa: E402
 
@@ -201,6 +202,50 @@ def e7_incompatible_prior_falls_back() -> None:
           "о невозможности сохранить прежнюю схему сказано WARNING")
 
 
+# Схема колонок разметки золотого набора,
+GOLD_LABEL_TYPES = {
+    "label_sentiment": "int64", "label_topic": "large_string",
+    "label_actor_confirmed": "large_string", "labeled_by": "large_string",
+    "labeled_at": "large_string", "label_confidence": "int64", "notes": "large_string",
+}
+
+
+def e8_new_file_gets_gold_label_schema() -> None:
+    print()
+    print("E8. Новый файл разметки (метки типа null) после первой метки = схема золотого набора")
+    path = case_dir("e8") / "wave2.parquet"
+    make_file(path, labeled=False)
+    before = dict(schema_of(path))
+    labeling_session(path, row=0, sentiment=1)
+    after = dict(schema_of(path))
+    got = {c: after[c] for c in GOLD_LABEL_TYPES}
+    check(got == GOLD_LABEL_TYPES, f"типы колонок разметки = золотой набор: {got}")
+    others = {c: t for c, t in after.items() if c not in GOLD_LABEL_TYPES}
+    check(others == {c: t for c, t in before.items() if c not in GOLD_LABEL_TYPES},
+          "остальные колонки — побайтно прежние типы")
+    check(int(pd.read_parquet(path).loc[0, "label_sentiment"]) == 1, "метка записана")
+
+    fresh = case_dir("e8b") / "brand_new.parquet"
+    ah.atomic_save(pd.DataFrame([{"doc_id": "a", **{c: None for c in GOLD_LABEL_TYPES}}]), fresh)
+    got_new = {c: dict(schema_of(fresh))[c] for c in GOLD_LABEL_TYPES}
+    check(got_new == GOLD_LABEL_TYPES, f"файла не было — всё равно схема золотого набора: {got_new}")
+
+
+def e9_existing_nonnull_types_untouched() -> None:
+    print()
+    print("E9. Контроль: уже записанный тип (напр. string у recall-выборки) не переписывается")
+    path = case_dir("e9") / "recall_like.parquet"
+    make_file(path, labeled=True)
+    table = pq.read_table(path)
+    text_labels = [c for c, t in GOLD_LABEL_TYPES.items() if t == "large_string"]
+    schema = pa.schema([pa.field(f.name, pa.string()) if f.name in text_labels else f
+                        for f in table.schema])
+    pq.write_table(table.cast(schema), path)
+    before = schema_of(path)
+    labeling_session(path, row=1, sentiment=-1)
+    check(schema_of(path) == before, "схема файла со string-метками не изменилась")
+
+
 def main(out_dir: Path | None = None) -> None:
     """Все случаи - в out_dir (None - новый каталог mkdtemp). Провал - AssertionError."""
     global OUT_DIR
@@ -220,6 +265,8 @@ def main(out_dir: Path | None = None) -> None:
         e5_null_typed_prior()
         e6_no_prior_file()
         e7_incompatible_prior_falls_back()
+        e8_new_file_gets_gold_label_schema()
+        e9_existing_nonnull_types_untouched()
 
         print("\n" + "=" * 78)
         if FAILURES:

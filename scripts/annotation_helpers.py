@@ -70,6 +70,16 @@ LABEL_COLS: list[str] = [
     "notes",
 ]
 
+LABEL_ARROW_TYPES: dict[str, pa.DataType] = {
+    "label_sentiment": pa.int64(),
+    "label_topic": pa.large_string(),
+    "label_actor_confirmed": pa.large_string(),
+    "labeled_by": pa.large_string(),
+    "labeled_at": pa.large_string(),
+    "label_confidence": pa.int64(),
+    "notes": pa.large_string(),
+}
+
 DEFAULT_ANNOTATOR: str = "sabina"
 
 
@@ -176,22 +186,24 @@ def _frame_for_disk(df: pd.DataFrame) -> pd.DataFrame:
 
 def _pinned_schema(out: pd.DataFrame, path: Path) -> "pa.Schema | None":
     """Схема Arrow прежнего файла для тех же колонок; новые колонки - по выводу."""
-    if not path.exists():
-        return None
-    try:
-        prev = pq.read_schema(path)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(
-            "Не прочитал схему {}: {}. Пишу с выводом типов. / Схема оқылмады.",
-            path.name, exc,
-        )
-        return None
+    prev = None
+    if path.exists():
+        try:
+            prev = pq.read_schema(path)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Не прочитал схему {}: {}. Пишу с выводом типов. / Схема оқылмады.",
+                path.name, exc,
+            )
+            return None
 
     inferred = pa.Schema.from_pandas(out, preserve_index=False)
     fields = []
     for name in out.columns:
-        if name in prev.names and not pa.types.is_null(prev.field(name).type):
+        if prev is not None and name in prev.names and not pa.types.is_null(prev.field(name).type):
             fields.append(prev.field(name).with_nullable(True))
+        elif name in LABEL_ARROW_TYPES:
+            fields.append(pa.field(name, LABEL_ARROW_TYPES[name], nullable=True))
         else:
             fields.append(inferred.field(name).with_nullable(True))
     return pa.schema(fields)

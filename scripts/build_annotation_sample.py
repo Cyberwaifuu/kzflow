@@ -51,7 +51,8 @@ ACTOR_SHARES: dict[str, float] = {
 # Целевая минимальная доля kz внутри страты actor_type (upsampling редкого kz).
 # actor_type ішіндегі kz үшін мақсатты ең аз үлес.
 KZ_MIN_SHARE: float = 0.25
-# Языки, образующие именованные страты (mixed берём все; ru/kz по квотам).
+MIXED_MAX_SHARE: float = 0.20
+# Языки, образующие именованные страты (mixed - до MIXED_MAX_SHARE; ru/kz по квотам).
 # "other" - не страта, только резерв для добора квоты actor_type в крайнем случае.
 STRATUM_LANGS: tuple[str, ...] = ("mixed", "kz", "ru")
 # Приоритет языков при доборе дефицита внутри actor-группы (kz первичен - upsampling).
@@ -94,7 +95,9 @@ def load_eligible(in_path: Path) -> tuple[pd.DataFrame, dict]:
     # Күн -> диверсификация үшін; талдау терезесі бойынша сүзу.
     dt = pd.to_datetime(df["date"], utc=True, errors="coerce")
     df = df.assign(day=dt.dt.date.astype("string"))
-    in_window = (dt >= cfg.ANALYSIS_START) & (dt <= cfg.ANALYSIS_END)
+    a_start, a_end = cfg.analysis_local_day_bounds()
+    local_day = dt.map(lambda t: cfg.local_day(t) if pd.notna(t) else "")
+    in_window = (local_day >= a_start) & (local_day <= a_end)
 
     n_urls = df["text"].fillna("").map(count_urls)
     non_empty = df["text"].fillna("").str.strip() != ""
@@ -135,7 +138,8 @@ def allocate_actor_quotas(n: int) -> dict[str, int]:
 def allocate_language_targets(quota: int, avail: dict[str, int]) -> dict[str, int]:
     """Раскладывает квоту actor_type по языкам ru/kz/mixed под доступность."""
     take: dict[str, int] = {}
-    take["mixed"] = min(avail.get("mixed", 0), quota)        # берём все mixed
+    mixed_cap = math.floor(MIXED_MAX_SHARE * quota)
+    take["mixed"] = min(avail.get("mixed", 0), mixed_cap)    # весь mixed, но <= потолка
     rem = quota - take["mixed"]
     kz_target = round(KZ_MIN_SHARE * quota)
     take["kz"] = min(avail.get("kz", 0), kz_target, rem)     # kz >= 25 %, если есть
@@ -328,7 +332,7 @@ def stats_block(series: pd.Series) -> dict:
 
 
 def build_report(sample: pd.DataFrame, meta: dict, diag: dict, elig: pd.DataFrame,
-                 in_path: Path, target_size: int, seed: int) -> dict:
+                 in_path: Path, target_size: int, seed: int, *, output: Path) -> dict:
     """Собирает sampling_report.json и печатает sanity-checks в консоль."""
     n = len(sample)
     actor_actual = sample["actor_type"].value_counts().to_dict()
@@ -358,7 +362,7 @@ def build_report(sample: pd.DataFrame, meta: dict, diag: dict, elig: pd.DataFram
 
     report = {
         "input_file": str(in_path),
-        "output_file": str(OUT_PARQUET),
+        "output_file": str(output),   # настоящий --output
         "target_size": int(target_size),
         "seed": int(seed),
         "total_selected": int(n),
@@ -370,7 +374,9 @@ def build_report(sample: pd.DataFrame, meta: dict, diag: dict, elig: pd.DataFram
         },
         "actor_distribution": actor_cmp,
         "language_distribution": {
-            "concept": "mixed=все доступные (upsampling); kz≥25% страты; ru=остаток",
+            "concept": "mixed=все доступные, но ≤ mixed_max_share квоты (upsampling); "
+                       "kz≥25% страты; ru=остаток",
+            "mixed_max_share": MIXED_MAX_SHARE,
             "actual": {k: int(v) for k, v in lang_actual.items()},
         },
         "mixed_codeswitch": {
@@ -532,7 +538,7 @@ def run(
     sample.to_parquet(output, index=False)
     logger.info("Выборка сохранена: {} ({} строк)", output, len(sample))
 
-    report = build_report(sample, meta, diag, elig, input_path, target_size, seed)
+    report = build_report(sample, meta, diag, elig, input_path, target_size, seed, output=output)
     import json
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     logger.info("Отчёт сохранён: {}", report_path)
