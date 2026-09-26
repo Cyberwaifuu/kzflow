@@ -169,6 +169,33 @@ def _run_cases() -> None:
         "JSON: any_truncation=True",
     )
 
+    # R5
+    # Обход дошёл до начала окна, но save_records упал.
+    print()
+    print("R5. Дошли до начала окна, но сохранение упало")
+    lost = mk("@lost", "reached_start")
+    lost["error"] = "RuntimeError: СВЕРКА СТРОК НЕ СОШЛАСЬ"
+    r5_path = case_dir("r5") / "r5.json"
+    mark = len(CAPTURED)
+    pt.summarize_truncation([mk("@ok", "reached_start"), lost], out_path=r5_path)
+    show(mark)
+    r5 = json.loads(r5_path.read_text(encoding="utf-8"))
+    check(
+        not any(lvl == "SUCCESS" and "УСЕЧЕНИЯ НЕТ" in m for lvl, m in CAPTURED[mark:]),
+        "НЕТ «УСЕЧЕНИЯ НЕТ», когда данные канала не сохранены",
+    )
+    check(
+        any(lvl == "WARNING" and "КАНАЛЫ С ОШИБКОЙ" in m for lvl, m in CAPTURED[mark:])
+        and any(lvl == "WARNING" and "@lost" in m for lvl, m in CAPTURED[mark:]),
+        "WARNING «КАНАЛЫ С ОШИБКОЙ» называет @lost",
+    )
+    check(r5["all_channels_reached_window_start"] is False,
+          "JSON: all_channels_reached_window_start=False")
+    check(r5["resume_needed_handles"] == ["@lost"],
+          f"JSON: повторить нужно ровно @lost ({r5['resume_needed_handles']})")
+    check(r5["channels_failed"] == 1 and r5["channels_reached_window_start"] == 2,
+          "JSON: 1 канал с ошибкой; обход дошёл до начала окна у обоих")
+
     print("\n" + "=" * 78)
     if FAILURES:
         for f in FAILURES:

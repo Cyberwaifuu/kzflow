@@ -315,6 +315,49 @@ async def ensure_connected(
     return False
 
 
+async def recover_after_connection_error(
+    client: TelegramClient,
+    state: RunState,
+    exc: BaseException,
+    *,
+    consecutive: int,
+    where: str,
+    handle: str,
+) -> bool:
+    """
+    Ошибка связи посреди обхода: True - можно повторить с того же offset_id,
+    False - прогон объявлен аварийным (вызывающий поднимает RunAbortedError).
+    """
+    if consecutive > cfg.RECONNECT_MAX_ATTEMPTS:
+        logger.error(
+            f"{where}: {consecutive} ошибок связи подряд ({consecutive - 1} повторов) без "
+            f"единого полученного "
+            f"сообщения ({type(exc).__name__}: {exc}); лимит исчерпан. / "
+            f"Жаңа хабарламасыз қатарынан байланыс қателері — шек таусылды."
+        )
+        state.request_abort(
+            kind="connection",
+            reason=(
+                f"связь с Telegram не работает на {where}: {consecutive} ошибок "
+                f"подряд без единого полученного сообщения, не восстановлена"
+            ),
+            where=where,
+            handle=handle,
+        )
+        return False
+    if not await ensure_connected(client, state, where=where, handle=handle):
+        return False
+    pause = cfg.RECONNECT_BACKOFF_BASE_SECONDS * (2 ** (consecutive - 1))
+    logger.warning(
+        f"{where}: ошибка связи {consecutive}/{cfg.RECONNECT_MAX_ATTEMPTS} подряд без новых "
+        f"сообщений ({type(exc).__name__}: {exc}); повтор с того же места через {pause:.0f} с. / "
+        f"Байланыс қатесі — {pause:.0f} с кейін сол жерден қайталаймын."
+    )
+    state.defer(pause)   # законная пауза: сторож её не считает зависанием
+    await asyncio.sleep(pause)
+    return True
+
+
 def mark_never_attempted(report: dict[str, Any], state: RunState) -> None:
     """Пометить канал, который из-за аварии прогона так и не начался."""
     report["stop_reason"] = state.never_attempted_reason()
@@ -681,6 +724,7 @@ async def fetch_channel_posts(
     oldest_seen: datetime | None = None
 
     with tqdm(total=limit, desc=f"📥 {handle} posts", unit="post", leave=False) as pbar:
+        conn_errors = 0        # ошибки связи подряд без полученного сообщения
         while remaining > 0 and not reached_start:
             try:
                 # offset_date=END -> API сразу отдаёт сообщения не новее конца окна.
@@ -691,6 +735,7 @@ async def fetch_channel_posts(
                     offset_id=offset_id,
                 ):
                     offset_id = msg.id          # запоминаем для резюме после FloodWait
+                    conn_errors = 0             # прогресс есть - счётчик ошибок связи с нуля
                     report["messages_walked"] += 1
                     state.mark_progress()       # сторожевой таймер: прогон жив
 
@@ -734,7 +779,11 @@ async def fetch_channel_posts(
             except Exception as exc:
                 if not is_connection_error(exc):
                     raise
-                if not await ensure_connected(client, state, where=f"{handle} (посты)", handle=handle):
+                conn_errors += 1
+                if not await recover_after_connection_error(
+                    client, state, exc, consecutive=conn_errors,
+                    where=f"{handle} (посты)", handle=handle,
+                ):
                     raise RunAbortedError(
                         f"{handle}: связь потеряна на обходе постов и не восстановлена "
                         f"({type(exc).__name__}: {exc})"
@@ -787,6 +836,7 @@ async def fetch_post_comments(
     skipped_no_text = 0
     skipped_out_of_window = 0
 
+    conn_errors = 0    # ошибки связи подряд без полученного сообщения
     while remaining > 0:
         try:
             # limit=None: бюджет считаем сами (см. docstring) - иначе пропущенные
@@ -797,6 +847,7 @@ async def fetch_post_comments(
                 offset_id=offset_id,
             ):
                 offset_id = reply.id
+                conn_errors = 0     # прогресс есть - счётчик ошибок связи с нуля
                 walked += 1
                 state.mark_progress()   # сторожевой таймер: прогон жив
 
@@ -826,7 +877,11 @@ async def fetch_post_comments(
         except Exception as exc:
             # Обрыв связи обрабатываем отдельно и до общего случая.
             if is_connection_error(exc):
-                if not await ensure_connected(client, state, where=f"{handle}#{post_id} (комменты)", handle=handle):
+                conn_errors += 1
+                if not await recover_after_connection_error(
+                    client, state, exc, consecutive=conn_errors,
+                    where=f"{handle}#{post_id} (комменты)", handle=handle,
+                ):
                     raise RunAbortedError(
                         f"{handle}#{post_id}: связь потеряна на обходе ветки и не "
                         f"восстановлена ({type(exc).__name__}: {exc})"
@@ -1251,6 +1306,11 @@ def _json_default(value: Any) -> str:
     return str(value)
 
 
+def window_covered(report: dict[str, Any]) -> bool:
+    """Покрыто ли окно этим каналом: обход дошёл до начала окна И данные сохранены."""
+    return report["stop_reason"] == "reached_start" and not report.get("error")
+
+
 def summarize_truncation(
     reports: list[dict[str, Any]],
     *,
@@ -1273,7 +1333,7 @@ def summarize_truncation(
     aborted_mid_walk = [r for r in reports if r["stop_reason"] in ABORTED_REASONS]
     reached = [r for r in reports if r["stop_reason"] == "reached_start"]
     # Полноту доказывает только reached_start. Всё остальное - лимит, конец истории
-    incomplete = [r for r in reports if r["stop_reason"] != "reached_start"]
+    incomplete = [r for r in reports if not window_covered(r)]
 
     logger.info("=" * 78)
     logger.info(
@@ -1290,9 +1350,10 @@ def summarize_truncation(
     else:
         if incomplete:
             logger.warning(
-                f"ПОЛНОТА НЕ ПОДТВЕРЖДЕНА: {len(incomplete)} из {len(reports)} каналов не дошли "
-                f"до начала окна {cfg.COLLECTION_START:%Y-%m-%d}. / ТОЛЫҚТЫҒЫ РАСТАЛМАДЫ: "
-                f"{len(reports)} арнаның {len(incomplete)}-і терезе басына жеткен жоқ."
+                f"ПОЛНОТА НЕ ПОДТВЕРЖДЕНА: {len(incomplete)} из {len(reports)} каналов не покрыли "
+                f"окно: не дошли до его начала {cfg.COLLECTION_START:%Y-%m-%d} или данные не "
+                f"сохранены. / ТОЛЫҚТЫҒЫ РАСТАЛМАДЫ: {len(reports)} арнаның {len(incomplete)}-і "
+                f"терезені жаппады (басына жетпеді немесе деректер сақталмады)."
             )
         if truncated:
             logger.warning(
@@ -1409,15 +1470,16 @@ def summarize_truncation(
         "channels_never_attempted": len(never_attempted),
         "channels_aborted_mid_walk": len(aborted_mid_walk),
         "channels_reached_window_start": len(reached),
-        "channels_not_reaching_window_start": len(incomplete),
-        "resume_needed_handles": [
-            r["handle"] for r in reports if r["stop_reason"] != "reached_start"
-        ],
+        "channels_not_reaching_window_start": len(reports) - len(reached),
+        # Окно не покрыто: обход не дошёл до начала или данные не сохранены.
+        # Терезе жабылмаған: басына жетпеді немесе деректер сақталмады.
+        "channels_window_not_covered": len(incomplete),
+        "resume_needed_handles": [r["handle"] for r in incomplete],
         "any_truncation": bool(truncated or comment_capped),
         # Прогон дошёл до конца сам или был аварийно остановлен.
         # Прогон өз аяғына жетті ме, әлде авариялық тоқтатылды ма.
         "run_aborted": bool(never_attempted or aborted_mid_walk),
-        # Полнота окна подтверждается только тем, что каждый канал дошёл до его начала.
+        # Полнота окна подтверждается только тем, что каждый канал дошёл до его начала и сохранён.
         # Терезенің толықтығын әр арнаның басына жетуі ғана растайды.
         "all_channels_reached_window_start": not incomplete,
         "channels": reports,

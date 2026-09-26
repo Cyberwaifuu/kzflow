@@ -120,6 +120,42 @@ class StubClient:
 
         return _gen()
 
+class RetryBudgetBlown(Exception):
+    """Стоп-кран стаба: код повторяет запрос дольше любого разумного бюджета."""
+
+
+class LyingClient(StubClient):
+    """
+    Клиент считает себя подключённым, но каждый запрос падает ошибкой связи
+Клиент өзін қосылған санайды, бірақ әр сұрау құлайды.
+    """
+
+    def __init__(self, messages, *, progress_between: bool = False, hard_stop: int = 50) -> None:
+        super().__init__(messages)
+        self.progress_between = progress_between
+        self.hard_stop = hard_stop
+        self.iter_calls = 0
+
+    def iter_messages(self, handle, *, limit=None, offset_date=None, offset_id=0, reply_to=None):
+        outer = self
+        outer.iter_calls += 1
+        if outer.iter_calls > outer.hard_stop:
+            raise RetryBudgetBlown(f"{outer.iter_calls} запросов подряд")
+
+        async def _gen():
+            if outer.progress_between:
+                fresh = [m for m in outer.messages
+                         if not (offset_id and m.id >= offset_id)
+                         and not (offset_date is not None and m.date > offset_date)]
+                if not fresh:
+                    return                       # история кончилась - обычный конец
+                outer.served_total += 1
+                outer.served_ids.append(fresh[0].id)
+                yield fresh[0]
+            raise ConnectionError("Connection to Telegram failed 5 time(s)")
+
+        return _gen()
+
 
 def check(cond: bool, label: str) -> None:
     if not cond:
@@ -483,6 +519,54 @@ def r6_summary_distinguishes_outcomes() -> None:
     check("ЧТО ДОЛЖЕН ПОКРЫТЬ" not in logs2, "план повтора на чистом прогоне не печатается")
 
 
+# R8. Клиент «подключён», но каждый запрос - ошибка связи: повтор ограничен
+async def r8_connected_client_errors_are_bounded() -> None:
+    print()
+    print("R8. Клиент считает себя подключённым, запросы падают: повтор ограничен и виден")
+    budget = cfg.RECONNECT_MAX_ATTEMPTS
+    history = daily(WIN_START + timedelta(days=10), WIN_START - timedelta(days=3))
+
+    for walk in ("посты", "комменты"):
+        client = LyingClient(history)
+        rep = pt.new_walk_report("@liar", "blogger", post_limit=500, comment_limit=100)
+        state = pt.RunState()
+        m = mark()
+        outcome = None
+        try:
+            if walk == "посты":
+                await pt.fetch_channel_posts(client, "@liar", "blogger", limit=500,
+                                             skip_ids=set(), report=rep, state=state)
+            else:
+                await pt.fetch_post_comments(client, "@liar", 1, limit=100, salt="s",
+                                             skip_ids=set(), report=rep, state=state)
+        except Exception as exc:  # noqa: BLE001 - исход проверяется ниже
+            outcome = exc
+        check(isinstance(outcome, pt.RunAbortedError),
+              f"{walk}: поднят RunAbortedError ({type(outcome).__name__})")
+        check(client.iter_calls == budget + 1,
+              f"{walk}: запросов {budget + 1} = 1 + {budget} повторов (было {client.iter_calls})")
+        check(state.aborted and state.abort_kind == "connection",
+              f"{walk}: объявлена авария прогона вида connection ({state.abort_kind})")
+        retries = [t for lvl, t in since(m) if lvl == "WARNING" and "подряд без новых сообщений" in t]
+        check(len(retries) == budget, f"{walk}: каждый повтор виден в WARNING ({len(retries)} из {budget})")
+
+    # Контроль: ошибка после каждого полученного сообщения - прогресс есть, обход
+    # обязан дойти до конца, счётчик сбрасывается на каждом сообщении.
+    client = LyingClient(history, progress_between=True)
+    rep = pt.new_walk_report("@flaky", "blogger", post_limit=500, comment_limit=100)
+    state = pt.RunState()
+    outcome = None
+    try:
+        await pt.fetch_channel_posts(client, "@flaky", "blogger", limit=500,
+                                     skip_ids=set(), report=rep, state=state)
+    except Exception as exc:  # noqa: BLE001
+        outcome = exc
+    check(outcome is None and not state.aborted,
+          f"контроль: обход с прогрессом не оборван ({type(outcome).__name__ if outcome else None})")
+    check(rep["stop_reason"] == "reached_start" and client.served_total > budget + 1,
+          f"контроль: дошли до начала окна через {client.served_total} ошибок подряд-с-прогрессом")
+
+
 async def main(out_dir: Path | None = None) -> None:
     """Прогнать R1-R7 с артефактами в out_dir (None -> новый временный каталог)."""
     global OUT_DIR
@@ -525,6 +609,7 @@ async def main(out_dir: Path | None = None) -> None:
                 await r4_watchdog_fires_on_stall()
                 await r5_legitimate_pauses_do_not_trip_watchdog()
                 await r7_unknown_is_not_disconnected()
+                await r8_connected_client_errors_are_bounded()
                 r6_summary_distinguishes_outcomes()
 
             print("\n" + "=" * 78)
