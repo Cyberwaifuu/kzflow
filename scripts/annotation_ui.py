@@ -485,7 +485,11 @@ def render_document() -> None:
         # Прокручиваемый контейнер фиксированной высоты - длинные тексты (до
         # ~280 слов) не обрезаются, а пролистываются.
         with st.container(height=320, border=True):
-            st.markdown(str(row["text"]).replace("\n", "  \n"))
+            # Дословно: через st.markdown «$100 ... $200» становилось формулой, «***» -
+            st.html(
+                '<div style="white-space: pre-wrap; overflow-wrap: anywhere;">'
+                + html.escape(str(row["text"])) + "</div>"
+            )
 
     # --- Правая колонка: разметка ---
     with right:
