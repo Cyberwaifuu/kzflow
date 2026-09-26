@@ -254,7 +254,7 @@ def d2b_backup_before_write() -> None:
     with mock.patch.multiple(
         bas,
         make_session_backup=stub_backup,
-        load_eligible=lambda p: (pd.DataFrame({"x": [1]}), {"stub": True}),
+        load_eligible=lambda p, **k: (pd.DataFrame({"x": [1]}), {"stub": True}),
         build_sample=lambda e, t, s: (
             pd.DataFrame([{"doc_id": "tgpost_@a:1", "label_sentiment": None}]), {"strata": []},
         ),
@@ -290,7 +290,7 @@ def d3_input_and_no_globals() -> None:
           "в run() больше нет мутации global OUT_PARQUET")
     check(not any("load_eligible(IN_PARQUET)" in ln for ln in code),
           "вход больше не зашит в run() как модульная константа")
-    check("load_eligible(input_path)" in src, "run() читает корпус по переданному пути")
+    check("load_eligible(input_path, day_basis=day_basis)" in src, "run() читает корпус по переданному пути")
 
     check(bas.derive_report_path(bas.DEFAULT_OUT_PARQUET) == bas.DEFAULT_OUT_REPORT,
           "для пути по умолчанию имя отчёта историческое (sampling_report.json)")
@@ -302,7 +302,7 @@ def d3_input_and_no_globals() -> None:
     d = case_dir("d3")
     with mock.patch.multiple(
         bas,
-        load_eligible=lambda p: (pd.DataFrame({"x": [1]}), {}),
+        load_eligible=lambda p, **k: (pd.DataFrame({"x": [1]}), {}),
         build_sample=lambda e, t, s: (pd.DataFrame([{"doc_id": "d", "label_sentiment": None}]), {}),
         build_report=lambda *a, **k: {},
         make_session_backup=lambda ts, src=None: None,
@@ -368,6 +368,9 @@ def s2_report_names_real_output() -> None:
     check(report["output_file"] != str(bas.DEFAULT_OUT_PARQUET), "в отчёте не путь золотого набора")
     check(hashlib.sha256(bas.DEFAULT_OUT_PARQUET.read_bytes()).hexdigest() == gold_sha,
           "золотой набор не тронут")
+    check(report.get("mixed_max_share") == MIXED_CAP_SPEC and report.get("seed") == 42,
+          f"рядом с seed записан mixed_max_share: {report.get('mixed_max_share')}")
+    check(report.get("day_basis") == "local", f"записан day_basis: {report.get('day_basis')}")
 
 
 def s3_window_by_local_day() -> None:
@@ -389,8 +392,27 @@ def s3_window_by_local_day() -> None:
     elig, diag = bas.load_eligible(src)
     got = set(elig["doc_id"])
     check(got == {"in_start", "in_end"}, f"в окне ровно два края по местному дню: {sorted(got)}")
-    check(diag["dropped_out_of_window"] == 3,
-          f"вне окна 3 (два края и непарсимая дата): {diag['dropped_out_of_window']}")
+    check(diag["dropped_out_of_window"] == 2, f"вне окна ровно два края: {diag['dropped_out_of_window']}")
+    check(diag.get("dropped_unparseable_date") == 1,
+          f"непарсимая дата посчитана отдельно: {diag.get('dropped_unparseable_date')}")
+
+
+def s4_day_basis() -> None:
+    print()
+    print("S4. --day-basis: local по умолчанию; utc воспроизводит золотой набор 2026 года")
+    check(bas.parse_args([]).day_basis == "local", "по умолчанию --day-basis local")
+    check(bas.parse_args(["--day-basis", "utc"]).day_basis == "utc", "--day-basis utc принимается")
+    v1 = bas.FILTERED_DIR / "all_documents.parquet"
+    gold = set(pd.read_parquet(bas.DEFAULT_OUT_PARQUET, columns=["doc_id"])["doc_id"])
+    overlap = {}
+    for basis in ("utc", "local"):
+        elig, _ = bas.load_eligible(v1, day_basis=basis)
+        sample, _ = bas.build_sample(elig, 500, 42)
+        overlap[basis] = len(set(sample["doc_id"]) & gold)
+    check(overlap["utc"] == 500, f"v1 + seed 42 + utc = золотой набор: {overlap['utc']}/500")
+    # Отрицательный контроль: основание дня действительно меняет выборку, иначе
+    # проверка выше не отличала бы utc от local.
+    check(overlap["local"] < 500, f"с local выборка другая: {overlap['local']}/500")
 
 
 def main(out_dir: Path | None = None) -> None:
@@ -416,6 +438,7 @@ def main(out_dir: Path | None = None) -> None:
         s1_mixed_is_capped()
         s2_report_names_real_output()
         s3_window_by_local_day()
+        s4_day_basis()
 
         print("\n" + "=" * 78)
         if FAILURES:

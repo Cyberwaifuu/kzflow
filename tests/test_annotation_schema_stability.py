@@ -246,6 +246,16 @@ def e9_existing_nonnull_types_untouched() -> None:
     check(schema_of(path) == before, "схема файла со string-метками не изменилась")
 
 
+def e10_canonical_types_match_gold_file() -> None:
+    print()
+    print("E10. LABEL_ARROW_TYPES совпадает со схемой золотого набора на диске")
+    gold = pq.read_schema(PROJECT_ROOT / "data" / "annotation" / "sample_for_labeling.parquet")
+    on_disk = {c: str(gold.field(c).type) for c in gold.names if c in ah.LABEL_COLS}
+    in_code = {c: str(t) for c, t in ah.LABEL_ARROW_TYPES.items()}
+    check(set(in_code) == set(ah.LABEL_COLS), f"типы заданы ровно для LABEL_COLS: {sorted(in_code)}")
+    check(in_code == on_disk, f"код и файл совпадают: код {in_code} / файл {on_disk}")
+
+
 def main(out_dir: Path | None = None) -> None:
     """Все случаи - в out_dir (None - новый каталог mkdtemp). Провал - AssertionError."""
     global OUT_DIR
@@ -267,6 +277,7 @@ def main(out_dir: Path | None = None) -> None:
         e7_incompatible_prior_falls_back()
         e8_new_file_gets_gold_label_schema()
         e9_existing_nonnull_types_untouched()
+        e10_canonical_types_match_gold_file()
 
         print("\n" + "=" * 78)
         if FAILURES:

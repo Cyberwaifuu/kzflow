@@ -52,6 +52,9 @@ ACTOR_SHARES: dict[str, float] = {
 # actor_type ішіндегі kz үшін мақсатты ең аз үлес.
 KZ_MIN_SHARE: float = 0.25
 MIXED_MAX_SHARE: float = 0.20
+# Основание дня для диверсификации (round-robin по дням). "local" - календарный
+DAY_BASES: tuple[str, ...] = ("local", "utc")
+DEFAULT_DAY_BASIS: str = "local"
 # Языки, образующие именованные страты (mixed - до MIXED_MAX_SHARE; ru/kz по квотам).
 # "other" - не страта, только резерв для добора квоты actor_type в крайнем случае.
 STRATUM_LANGS: tuple[str, ...] = ("mixed", "kz", "ru")
@@ -85,8 +88,10 @@ def count_urls(text: str) -> int:
     return len(URL_RE.findall(text or ""))
 
 
-def load_eligible(in_path: Path) -> tuple[pd.DataFrame, dict]:
+def load_eligible(in_path: Path, *, day_basis: str = DEFAULT_DAY_BASIS) -> tuple[pd.DataFrame, dict]:
     """Читает корпус и оставляет годных кандидатов для разметки."""
+    if day_basis not in DAY_BASES:
+        raise ValueError(f"day_basis={day_basis!r}: допустимо {DAY_BASES}")
     df = pd.read_parquet(in_path)
     n_input = len(df)
     logger.info("Корпус прочитан: {} документов из {}", n_input, in_path)
@@ -94,10 +99,14 @@ def load_eligible(in_path: Path) -> tuple[pd.DataFrame, dict]:
     # Дата -> день (для диверсификации) и фильтр по аналитическому окну.
     # Күн -> диверсификация үшін; талдау терезесі бойынша сүзу.
     dt = pd.to_datetime(df["date"], utc=True, errors="coerce")
-    df = df.assign(day=dt.dt.date.astype("string"))
     a_start, a_end = cfg.analysis_local_day_bounds()
     local_day = dt.map(lambda t: cfg.local_day(t) if pd.notna(t) else "")
     in_window = (local_day >= a_start) & (local_day <= a_end)
+    # Непарсимая дата - не «вне окна»: считаем отдельно, как в сборке
+    # корпуса. Талданбаған күн терезеден тыс деп саналмайды - бөлек есептеледі.
+    parsed = dt.notna()
+    day = local_day if day_basis == "local" else dt.dt.date.astype("string")
+    df = df.assign(day=day.astype("string"))
 
     n_urls = df["text"].fillna("").map(count_urls)
     non_empty = df["text"].fillna("").str.strip() != ""
@@ -109,15 +118,18 @@ def load_eligible(in_path: Path) -> tuple[pd.DataFrame, dict]:
 
     diag = {
         "n_input": int(n_input),
-        "dropped_out_of_window": int((~in_window).sum()),
+        "dropped_unparseable_date": int((~parsed).sum()),
+        "dropped_out_of_window": int((parsed & ~in_window).sum()),
         "dropped_empty_text": int((~non_empty & in_window).sum()),
         "dropped_bad_length": int((~good_len & in_window & non_empty).sum()),
         "dropped_url_spam": int((~good_url & in_window & non_empty & good_len).sum()),
         "n_eligible": int(len(elig)),
     }
     logger.info(
-        "Годных кандидатов: {} (вне окна −{}, пусто −{}, длина −{}, URL-спам −{})",
-        diag["n_eligible"], diag["dropped_out_of_window"], diag["dropped_empty_text"],
+        "Годных кандидатов: {} (непарсимая дата −{}, вне окна −{}, пусто −{}, длина −{}, "
+        "URL-спам −{})",
+        diag["n_eligible"], diag["dropped_unparseable_date"], diag["dropped_out_of_window"],
+        diag["dropped_empty_text"],
         diag["dropped_bad_length"], diag["dropped_url_spam"],
     )
     return elig, diag
@@ -332,7 +344,8 @@ def stats_block(series: pd.Series) -> dict:
 
 
 def build_report(sample: pd.DataFrame, meta: dict, diag: dict, elig: pd.DataFrame,
-                 in_path: Path, target_size: int, seed: int, *, output: Path) -> dict:
+                 in_path: Path, target_size: int, seed: int, *, output: Path,
+                 day_basis: str) -> dict:
     """Собирает sampling_report.json и печатает sanity-checks в консоль."""
     n = len(sample)
     actor_actual = sample["actor_type"].value_counts().to_dict()
@@ -365,6 +378,9 @@ def build_report(sample: pd.DataFrame, meta: dict, diag: dict, elig: pd.DataFram
         "output_file": str(output),   # настоящий --output
         "target_size": int(target_size),
         "seed": int(seed),
+        # Методологические параметры - рядом с seed: без них выборку не воспроизвести.
+        "mixed_max_share": MIXED_MAX_SHARE,
+        "day_basis": day_basis,
         "total_selected": int(n),
         "eligibility": {
             "word_count_range": [MIN_WORDS, MAX_WORDS],
@@ -376,7 +392,6 @@ def build_report(sample: pd.DataFrame, meta: dict, diag: dict, elig: pd.DataFram
         "language_distribution": {
             "concept": "mixed=все доступные, но ≤ mixed_max_share квоты (upsampling); "
                        "kz≥25% страты; ru=остаток",
-            "mixed_max_share": MIXED_MAX_SHARE,
             "actual": {k: int(v) for k, v in lang_actual.items()},
         },
         "mixed_codeswitch": {
@@ -509,6 +524,7 @@ def run(
     *,
     input_path: Path = DEFAULT_IN_PARQUET,
     force: bool = False,
+    day_basis: str = DEFAULT_DAY_BASIS,
 ) -> dict:
     """Точка входа / Кіру нүктесі."""
     # Каталог - тот, куда пишем, а не всегда data/annotation/: run() с другим
@@ -524,7 +540,7 @@ def run(
     # Барлық жұмысқа дейін тексереміз.
     check_output_safe(output, force=force)
 
-    elig, diag = load_eligible(input_path)
+    elig, diag = load_eligible(input_path, day_basis=day_basis)
     sample, meta = build_sample(elig, target_size, seed)
 
     # Резервная копия - перед записью, как это делает annotation_ui за сессию.
@@ -538,7 +554,8 @@ def run(
     sample.to_parquet(output, index=False)
     logger.info("Выборка сохранена: {} ({} строк)", output, len(sample))
 
-    report = build_report(sample, meta, diag, elig, input_path, target_size, seed, output=output)
+    report = build_report(sample, meta, diag, elig, input_path, target_size, seed,
+                          output=output, day_basis=day_basis)
     import json
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     logger.info("Отчёт сохранён: {}", report_path)
@@ -570,6 +587,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                             "такая запись отменяется (находка 3). / Дайын белгілеуі бар "
                             "файлды басып жазуға рұқсат."
                         ))
+    parser.add_argument("--day-basis", choices=DAY_BASES, default=DEFAULT_DAY_BASIS,
+                        help=(
+                            "Основание дня для диверсификации: local (день Астаны, по "
+                            "умолчанию) или utc. Золотой набор 2026 года нарисован с utc. / "
+                            "Күн негізі: local (әдепкі) немесе utc."
+                        ))
     return parser.parse_args(argv)
 
 
@@ -585,6 +608,7 @@ def main(argv: list[str] | None = None) -> int:
             output=args.output,
             input_path=args.input_path,
             force=args.force,
+            day_basis=args.day_basis,
         )
     except AnnotationOverwriteError as exc:
         logger.error(str(exc))
