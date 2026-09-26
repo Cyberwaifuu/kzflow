@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 import sys
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -15,6 +16,7 @@ if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 
 from loguru import logger  # noqa: E402
+from telethon.errors import MsgIdInvalidError  # noqa: E402
 
 import config as cfg  # noqa: E402
 import parse_telegram as pt  # noqa: E402
@@ -64,6 +66,62 @@ def mk(handle: str, reason: str, oldest=None, gap=None, posts: int = 10) -> dict
     report["oldest_date_reached"] = oldest
     report["days_not_covered"] = gap
     return report
+
+
+class _Replies:
+    def __init__(self, n: int) -> None:
+        self.replies = n
+
+
+class ThreadMessage:
+    """Двойник telethon Message для обхода с ветками комментариев."""
+
+    def __init__(self, msg_id: int, date: datetime, replies: int = 0) -> None:
+        self.id = msg_id
+        self.date = date
+        self.message = "инфляция и тарифы"
+        self.replies = _Replies(replies) if replies else None
+        self.views = 1
+        self.forwards = 0
+        self.sender = None
+        self.sender_id = msg_id
+
+
+class ClosedThreadClient:
+    """
+    Канал с ветками комментариев; ветка closed_post закрыта - Telegram отвечает
+    MsgIdInvalidError (так было у @tv24kz_kaz / @tv24kz_rus в реальном прогоне).
+    """
+
+    def __init__(self, posts, threads: dict, closed_post: int) -> None:
+        self.posts = sorted(posts, key=lambda m: -m.id)
+        self.threads = threads
+        self.closed_post = closed_post
+        self.closed_calls = 0
+
+    def is_connected(self) -> bool:
+        return True
+
+    async def connect(self) -> None:
+        return None
+
+    def iter_messages(self, handle, *, limit=None, offset_date=None, offset_id=0, reply_to=None):
+        outer = self
+
+        async def _gen():
+            if reply_to == outer.closed_post:
+                outer.closed_calls += 1
+                raise MsgIdInvalidError(request=None)
+            source = outer.posts if reply_to is None else sorted(
+                outer.threads.get(reply_to, []), key=lambda m: -m.id)
+            for m in source:
+                if offset_id and m.id >= offset_id:
+                    continue
+                if offset_date is not None and m.date > offset_date:
+                    continue
+                yield m
+
+        return _gen()
 
 
 def main(out_dir: Path | None = None) -> None:
@@ -195,6 +253,38 @@ def _run_cases() -> None:
           f"JSON: повторить нужно ровно @lost ({r5['resume_needed_handles']})")
     check(r5["channels_failed"] == 1 and r5["channels_reached_window_start"] == 2,
           "JSON: 1 канал с ошибкой; обход дошёл до начала окна у обоих")
+
+    # R5b: ошибка одной ветки комментариев (закрытое обсуждение) - не ошибка канала.
+    print()
+    print("R5b. Дошли до начала окна; одна ветка — MsgIdInvalidError: канал покрыт")
+    d5b = case_dir("r5b")
+    day = lambda n: WINDOW_START + timedelta(days=n, hours=12)
+    posts = [ThreadMessage(1000 + n, day(n), replies=(2 if n == 3 else 1 if n == 2 else 0))
+             for n in range(-3, 5)]
+    threads = {1003: [ThreadMessage(5001, day(3) + timedelta(hours=1)),
+                      ThreadMessage(5002, day(3) + timedelta(hours=2))]}
+    client = ClosedThreadClient(posts, threads, closed_post=1002)
+    reports: list[dict] = []
+    mark = len(CAPTURED)
+    with mock.patch.object(cfg, "TELEGRAM_OUT_DIR", d5b), mock.patch.object(pt, "Message", ThreadMessage):
+        res = asyncio.run(pt.process_channel(
+            client, {"handle": "@tv24kz_kaz"}, "mass", post_limit=500, comment_limit=200,
+            semaphore=asyncio.Semaphore(1), reports=reports, state=pt.RunState(),
+        ))
+    rep = reports[-1] if reports else {}
+    check(client.closed_calls >= 1, f"закрытая ветка действительно запрошена ({client.closed_calls} раз)")
+    check(res is not None and res.get("n_comments") == 2,
+          f"канал сохранён, 2 комментария открытой ветки на диске ({res and res.get('n_comments')})")
+    check(any(lvl == "WARNING" and "MsgIdInvalidError" in m for lvl, m in CAPTURED[mark:]),
+          "ошибка ветки видна в WARNING")
+    check(rep.get("stop_reason") == "reached_start" and rep.get("error") is None,
+          f"карточка: reached_start, error=None ({rep.get('stop_reason')}, {rep.get('error')})")
+    check(bool(rep) and pt.window_covered(rep), "window_covered: окно покрыто")
+    r5b_path = d5b / "r5b.json"
+    pt.summarize_truncation(reports, out_path=r5b_path)
+    r5b = json.loads(r5b_path.read_text(encoding="utf-8"))
+    check(r5b["resume_needed_handles"] == [] and r5b["channels_window_not_covered"] == 0,
+          f"JSON: канала нет в resume_needed_handles ({r5b['resume_needed_handles']})")
 
     print("\n" + "=" * 78)
     if FAILURES:
