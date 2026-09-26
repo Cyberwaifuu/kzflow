@@ -161,8 +161,8 @@ async def main(out_dir: Path | None = None) -> None:
     try:
         OUT_DIR = Path(out_dir) if out_dir is not None else Path(tempfile.mkdtemp(prefix="truncation_sim_"))
         OUT_DIR.mkdir(parents=True, exist_ok=True)
-        # Оба читаются parse_telegram в момент вызова: окно - в fetch_channel_posts
-        # и _log_walk_outcome, Message - в isinstance(msg, Message) (подменяем сам тип).
+        # Оба читаются parse_telegram в момент вызова: окно - в fetch_channel_posts,
+        # _log_walk_outcome и utils.in_window для комментариев;
         with (
             mock.patch.multiple(cfg, COLLECTION_START=WINDOW_START, COLLECTION_END=WINDOW_END),
             mock.patch.object(pt, "Message", StubMessage),
@@ -279,7 +279,7 @@ async def _run_cases() -> None:
 
     # T5. F1: лимит комментариев -> WARNING
     print("\nT5. Ветка комментариев упирается в лимит (MAX_COMMENTS_PER_POST=5)")
-    replies = make_history(newest=WINDOW_END, oldest=WINDOW_END - timedelta(days=20))
+    replies = make_history(newest=WINDOW_END + timedelta(days=10), oldest=WINDOW_END - timedelta(days=20))
     client5 = StubClient(replies)
     mark = len(CAPTURED)
     comments, cap_hit = await pt.fetch_post_comments(
@@ -288,18 +288,23 @@ async def _run_cases() -> None:
     show(mark)
     check(cap_hit is True, "cap_hit == True")
     check(len(comments) == 5, "собрано 5 комментариев (лимит)")
+    dates5 = [datetime.fromisoformat(c["date"]) for c in comments]
+    check(bool(dates5) and all(WINDOW_START <= d <= WINDOW_END for d in dates5),
+          f"все 5 — внутри подменённого окна (позднейший: {max(dates5).date() if dates5 else None})")
     check(
         any(lvl == "WARNING" and "ЛИМИТ КОММЕНТАРИЕВ 5" in m for lvl, m in captured_since(mark)),
         "WARNING 'УПЁРЛИСЬ В ЛИМИТ КОММЕНТАРИЕВ 5'",
     )
 
     print("\nT5b. Комментариев меньше лимита → тишина, cap_hit=False")
-    client5b = StubClient(make_history(newest=WINDOW_END, oldest=WINDOW_END - timedelta(days=2)))
+    # 60 ответов после конца подменённого окна (внутри настоящего) + 3 в окне.
+    client5b = StubClient(make_history(newest=WINDOW_END + timedelta(days=60), oldest=WINDOW_END - timedelta(days=2)))
     mark = len(CAPTURED)
     comments_b, cap_hit_b = await pt.fetch_post_comments(
         client5b, "@busy_channel", 424243, limit=50, salt="salt", skip_ids=set()
     )
     check(cap_hit_b is False, f"cap_hit == False (собрано {len(comments_b)} < 50)")
+    check(len(comments_b) == 3, f"собраны ровно 3 ответа из окна (собрано {len(comments_b)})")
     check(
         not [m for lvl, m in captured_since(mark) if lvl == "WARNING"],
         "ни одного лишнего WARNING",

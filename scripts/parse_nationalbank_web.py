@@ -1093,6 +1093,29 @@ def merge_and_report(
     # исказил бы схему v2 (large_string->string). Поэтому пустой добор = base как есть;
     merged_candidate = base.copy() if new_df.empty else pd.concat([base, new_df], ignore_index=True)
 
+    # Контроль v1 - до записи v2: раньше v2 заменялся,
+    # а проверка падала уже после, оставляя на диске слияние, которому нельзя верить.
+    v1_gov_dates = list(v1[v1["actor_type"] == ACTOR]["date"])
+
+    # Контроль целостности v1 (на замороженном окне статьи)
+    # Эталон «58 покрытых / 56 пустых gov-дней» верен только на окне, по которому
+    # построен корпус v1 (01.02-25.05.2026). Аналитическое окно расширено
+    p_start, p_end = cfg.V1_PAPER_WINDOW
+    p_start_s, p_end_s = cfg.V1_PAPER_WINDOW_DAYS
+    exp_covered, exp_empty = cfg.V1_PAPER_GOV_BASELINE
+    before_paper = _density(_day_counts(v1_gov_dates, p_start_s, p_end_s), p_start, p_end)
+    if not (before_paper["days_covered"] == exp_covered
+            and before_paper["days_zero"] == exp_empty):
+        raise RuntimeError(
+            f"Baseline v1 не воспроизводит {exp_covered}/{exp_empty} на окне статьи "
+            f"{p_start_s}…{p_end_s} (получено covered={before_paper['days_covered']}, "
+            f"empty={before_paper['days_zero']}). Останов — разобраться."
+        )
+    logger.success(
+        "Baseline v1 воспроизведён на окне статьи {}…{}: {} covered / {} empty ✓",
+        p_start_s, p_end_s, exp_covered, exp_empty,
+    )
+
     merged_df = None
     v1_hash_after = v1_hash_before
     if do_merge:
@@ -1116,7 +1139,6 @@ def merge_and_report(
     a_end = cfg.ANALYSIS_END.date()
     a_start_s, a_end_s = a_start.isoformat(), a_end.isoformat()
 
-    v1_gov_dates = list(v1[v1["actor_type"] == ACTOR]["date"])
     if merged_df is not None:
         after_gov_dates = list(merged_df[merged_df["actor_type"] == ACTOR]["date"])
     else:
@@ -1126,24 +1148,6 @@ def merge_and_report(
         after_gov_dates = base_gov_dates + [r["date"] for r in final_new]
     added_dates = [r["date"] for r in final_new]
 
-    # Контроль целостности v1 (на замороженном окне статьи)
-    # Эталон «58 покрытых / 56 пустых gov-дней» верен только на окне, по которому
-    # построен корпус v1 (01.02-25.05.2026). Аналитическое окно расширено
-    p_start, p_end = cfg.V1_PAPER_WINDOW
-    p_start_s, p_end_s = cfg.V1_PAPER_WINDOW_DAYS
-    exp_covered, exp_empty = cfg.V1_PAPER_GOV_BASELINE
-    before_paper = _density(_day_counts(v1_gov_dates, p_start_s, p_end_s), p_start, p_end)
-    if not (before_paper["days_covered"] == exp_covered
-            and before_paper["days_zero"] == exp_empty):
-        raise RuntimeError(
-            f"Baseline v1 не воспроизводит {exp_covered}/{exp_empty} на окне статьи "
-            f"{p_start_s}…{p_end_s} (получено covered={before_paper['days_covered']}, "
-            f"empty={before_paper['days_zero']}). Останов — разобраться."
-        )
-    logger.success(
-        "Baseline v1 воспроизведён на окне статьи {}…{}: {} covered / {} empty ✓",
-        p_start_s, p_end_s, exp_covered, exp_empty,
-    )
 
     # Плотность S_gov - на текущем аналитическом окне
     logger.info("Плотность S_gov считается на аналитическом окне {} … {} ({} сут.)",

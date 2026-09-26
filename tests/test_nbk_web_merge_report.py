@@ -116,12 +116,17 @@ def make_temp_project(tmp: Path) -> Path:
     return dst
 
 
+def v2_path(tmp: Path) -> Path:
+    """Куда merge_and_report пишет v2 во временном проекте - единственное место этого пути."""
+    return tmp / "data" / "filtered" / "all_documents_v2.parquet"
+
+
 def run_merge(tmp: Path, *, do_merge: bool, rows=None) -> dict:
     """Вызвать merge_and_report в изолированном временном проекте."""
     v1_copy = make_temp_project(tmp)
     with mock.patch.multiple(
         nbw,
-        OUT_V2=tmp / "data" / "filtered" / "all_documents_v2.parquet",
+        OUT_V2=v2_path(tmp),
         PROJECT_ROOT=tmp,
         V1_FROZEN=v1_copy,
         OUT_RAW=tmp / "data" / "raw" / "news" / "nationalbank_web.parquet",
@@ -195,8 +200,7 @@ def n3_baseline_actually_guards() -> None:
     check(raised is not None, "несовпадение эталона → RuntimeError, а не тихий проход")
     check("999" in (raised or "") and "окне статьи" in (raised or ""),
           f"сообщение называет ожидание и окно: {(raised or '')[:90]}")
-    check(not (tmp / "all_documents_v2.parquet").exists(),
-          "при провале контроля v2 НЕ записан")
+    check(not v2_path(tmp).exists(), "при провале контроля v2 НЕ записан")
 
 
 # N4. Плотность S_gov - на текущем аналитическом окне
@@ -224,7 +228,7 @@ def n5_no_merge_writes_nothing() -> None:
     tmp = case_dir("n5")
     v1_copy = make_temp_project(tmp); v1_before = sha(v1_copy)
     rep = run_merge(tmp, do_merge=False)
-    check(not (tmp / "all_documents_v2.parquet").exists(), "v2 НЕ создан без --merge")
+    check(not v2_path(tmp).exists(), "v2 НЕ создан без --merge")
     check(rep["run"]["merged"] is False, "в отчёте зафиксировано merged=False")
     d = rep["s_gov_density"]
     check(isinstance(d["analysis_window"]["after"], dict),

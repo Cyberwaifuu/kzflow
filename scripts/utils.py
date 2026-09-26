@@ -79,10 +79,12 @@ def sanitize_handle(handle: str) -> str:
 # Даты
 def in_window(
     dt: datetime,
-    start: datetime = cfg.COLLECTION_START,
-    end: datetime = cfg.COLLECTION_END,
+    start: datetime | None = None,
+    end: datetime | None = None,
 ) -> bool:
     """Попадает ли дата в окно сбора [start; end] (включительно)."""
+    start = cfg.COLLECTION_START if start is None else start
+    end = cfg.COLLECTION_END if end is None else end
     return start <= dt <= end
 
 

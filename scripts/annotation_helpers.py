@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import os
 import shutil
 import uuid
@@ -98,6 +99,8 @@ def setup_logging(date_str: str) -> None:
     if _LOG_CONFIGURED:
         return
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    logger.remove()   # встроенный консольный обработчик печатал значения переменных (diagnose=True)
+    logger.add(sys.stderr, level="DEBUG", diagnose=False)
     logger.add(
         LOGS_DIR / f"annotation_session_{date_str}.log",
         rotation="5 MB",

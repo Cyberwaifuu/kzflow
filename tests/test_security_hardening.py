@@ -105,6 +105,70 @@ def h3_traceback_has_no_values() -> None:
     check(USERNAME not in text, "имя пользователя в лог не попало")
 
 
+H4_PROBE = """\
+import sys
+from pathlib import Path
+from unittest import mock
+sys.path.insert(0, sys.argv[4])
+from loguru import logger
+logs, secret, which = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+
+class Stop(Exception):
+    pass
+
+def boom(salt):
+    raise RuntimeError('сбой в конвейере')
+
+def leaky(*args, **kwargs):
+    salt = secret
+    try:
+        boom(salt)
+    except RuntimeError:
+        logger.exception('конвейер упал')
+    raise Stop()
+
+try:
+    if which == 'annotation_ui':
+        import annotation_helpers as ah
+        with mock.patch.object(ah, 'LOGS_DIR', logs):
+            ah.setup_logging('2026-09-27')
+            leaky()
+    elif which == 'build_annotation_sample':
+        import build_annotation_sample as m
+        with mock.patch.object(m, 'LOGS_DIR', logs), mock.patch.object(m, 'run', leaky):
+            m.main(['--output', str(logs / 'x.parquet')])
+    elif which == 'filter_and_annotate':
+        import filter_and_annotate as m
+        with mock.patch.object(m, 'LOGS_DIR', logs), mock.patch.object(m, 'run', leaky):
+            m.main([])
+    elif which == 'fetch_nationalbank_rss':
+        import fetch_nationalbank_rss as m
+        with mock.patch.multiple(m, LOGS_DIR=logs, RAW_NEWS_DIR=logs, FILTERED_DIR=logs), \\
+                mock.patch.object(m.fa, 'load_keywords', leaky):
+            m.run()
+except Stop:
+    pass
+logger.complete()
+"""
+
+
+def h4_console_hides_locals() -> None:
+    print("\nH4. Консоль четырёх точек входа: трассировка без значений переменных")
+    probe = OUT_DIR / "h4_probe.py"
+    probe.write_text(H4_PROBE, encoding="utf-8")
+    for which in ("annotation_ui", "build_annotation_sample", "filter_and_annotate",
+                  "fetch_nationalbank_rss"):
+        logs = OUT_DIR / f"h4_{which}"
+        logs.mkdir()
+        out = subprocess.run([sys.executable, str(probe), str(logs), SALT, which, str(SCRIPTS_DIR)],
+                             cwd=OUT_DIR, env=child_env(), capture_output=True, text=True,
+                             encoding="utf-8", errors="replace", timeout=300)
+        seen = out.stderr + out.stdout + "".join(
+            f.read_text(encoding="utf-8", errors="replace") for f in logs.glob("*.log"))
+        check("конвейер упал" in seen and "RuntimeError" in seen,
+              f"{which}: трассировка есть (иначе проверка пустая)")
+        check(SALT not in seen, f"{which}: значение соли не напечатано (консоль и лог)")
+
 def main(out_dir: Path | None = None) -> None:
     global OUT_DIR
     prev_out = OUT_DIR
@@ -116,7 +180,8 @@ def main(out_dir: Path | None = None) -> None:
         print("Минимальная защита: localhost, трассировки без значений")
         print(f"Артефакты: {OUT_DIR}")
         print("=" * 78)
-        for case in (h1_streamlit_local_only, h2_every_sink_hides_locals, h3_traceback_has_no_values):
+        for case in (h1_streamlit_local_only, h2_every_sink_hides_locals, h3_traceback_has_no_values,
+                     h4_console_hides_locals):
             try:
                 case()
             except Exception as exc:  # noqa: BLE001

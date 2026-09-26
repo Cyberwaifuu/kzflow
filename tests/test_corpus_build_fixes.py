@@ -590,16 +590,25 @@ def c12_keyword_families() -> None:
           "по всем семействам счёт равен числу документов"
           + ("" if worst is None else f" — расхождение: {worst}"))
 
-    keys = dict(report["top_keywords"])
-    multi = [r for r in detail.values() if len(r["member_keys"]) > 1]
-    if multi:
-        row = max(multi, key=lambda r: len(r["member_keys"]))
-        member_sum = sum(keys.get(k, 0) for k in row["member_keys"] if k in keys)
-        check(row["documents"] <= member_sum,
-              f"семейство «{row['family']}» = {row['documents']} документов "
-              f"при сумме ключей {member_sum} — сумма не подставляется вместо счёта")
-    else:
-        check(True, "в этом наборе нет многоключевых семейств — сравнивать нечего")
+    # Точная проверка: прежнее «documents <= сумма ключей»
+    # выполнялось и при самой ошибке суммирования (documents == сумма). Теперь в
+    docs_keys = [set(r) | set(k) for r, k in zip(corpus["matched_keywords_ru"],
+                                                 corpus["matched_keywords_kz"])]
+    overlapping = []
+    for row in detail.values():
+        members = set(row["member_keys"])
+        if len(members) < 2:
+            continue
+        n_docs = sum(1 for ks in docs_keys if members & ks)
+        member_sum = sum(sum(1 for ks in docs_keys if k in ks) for k in members)
+        if n_docs < member_sum:
+            overlapping.append((row, n_docs, member_sum))
+    check(bool(overlapping),
+          "в наборе есть семейство с двумя ключами в одном документе — сумма отличима от счёта")
+    for row, n_docs, member_sum in overlapping:
+        check(row["documents"] == n_docs,
+              f"семейство «{row['family']}» = {row['documents']} документов: ровно по "
+              f"документам ({n_docs}), не сумма ключей ({member_sum})")
 
     pol = report["keyword_family_policy"]
     check("ПО ДОКУМЕНТАМ" in pol["counting"], "политика счёта записана в отчёт")

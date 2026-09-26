@@ -600,6 +600,8 @@ def main(argv: list[str] | None = None) -> int:
     """Точка входа / Кіру нүктесі."""
     args = parse_args(argv)
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    logger.remove()   # встроенный консольный обработчик печатал значения переменных (diagnose=True)
+    logger.add(sys.stderr, level="DEBUG", diagnose=False)
     sink = logger.add(LOGS_DIR / "build_annotation_sample.log", rotation="5 MB", encoding="utf-8",
                       diagnose=False)   # без значений локальных переменных в трассировке
     try:

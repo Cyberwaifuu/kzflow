@@ -245,6 +245,8 @@ def run() -> dict:
     RAW_NEWS_DIR.mkdir(parents=True, exist_ok=True)
     FILTERED_DIR.mkdir(parents=True, exist_ok=True)
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
+    logger.remove()   # встроенный консольный обработчик печатал значения переменных (diagnose=True)
+    logger.add(sys.stderr, level="DEBUG", diagnose=False)
     logger.add(LOGS_DIR / "fetch_nationalbank_rss.log", rotation="5 MB", encoding="utf-8",
                diagnose=False)   # без значений локальных переменных в трассировке
 

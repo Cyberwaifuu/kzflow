@@ -73,6 +73,9 @@ class StubClient:
         self.connected = True
         self.served_total = 0
         self.served_ids: list[int] = []
+        # Вызывается в момент обрыва, до исключения: так R3(б) объявляет аварию
+        # «другого канала», пока этот идёт посреди обхода.
+        self.on_drop = None
 
     def is_connected(self) -> bool:
         return self.connected
@@ -113,6 +116,8 @@ class StubClient:
                 ):
                     outer.drops += 1
                     outer.connected = False
+                    if outer.on_drop is not None:
+                        outer.on_drop()
                     raise ConnectionError("Connection to Telegram failed 5 time(s)")
                 outer.served_total += 1
                 outer.served_ids.append(m.id)
@@ -285,17 +290,26 @@ async def r3_cascade_is_classified() -> None:
         check(any("СВЯЗЬ ПОТЕРЯНА ЗДЕСЬ" in t for lvl, t in since(m) if lvl == "ERROR"),
               "лог прямо называет канал, на котором связь оборвалась")
 
-        # (б) Канал, шедший параллельно: наткнулся на уже мёртвого клиента.
-        victim_client = StubClient(history, drop_after=0, reconnect_ok=False, max_drops=99)
-        victim_client.connected = False
+        # (б) Канал, шедший параллельно: был посреди обхода, когда первопричина
+        # объявила аварию, и на следующем обрыве уже не восстанавливается.
+        state_b = pt.RunState()
+        victim_client = StubClient(history, drop_after=5, reconnect_ok=False, max_drops=99)
+        victim_client.on_drop = lambda: state_b.request_abort(
+            kind="connection", reason="связь потеряна на @origin",
+            where="@origin", handle="@origin",
+        )
         m = mark()
         await pt.process_channel(
             victim_client, {"handle": "@victim"}, "blogger",
-            post_limit=500, comment_limit=1000, semaphore=sem, reports=reports, state=state,
+            post_limit=500, comment_limit=1000, semaphore=sem, reports=reports, state=state_b,
         )
         victim = reports[-1]
-        check(victim["stop_reason"] in pt.NEVER_ATTEMPTED_REASONS + pt.ABORTED_REASONS,
-              f"жертва каскада НЕ помечена ошибкой: {victim['stop_reason']}")
+        check(victim["stop_reason"] == "aborted_connection_lost",
+              f"жертва посреди обхода: aborted_connection_lost ({victim['stop_reason']})")
+        check(victim["messages_walked"] == 5,
+              f"обход шёл, когда прогон упал: пройдено {victim['messages_walked']} сообщений")
+        check(any("канал НЕ виноват" in t for lvl, t in since(m) if lvl == "ERROR"),
+              "лог говорит, что обход оборван аварией прогона, а не ошибкой канала")
         check(victim["error"] is None, "жертве каскада ошибка НЕ приписана")
         check(victim_client.connect_calls == 0,
               f"жертва НЕ тратила свои {cfg.RECONNECT_MAX_ATTEMPTS} попыток на мёртвый клиент "
