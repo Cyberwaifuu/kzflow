@@ -10,11 +10,23 @@
 
 ## 1. Запуск
 
+**Сначала активируйте venv проекта** — из корня проекта:
+
 ```bash
+venv\Scripts\activate
 streamlit run scripts/annotation_ui.py
 ```
 
-Откроется `http://localhost:8501`. Файл с данными по умолчанию — золотой набор
+Без активации запустится системный `streamlit`, и интерфейс упадёт с
+`ModuleNotFoundError: No module named 'loguru'`. Равносильно, без активации:
+`venv\Scripts\python -m streamlit run scripts/annotation_ui.py`.
+
+Интерфейс слушает **только этот компьютер** (`localhost`) и сам браузер не
+открывает — это задаёт `.streamlit/config.toml`, который Streamlit читает из
+каталога запуска. Поэтому запуск — **только из корня проекта**.
+> Алдымен venv-ті белсендіріңіз; жоба түбірінен іске қосыңыз.
+
+Откройте в браузере `http://localhost:8501`. Файл с данными по умолчанию — золотой набор
 `data/annotation/sample_for_labeling.parquet` (500 документов); сверху **синий** баннер
 «ЗОЛОТОЙ НАБОР». Разметчик по умолчанию — `sabina` (меняется в сайдбаре).
 

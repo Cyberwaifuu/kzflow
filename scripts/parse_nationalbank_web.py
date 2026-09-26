@@ -127,11 +127,13 @@ def setup_logging() -> None:
     logger.add(
         sys.stderr, level="INFO",
         format="<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | <cyan>{message}</cyan>",
+        diagnose=False,   # без значений локальных переменных в трассировке
     )
     log_file = LOGS_DIR / f"nationalbank_web_{datetime.now():%Y-%m-%d}.log"
     logger.add(
         log_file, level="DEBUG", encoding="utf-8", rotation="20 MB",
         format="{time:YYYY-MM-DD HH:mm:ss} | {level: <8} | {name}:{function}:{line} | {message}",
+        diagnose=False,   # без значений локальных переменных в трассировке
     )
     logger.debug("Логи → {}", log_file)
 

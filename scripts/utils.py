@@ -40,6 +40,7 @@ def setup_logging() -> None:
             "<green>{time:HH:mm:ss}</green> | <level>{level: <8}</level> | "
             "<cyan>{message}</cyan>"
         ),
+        diagnose=False,   # без значений локальных переменных в трассировке
     )
 
     # Файл: уровень DEBUG (всё подробно) / Файл: DEBUG деңгейі (толық).
@@ -51,6 +52,7 @@ def setup_logging() -> None:
         encoding="utf-8",
         rotation="50 MB",          # не разрастаться бесконечно / шексіз өспеуі үшін
         format="{time:YYYY-MM-DD HH:mm:ss} | {level: <8} | {name}:{function}:{line} | {message}",
+        diagnose=False,   # соль, имя пользователя и sender_id не попадут в logs/
     )
     logger.debug(f"Логи пишутся в / Логтар жазылады: {log_file}")
 

@@ -600,7 +600,8 @@ def main(argv: list[str] | None = None) -> int:
     """Точка входа / Кіру нүктесі."""
     args = parse_args(argv)
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
-    sink = logger.add(LOGS_DIR / "build_annotation_sample.log", rotation="5 MB", encoding="utf-8")
+    sink = logger.add(LOGS_DIR / "build_annotation_sample.log", rotation="5 MB", encoding="utf-8",
+                      diagnose=False)   # без значений локальных переменных в трассировке
     try:
         run(
             target_size=args.target_size,

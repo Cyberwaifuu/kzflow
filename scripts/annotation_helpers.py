@@ -103,6 +103,7 @@ def setup_logging(date_str: str) -> None:
         rotation="5 MB",
         encoding="utf-8",
         enqueue=True,
+        diagnose=False,   # без значений локальных переменных в трассировке
     )
     _LOG_CONFIGURED = True
 

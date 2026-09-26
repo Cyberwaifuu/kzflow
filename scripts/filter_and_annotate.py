@@ -1036,7 +1036,8 @@ def main(argv: list[str] | None = None) -> int:
     sys.stdout.reconfigure(encoding="utf-8")  # кириллица в Windows-консоли
     args = parse_args(argv)
     LOGS_DIR.mkdir(parents=True, exist_ok=True)
-    logger.add(LOGS_DIR / "filter_and_annotate.log", rotation="5 MB", encoding="utf-8")
+    logger.add(LOGS_DIR / "filter_and_annotate.log", rotation="5 MB", encoding="utf-8",
+               diagnose=False)   # без значений локальных переменных в трассировке
     try:
         report = run(
             input_dir=args.input_dir,
