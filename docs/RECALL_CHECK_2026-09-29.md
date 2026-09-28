@@ -1,0 +1,317 @@
+# Recall check: keyword gate, language detector, official gov series (2026-09-29)
+
+Read-only analysis. Nothing in the repository was changed except this file. Scripts ran from a separate folder, not from the repo.
+
+| input | identity |
+|---|---|
+| recall sample | `data/annotation/filter_rejected_sample_2026-09-10.parquet`, 120/120 labelled, sha256 `147cfee3...0d8e` (**labels are uncommitted**: `git status` shows the file modified) |
+| gold set | `data/annotation/sample_for_labeling.parquet`, 500 rows, sha256 `a16efea8...0ddae` (unchanged since 2026-09-10) |
+| corpus | `data/filtered/all_documents_v4.parquet`, 87,594 docs, build `2026-09-09_163220_a7f364` |
+| raw input for the rejected pool | `data/raw/telegram/`, 72 files, fingerprint `bae0642d868c` (same as the v4 build) |
+
+On-topic means `off_topic` is not in `label_topic`. No row carries more than one topic.
+
+## A. Recall sample results
+
+### A1. On-topic counts
+
+**20 of 120 rejected documents are on-topic**: blogger 11/40, government 5/40, mass 4/40. Cells show on-topic count at confidence 2 + confidence 3, out of n.
+
+| layer | ru | kz | mixed | layer total |
+|---|---|---|---|---|
+| government | 2 + 1 = **3** / 24 | 1 + 1 = **2** / 12 | 0 / 4 | **5 / 40** (3 at conf 2, 2 at conf 3) |
+| blogger | 2 + 4 = **6** / 24 | 2 + 1 = **3** / 12 | 1 + 1 = **2** / 4 | **11 / 40** (5 at conf 2, 6 at conf 3) |
+| mass | 3 + 0 = **3** / 24 | 0 + 1 = **1** / 12 | 0 / 4 | **4 / 40** (3 at conf 2, 1 at conf 3) |
+
+11 of the 20 are confidence 2. The 2026-09-10 diagnostic set a screen in advance: **4 or more on-topic of 40 in a layer refutes the keyword-gate design for that layer.** All three layers reach it. If confidence-2 labels are dropped, only the blogger layer still does (6/40; government 2/40, mass 1/40).
+
+### A2. All on-topic documents
+
+| doc_id | lang | words | topic | sent. | conf | notes |
+|---|---|---:|---|---:|---:|---|
+| tgpost_@KZgovernment:22898 | ru | 127 | tariffs | +1 | 2 | ТЭЦ -> tariffs по правилу кодбука; директива-анонс -> +1 … |
+| tgpost_@KZgovernment:24647 | ru | 198 | other | +1 | 3 | |
+| tgpost_@samrukkazynaofficial:8415 | ru | 35 | other | +1 | 2 | |
+| tgpost_@KZgovernment:25050 | kz | 188 | other | +1 | 2 | parallel kz+ru |
+| tgpost_@samrukkazynaofficial:9086 | kz | 197 | other | +1 | 3 | parallel |
+| tgpost_@atamekenbusiness:30060 | ru | 95 | other | 0 | 2 | |
+| tgpost_@atamekenbusiness:32422 | ru | 84 | other | 0 | 3 | |
+| tgpost_@atamekenbusiness:32497 | ru | 117 | other | 0 | 3 | |
+| tgpost_@kapitalkz:14877 | ru | 112 | other | 0 | 2 | |
+| tgpost_@kapitalkz:15212 | ru | 71 | other | 0 | 3 | |
+| tgpost_@kursivm:42985 | ru | 75 | other | 0 | 3 | |
+| tgpost_@halykfinance:4960 | kz | 10 | other | 0 | 2 | |
+| tgpost_@ulysmedia:22010 | kz | 76 | other | 0 | 3 | |
+| tgpost_@ulysmedia:25525 | kz | 25 | other | 0 | 2 | |
+| tgpost_@ulysmediatg:20809 | mixed | 106 | other | 0 | 3 | |
+| tgpost_@ulysmediatg:21456 | mixed | 163 | other | -1 | 2 | |
+| tgcomment_@kapitalkz:17962 | ru | 10 | other | -1 | 2 | |
+| tgcomment_@kursivm:15627 | ru | 12 | other | -1 | 2 | |
+| tgcomment_@kursivm:27590 | ru | 19 | other | -1 | 2 | boundary: other или off_topic (активы элиты за рубежом) |
+| tgcomment_@atamekenbusiness_qaz:295284 | kz | 11 | inflation | -1 | 3 | |
+
+Rows 1-5 are government, 6-16 blogger, 17-20 mass.
+
+Two patterns:
+
+- **18 of the 20 are topic `other`.** Only one `tariffs` and one `inflation` doc were missed. In the gold set, `other`-only is 105 of 217 on-topic docs (48 %). So the gate loses mainly the economic discourse that has no dictionary topic: SOE restructuring, railways, metallurgy, business news. It rarely loses the named topics it was built for (see B4, scenario F).
+- **Sentiment splits by layer.** All 5 government misses are +1 (directives and announcements). All 4 mass misses are -1. Blogger misses are 10 x 0 and 1 x -1. With n = 20 this is only a hint, but the direction matters: the gate drops positive government posts and negative mass comments.
+
+### A3. Notes audit
+
+10 of 120 rows have a note. Seven of them are about language, but **only two use the `lang_fix` prefix**, so a search for `lang_fix` finds 2 of the 7.
+
+| doc_id | note | type |
+|---|---|---|
+| tgpost_@tv24kz_rus:21239 | `lang_fix: ru` | **lang_fix** |
+| tgpost_@aqorda_resmi:29547 | `lang_fix: parallel` | **lang_fix** |
+| tgpost_@KZgovernment:25050 | parallel kz+ru | language, no prefix |
+| tgpost_@aqorda_resmi:30369 | параллельный kz+ru, разделитель ***** | language, no prefix |
+| tgpost_@samrukkazynaofficial:9086 | parallel | language, no prefix |
+| tgpost_@atamekenbusiness:30658 | off_topic или other … Язык фактически ru, mixed — ложное срабатывание на имена. | topic boundary + language |
+| tgpost_@kursivm:39102 | off_topic (ЧП на железной дороге). Язык фактически ru, mixed — ложное срабатывание на топоним … | topic + language |
+| tgpost_@KZgovernment:22898 | ТЭЦ -> tariffs по правилу кодбука; директива-анонс -> +1 … | codebook rule |
+| tgpost_@kursivm:40549 | дайджест, в основном off_topic … | topic boundary |
+| tgcomment_@kursivm:27590 | boundary: other или off_topic … | topic boundary |
+
+Four test cases from the manual review in §C have no note: @ulysmediatg:21456, @ulysmediatg:20809, @tv24kz_rus:23506, @samrukkazynaofficial:8415.
+
+### A4. Time per document
+
+Method: take the median of the gaps between consecutive `labeled_at` timestamps, after dropping gaps longer than 10 minutes.
+
+| set | gaps kept / dropped | **median s/doc** | IQR | labelling span |
+|---|---|---:|---|---|
+| recall sample (120) | 113 / 6 | **34** | 15-54 | 2026-09-28 18:23-23:09, 7 sessions, ~ 89 active min |
+| gold set (500) | 486 / 13 | **32** | 18-50 | 2026-06-07/08, 14 sessions, ~ 368 active min |
+
+The recall sample includes six rows saved within 3 s (20:59:31-34), which produces three 0-s gaps. One of those six rows, @KZgovernment:22898, carries a full-sentence note, so these timestamps record when rows were saved, not how long each took to label. Dropping the 0-s gaps moves the recall median to 36 s. Either way, labelling speed is the same as on the gold set: about 1.8 documents per minute.
+
+## B. Keyword-gate recall, post-stratified
+
+### B1. Pool sizes, recomputed from raw data
+
+The filter was re-run read-only with the build's own functions (`load_keywords`, `build_matcher`, `build_parent_index`, `detect_language`). The raw fingerprint is `bae0642d868c`. The kept side reconciles: the rebuild keeps 87,601 documents, which is v4 plus the 7 posts the build removed as same-day text duplicates, and no v4 document is missing. The rejected pool reproduces the 2026-09-10 figures exactly: **195,990 documents** that are inside the window, pass min-length, and fail the keyword / parent gate.
+
+| layer | ru | kz | mixed | other | **all lengths** | ru | kz | mixed | other | **10-280 words** |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| government | 6,831 | 12,700 | 335 | 647 | **20,513** | 6,596 | 12,274 | 318 | 12 | **19,200** |
+| blogger | 22,021 | 4,897 | 422 | 19 | **27,359** | 20,548 | 4,611 | 415 | 6 | **25,580** |
+| mass | 127,113 | 18,745 | 1,496 | 764 | **148,118** | 62,398 | 4,279 | 854 | 62 | **67,593** |
+| all | 155,965 | 36,342 | 2,253 | 1,430 | **195,990** | 89,542 | 21,164 | 1,587 | 80 | **112,373** |
+
+- **Rejected documents outside 10-280 words:**
+  - < 10 words: government 1,004, blogger 688, **mass 80,449 (54.3 % of rejected mass)**.
+  - > 280 words: 309, 1,091 and 76.
+- **Kept side (v4):** 6,953 / 17,017 / 63,624, of which 5,941 / 14,268 / 34,975 are 10-280 words. v4 also holds 28,585 mass comments under 10 words.
+- **Weights vs. the sampling frame:** the sample was drawn from this 10-280 pool after collapsing normalised-text duplicates, which makes the frame at most 3.3 % smaller per cell. The weights below use the full pool, because duplicates are still documents the gate rejected. The 80 `other`-language documents have no sample and are left out of the weights; they are 0.07 % of the pool.
+
+### B2. Per-cell rates
+
+| cell | on-topic k/n | rate | Wilson 95 % | pool N (10-280) | k/n at confidence 3 only |
+|---|---:|---:|---|---:|---:|
+| government, ru | 3/24 | 12.5 % | 4.3-31.0 | 6,596 | 1/24 |
+| government, kz | 2/12 | 16.7 % | 4.7-44.8 | 12,274 | 1/12 |
+| government, mixed | 0/4 | 0 % | 0-49.0 | 318 | 0/4 |
+| blogger, ru | 6/24 | 25.0 % | 12.0-44.9 | 20,548 | 4/24 |
+| blogger, kz | 3/12 | 25.0 % | 8.9-53.2 | 4,611 | 1/12 |
+| blogger, mixed | 2/4 | 50.0 % | 15.0-85.0 | 415 | 1/4 |
+| mass, ru | 3/24 | 12.5 % | 4.3-31.0 | 62,398 | 0/24 |
+| mass, kz | 1/12 | 8.3 % | 1.5-35.4 | 4,279 | 1/12 |
+| mass, mixed | 0/4 | 0 % | 0-49.0 | 854 | 0/4 |
+
+### B3. Post-stratified share of on-topic documents in the rejected 10-280-word pool
+
+Share = Σ N_c*p_c / Σ N_c over the 9 cells. Bootstrap: 10,000 draws, stratified within cells, seed 20260929. A cell with 0 on-topic can never resample above 0, so the bootstrap interval is too narrow wherever zero cells carry weight. The Jeffreys column, which puts a Beta(k+½, n-k+½) prior on each cell, is the more honest interval in those cases.
+
+| layer | **conf-2 counted on-topic** | bootstrap 95 % | Jeffreys 95 % | **conf-2 counted off-topic** | bootstrap 95 % | Jeffreys 95 % |
+|---|---:|---|---|---:|---|---|
+| government | **15.0 %** | 2.9-30.9 | 6.1-33.2 | **6.8 %** | 0.0-18.9 | 2.0-23.4 |
+| blogger | **25.4 %** | 11.6-40.7 | 13.8-41.8 | **15.3 %** | 3.8-28.7 | 7.0-30.9 |
+| mass | **12.1 %** | 0.5-24.7 | 4.2-28.2 | **0.5 %** | 0.0-1.6 | 0.3-9.5 |
+| all | **15.6 %** | 7.8-24.7 | 10.0-26.7 | **5.0 %** | 1.8-8.6 | 3.5-12.6 |
+
+For comparison, the unweighted sample rates are 12.5 %, 27.5 % and 10.0 %.
+
+**The government estimate is inflated by imbalances that language cells cannot see.**
+
+- All 5 government on-topic documents come from institutional channels: @KZgovernment 3 of 4 sampled, @samrukkazynaofficial 2 of 2, @aqorda_resmi 0 of 5.
+- The three broadcasters are 0 of 29.
+- Broadcasters are 81 % of the 10-280 government pool (15,573 of 19,188) but only 72.5 % of the sample.
+- The sampled `kz` cell holds 4 parallel posts. The pool's parallel share (931 of 12,274, 7.6 %) predicts 0.9. P(>= 4 | n = 12) = 1.0 %.
+
+Splitting the cells along either line roughly halves the government share:
+
+| government stratification | share (bootstrap 95 %) | recall (B4 method) |
+|---|---|---|
+| language only, as specified | 15.0 % (2.9-30.9) | 58.7 % |
+| `kz` split into parallel (2/4) and Kazakh-only (0/8) | 6.7 % (2.4-12.2) | 76.0 % (62.7-90.3) |
+| broadcaster (0/29) vs. institutional (5/11) | 8.6 % (3.4-13.7) | 71.3 % (58.9-86.6) |
+
+### B4. Gate recall per layer
+
+Method:
+
+- **captured** = gold-set precision x v4 kept documents in the layer. Gold precision is 47/75 = 62.7 % for government, 88/150 = 58.7 % for blogger, 82/275 = 29.8 % for mass.
+- **missed** = the B3 share x the full rejected pool of the layer.
+- **recall** = captured / (captured + missed).
+- The 95 % interval comes from a joint bootstrap over the gold set and the recall sample.
+
+What this rests on:
+
+- **Gold precision comes from 2026-02-01 ... 05-25 and the original 19 channels.** It is applied to all 274 days and to the eight channels added on 2026-09-09, which make up 43 % of the v4 blogger layer.
+- **Documents under 10 words were sampled on neither side and are extrapolated.** On the rejected side that is 82,141 documents, 80,449 of them mass; on the kept side, 28,585 mass comments.
+- Scenario D below drops everything outside 10-280 words from both sides to show how much that extrapolation matters.
+
+| layer | captured | rejected | missed | **recall (A)** |
+|---|---:|---:|---:|---|
+| government | 4,357 | 20,513 | 3,068 | **58.7 %** (40.2-88.9) |
+| blogger | 9,983 | 27,359 | 6,951 | **59.0 %** (46.7-76.4) |
+| mass | 18,972 | 148,118 | 17,890 | **51.5 %** (32.7-95.9) |
+| all | 33,312 | 195,990 | 27,909 | **54.4 %** (40.4-75.0) |
+
+Sensitivity (recall, 95 % interval):
+
+| scenario | government | blogger | mass | all |
+|---|---|---|---|---|
+| **A** base, all lengths | 58.7 (40-89) | 59.0 (47-76) | 51.5 (33-96) | 54.4 (40-75) |
+| **B** conf-2 -> off-topic, recall sample only (as requested) | 75.9 (52-100) | 70.5 (56-90) | 96.0 (88-100) | 84.0 (75-93) |
+| **C** conf-2 -> off-topic, recall sample *and* gold set | 44.5 (19-100) | 50.1 (33-80) | 90.7 (74-100) | 67.1 (53-85) |
+| **D** base, 10-280 words on both sides | 56.5 (38-88) | 56.3 (44-74) | 56.1 (37-97) | 56.2 (45-72) |
+| **F** named topics only (on-topic and not `other`-only) | 88.3 (68-100) | 100 (0 of 40 in sample) | 93.3 (81-100) | 94.3 (86-100) |
+| A with government sub-stratified (B3) | 71-76 | - | - | - |
+
+How to read the sensitivity rows:
+
+- **B overstates recall.** Most gold on-topic labels are also confidence 2: 35 of 47 government, 51 of 88 blogger, 49 of 82 mass. B demotes conf-2 on the rejected side only; C applies the same rule to both sides and is the consistent comparison.
+- **D shows the < 10-word extrapolation does not drive the point estimate.** Dropping it moves recall by 2-5 points per layer, and every layer lands at about 56 %.
+- **Gold precision reweighting has little effect.** The gold set under-samples Kazakh government posts (19 of 75, against 72 % of v4). Reweighting gold precision to v4's language mix raises government precision to 69.7 % and government recall in A to 61.2 %. Blogger and mass change by less than 0.5 points.
+- **The mass figure is fragile.** Mass recall rests on three confidence-2 Russian comments of 10-19 words. Remove them and mass recall is 91-96 %.
+
+## C. Language-detection diagnostics on v4
+
+Two detectors were written for this check only and are not part of the pipeline. Both call the corpus's own `detect_language` / lingua RU+KK model.
+
+- **Parallel.** The text is split into blocks at blank lines and at *delimiter lines*: non-empty lines with no letters or digits, such as ➖, `*****`, 🔘. A block with >= 20 letters is labelled `kz` or `ru` when lingua gives that language >= 0.70. A post is **parallel** when each language has >= 20 % of the classified letters and the blocks form exactly two contiguous runs (kz...kz then ru...ru, or the reverse). The *loose* count drops the two-run condition.
+- **Proper-noun false `mixed`.** Take a `mixed` document, delete the Kazakh-lettered capitalised tokens, and re-run `detect_language`. If it now returns `ru`, the `mixed` label was driven by those names. The **upper bound** deletes every capitalised token containing ә ғ қ ң ө ұ ү і һ. The **lower bound** deletes only mid-sentence capitals and all-caps abbreviations, so sentence-initial Kazakh words such as «Күшті!», «Дұрыс,», «Масқара!» count as real code-switching. Spot checks put the true value between the two bounds. Lower-bound hits are almost all names, most often the party «Әділет», then «Нұротан», «Халық Кеңесі», «Қазақстан».
+
+### C1. Parallel bilingual posts
+
+| layer | docs | **parallel (strict)** | with a delimiter line between the halves | loose |
+|---|---:|---:|---:|---:|
+| government | 6,953 | **847 (12.2 %)** | 801 | 859 |
+| blogger | 17,017 | 2 | 1 | 5 |
+| mass | 63,624 | 9 | 2 | 9 |
+
+| channel | parallel | % of the channel's v4 docs |
+|---|---:|---:|
+| @KZgovernment | **568** | 29.2 % |
+| @samrukkazynaofficial | **210** | 79.5 % |
+| @aqorda_resmi | 52 | 4.3 % |
+| @nationalbankkz | 17 | 8.4 % |
+| @qazaqstantv, @tv24kz_kaz, @tv24kz_rus | 0 | 0 |
+| non-government (@commentariuskz 2 posts; 9 comments in @zakonkz, @qumash_kz, @atamekenbusiness(_qaz), @ulysmedia) | 11 | < 0.2 % |
+
+The current detector labels **836 of the 858 parallel posts `kz`** and 22 `mixed`; in government it is 830 `kz` and 17 `mixed`. None are labelled `ru`. 854 of the 858 start with the Kazakh half.
+
+How reliable the count is:
+
+- Balance: the Kazakh letter share of parallel posts has median 0.50 and 5th-95th percentile 0.47-0.54, which is what a translation pair looks like. Four government posts fall outside 0.35-0.65. Two of those are false positives: @nationalbankkz:5689 and :5636 are Russian coin announcements with an all-caps Kazakh coin title.
+- Misses: 13 government posts not flagged as parallel have a line-level Kazakh share between 0.2 and 0.8. Read by eye, these are Kazakh @samrukkazynaofficial posts containing Russian company names or result lists, not parallel posts.
+- The government figure is therefore **~ 845, give or take a handful**.
+
+### C2. Proper-noun false `mixed`
+
+| layer | `mixed` in v4 | proper-noun-driven, lower-upper | share of `mixed` | also parallel |
+|---|---:|---:|---:|---:|
+| government | 58 | 30-35 | 52-60 % | 17 |
+| blogger | 221 | 99-102 | 45-46 % | 1 |
+| mass | 596 | 154-239 | 26-40 % | 4 |
+
+In government, **`mixed` is almost never real code-switching.** Of 58, 17 are parallel posts and 28–32 of the rest are Russian text containing Kazakh names, which leaves 9–13 genuine cases. The mechanism is rule (2) of `detect_language`: a confident `ru` becomes `mixed` when Kazakh-specific letters exceed 0.5 % of characters in a text longer than 50 characters. Two or three occurrences of «Қазақстан темір жолы» or «Самрук-Қазына» in a 1,000-character post are enough.
+
+### C3. Government language shares, recomputed
+
+"Recoded" means: parallel posts get their own class, and proper-noun `mixed` becomes `ru` (upper bound; the lower bound moves 4 docs back to `mixed`).
+
+| class | as stored | recoded |
+|---|---:|---:|
+| kz | 5,037 (**72.4 %**) | 4,207 (**60.5 %**) |
+| ru | 1,855 (26.7 %) | 1,887 (27.1 %) |
+| **parallel kz+ru** | - | **847 (12.2 %)** |
+| mixed | 58 (0.8 %) | 9 (0.1 %) |
+| other | 3 | 3 |
+
+| channel | kz | ru | parallel | mixed / other | total |
+|---|---:|---:|---:|---:|---:|
+| @qazaqstantv | 1,522 | 0 | 0 | 0 | 1,522 |
+| @tv24kz_kaz | 1,085 | 2 | 0 | 0 | 1,087 |
+| @tv24kz_rus | 3 | 728 | 0 | 1 | 732 |
+| @KZgovernment | 778 | 593 | 568 | 5 | 1,944 |
+| @aqorda_resmi | 688 | 460 | 52 | 2 | 1,202 |
+| @samrukkazynaofficial | 29 | 21 | 210 | 4 | 264 |
+| @nationalbankkz | 102 | 83 | 17 | 0 | 202 |
+
+**Does "government 72.4 % Kazakh" hold?** Only as "72.7 % of government documents *contain* Kazakh text" (kz + parallel). As a claim that the layer is *written in Kazakh*:
+
+- Kazakh-only is **60.5 %**.
+- A full Russian text is available in **39.3 %** of government documents (ru + parallel), not 26.7 %.
+- 62 % of the Kazakh-only documents (2,607 of 4,207) come from the two Kazakh-language broadcaster editions, @qazaqstantv and @tv24kz_kaz.
+- Across the four institutional channels the split is kz 1,597 / ru 1,157 / parallel 847.
+
+The language asymmetry between layers is real (mass is 86.6 % ru) but smaller than reported. Parallel posts can also be scored on their Russian half, so a per-language model is not forced to use Kazakh for them.
+
+The same issue reaches the recall sample:
+
+- The 12 sampled government `kz` rows are 8 Kazakh-only rows from the broadcasters (@qazaqstantv 7, @tv24kz_kaz 1), none on-topic, and 4 parallel posts from @aqorda_resmi, @KZgovernment and @samrukkazynaofficial, of which 2 are on-topic.
+- 9 of the 12 sampled `mixed` rows are proper-noun-driven even under the lower bound: 4 government, 4 blogger, 1 mass. The annotator's notes flag 3 of them.
+
+### C4. Test cases from manual review
+
+"Now" is the current `detect_language` output. All 11 documents are in the rejected pool; none is in v4.
+
+| doc | expected | stored | **now** | diagnostic verdict |
+|---|---|---|---|---|
+| @ulysmediatg:21456 | ru | mixed | **mixed** no | proper-noun (both bounds) -> ru |
+| @atamekenbusiness:30658 | ru | mixed | **mixed** no | proper-noun (both bounds) -> ru |
+| @kursivm:39102 | ru | mixed | **mixed** no | proper-noun (both bounds) -> ru |
+| @tv24kz_rus:21239 | ru | mixed | **mixed** no | proper-noun (both bounds) -> ru |
+| @ulysmediatg:20809 | ru | mixed | **mixed** no | proper-noun (both bounds) -> ru |
+| @tv24kz_rus:23506 | ru | ru | **ru** yes | - |
+| @samrukkazynaofficial:8415 | ru | ru | **ru** yes | - |
+| @KZgovernment:25050 | parallel | kz | **kz** no | parallel, ➖ delimiter, kz share 0.49 |
+| @aqorda_resmi:30369 | parallel | kz | **kz** no | parallel, `*****`, 0.52 |
+| @samrukkazynaofficial:9086 | parallel | kz | **kz** no | parallel, 🔘, 0.50 |
+| @aqorda_resmi:29547 | parallel | kz | **kz** no | parallel, `****`, 0.48 |
+
+The current detector gets 2 of 11 right. The two diagnostic rules classify all 11 as expected. These 11 were used to calibrate the rules, so this is a consistency check, not a validation.
+
+## D. Government official-only subset
+
+Channels: @KZgovernment, @aqorda_resmi, @nationalbankkz. Window: 274 local days, 2025-12-01 ... 2026-08-31, made up of 196 weekdays and 78 weekend days.
+
+| series | docs | days >= 1 | days >= 3 | weekdays >= 1 / >= 3 (of 196) | weekend >= 1 / >= 3 (of 78) | mean docs, weekday / weekend | longest empty run |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| all government (7 ch.) | 6,953 | 274 | 271 | 196 / 196 | 78 / 75 | 31.3 / 10.6 | 0 |
+| **official-only (3 ch.)** | **3,348** | **259** | **215** | **194 / 188** | **65 / 27** | 15.9 / 3.0 | 2 |
+| @KZgovernment | 1,944 | 245 | 170 | 185 / 157 | 60 / 13 | 9.2 / 1.9 | 3 |
+| @aqorda_resmi | 1,202 | 169 | 107 | 150 / 98 | 19 / 9 | 5.7 / 1.1 | 7 |
+| @nationalbankkz | 202 | 85 | 24 | 81 / 24 | 4 / 0 | 1.0 / 0.1 | 13 |
+
+- **Empty days (15):** 13 Saturdays, plus 2026-05-01 (Fri) and 2026-05-07 (Thu), both public holidays. No Sunday is empty. Every month has 24-31 covered days, the minimum being February.
+- **Weekly:** all 39 full weeks have >= 33 docs (median 82).
+- **Language (recoded):** kz 1,568, ru 1,136, parallel 637, mixed 7. So 53 % of the subset has Russian text.
+- **On-topic volume:** at the gold-set government precision (62.7 %), a typical weekday has about 10 on-topic official docs and a weekend day about 2.
+
+**Viable as a robustness series, but on a weekday or weekly basis, not daily.**
+
+- The weekday series is dense: 188 of 196 days have >= 3 docs.
+- Weekends are thin: 27 of 78 have >= 3 docs, and 13 have none. A daily series would be carried mostly by @KZgovernment on weekends.
+- @nationalbankkz contributes too little (0.7 docs a day) to matter.
+- @samrukkazynaofficial is excluded by definition, and it is 80 % parallel posts.
+
+Recommended form: a weekday-only daily series, or a weekly series, with the lag regression re-run on it. A 7-day daily series needs weekend pooling, such as Sat+Sun+Mon, or explicit missing-day handling.
+
+## Verdict
+
+**The keyword gate fails the recall test that was set in advance.** Every layer has at least 4 of 40 rejected documents on-topic, and post-stratified, the gate keeps about 55 % of on-topic documents (54.4 % over all lengths, 56.2 % like-for-like at 10-280 words), far below the 80 % the current design needs. How firm this is depends on the layer. For bloggers it is firm: 11 of 40 are on-topic, 6 of them at confidence 3, and recall stays at 50-59 % under every consistent definition; it rises to 70 % only if confidence-2 labels are demoted on the rejected side alone. Government recall is probably below 80 %, but the language-cell figure overstates the loss: once the sample's excess of institutional channels and parallel posts is corrected, government recall is 71-76 %. Mass is undecided, because it rests on three short confidence-2 comments: recall is 51 % with them and 91-96 % without. **What the gate loses is almost entirely topic `other`** (18 of 20 misses), while recall for the named topics is about 90 % or higher. The dictionary therefore works as a gate for topic-specific series but not for a general economic-discourse index. That supports the design inversion described on 2026-09-10 (a classifier scores the whole in-window pool) for the blogger layer and for any series that includes `other`. The mass layer needs a draw of at least 200 before it can be decided. **The language picture also needs restating.** The government layer is 60.5 % Kazakh-only, not "72.4 % Kazakh": 12.2 % of it is parallel kz+ru posts that the detector labels `kz`, and 39 % of government documents carry a full Russian text. Government `mixed` is mostly Russian text with Kazakh names, as is about half of blogger `mixed`, and the detector gets only 2 of the 11 manual test cases right. **The official-only government series (3,348 docs) is viable as a robustness check on weekdays or weekly**: 188 of 196 weekdays have >= 3 docs and every full week has >= 33. It is not viable as a 7-day daily series, since only 27 of 78 weekend days reach 3 docs. Nothing was fixed; the recall-sample labels are still uncommitted.
