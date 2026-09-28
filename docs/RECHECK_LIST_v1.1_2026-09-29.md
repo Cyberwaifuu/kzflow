@@ -1,26 +1,34 @@
 # Recheck list for codebook v1.1 (2026-09-29)
 
-These are the documents in the gold set and the recall sample that the v1.1 rules in `docs/annotation_guidelines.md` may affect. **No label has been changed.** Each row is to be re-checked by hand in the annotation UI.
+These are the documents in the gold set and the recall sample that the v1.1 rules in `docs/annotation_guidelines.md` may affect. **No label has been changed.** The in-scope rows are to be re-checked by hand in the annotation UI.
 
 ## Scope and rules
 
-| rule | guideline § | selected | gold | recall |
+**To recheck: 81 gold + 6 recall = 87 documents.** A further 29 gold and 35 recall rows are listed for the record only (see *Out of scope* below).
+
+| rule | guideline § | selected | gold in scope | recall in scope |
 |---|---|---|---:|---:|
-| **R1** Directives: sentiment = evaluation, not intention | §3.6 | every government document | 75 | 40 |
+| **R1** Sentiment = evaluation expressed in the text, not the event's sign | §2.1 (government note §3.6) | on-topic government documents | 47 | 5 |
+| | | on-topic **blogger** documents at +1 or -1 | 14 | 1 |
 | **R2** Complaint about a media outlet's error | §3.7 | documents whose `notes` mention one | **0** | **0** |
 | **R3** `policy_rate` = base rate only; `fuel` = domestic fuel prices only | §4 | every document tagged `policy_rate` (12) or `fuel` (9) | 21 | 0 |
 | **R4** Government layer composition | §9 | none: this changes no labels | - | - |
-| **R5** Parallel kz+ru posts labelled once | §5.1 | posts the RECALL_CHECK §C parallel detector flags | 22 | 4 |
-| **total distinct documents** | | | **97** | **40** |
+| **R5** Parallel kz+ru posts labelled once | §5.1 | on-topic posts the RECALL_CHECK §C parallel detector flags | 16 | 2 |
+| **in scope, distinct documents** | | | **81** | **6** |
+| out of scope, listed for the record | | | 29 | 35 |
+| **listed in total** | | | **110** | **41** |
 
-- All R5 posts are also R1, except gold #114, which is an off-topic comment.
-- No R3 document is in the government layer.
+- The blogger rows were added because news-style posts may carry the sign of the event rather than an evaluation the text expresses. Mass comments are not included.
+- One blogger row, gold #70, is also R3.
+- Every R5 post in scope is also R1.
 - For R2, neither set has a note about a media error: the gold set has one note in total, the recall sample ten. A text search found one likely case; it is listed under *Outside the defined scope* below.
 
 **Priority** (`pri` column):
-- **A**: government document currently at **+1**. R1 is most likely to move these to 0. Gold 13, recall 5.
-- **B**: on-topic government document at 0 or -1 (an explicit outcome or problem may change the label), every R3 document, and on-topic parallel posts. Gold 55, recall 0.
-- **C**: off-topic government document. R1 cannot change a label that is excluded by topic, so these need a topic check only. Gold 29 (including #114), recall 35.
+- **A**: on-topic government or blogger document currently at **+1 or -1**. R1 is most likely to move these to 0. Gold 28 (14 government, 14 blogger), recall 6.
+- **B**: on-topic government document at 0 (an evaluation in the text may change the label), every other R3 document, and on-topic parallel posts. Gold 53, recall 0.
+- **C**: **out of scope**, not rechecked. Gold 29 (28 government, plus #114, an off-topic parallel mass comment), recall 35 (all government).
+
+**Why C is out of scope.** v1.1 changes only the sentiment of on-topic documents. Off-topic documents carry the sentinel sentiment 0 and are excluded by topic (§3.5), so R1 cannot change anything that is used. R2 can only move a document *to* `off_topic`, which these already are. R3 applies only to `policy_rate` / `fuel` documents, and none of these carries either tag. R5 changes no off-topic label either. No v1.1 rule turns an off-topic document into an on-topic one.
 
 ## How to find a row in the UI
 
@@ -35,14 +43,29 @@ In the gold set the UI shows `doc_id` as a uuid; the `UI doc_id` column gives it
 
 The v1.0 labels are in git: the gold set at HEAD, the recall sample at `5472f6c`. Changes can be diffed after the recheck. Pressing «Сохранить» rewrites `labeled_at` even when the labels stay the same.
 
-## Gold set (97)
+## Gold set: in scope (81)
 
 | pri | # | stratum, pos | UI doc_id | document | sent | topic | conf | rules |
 |---|---:|---|---|---|---:|---|---:|---|
+| A | 57 | blogger_kz, 3 | `2aede8fd` | post @atamekenbusiness_qaz:25918 | -1 | other | 2 | R1 |
+| A | 152 | blogger_kz, 9 | `003d0704` | post @vlastkz:22264 | -1 | other | 2 | R1 |
+| A | 186 | blogger_kz, 12 | `59947d29` | post @atamekenbusiness_qaz:26321 | -1 | taxes | 3 | R1 |
+| A | 70 | blogger_ru, 15 | `0a0acfc9` | post @kapitalkz:14942 | +1 | currency, policy_rate, inflation | 3 | R1, R3 policy_rate |
+| A | 93 | blogger_ru, 19 | `4e46fe93` | post @ForbesKaz:23167 | -1 | other | 3 | R1 |
+| A | 165 | blogger_ru, 30 | `61a1c3f0` | post @manualanomics:3698 | -1 | other | 2 | R1 |
+| A | 258 | blogger_ru, 52 | `49ef13df` | post @manualanomics:3741 | +1 | other | 2 | R1 |
+| A | 267 | blogger_ru, 55 | `ebc626e7` | post @manualanomics:3705 | -1 | other | 3 | R1 |
+| A | 277 | blogger_ru, 58 | `fb3b43d4` | post @tengenomika:9340 | +1 | other | 3 | R1 |
+| A | 314 | blogger_ru, 70 | `3c63ff6b` | post @manualanomics:3748 | -1 | other | 2 | R1 |
+| A | 317 | blogger_ru, 71 | `bbe97a56` | post @atamekenbusiness:32453 | -1 | other | 2 | R1 |
+| A | 337 | blogger_ru, 74 | `5ac2910d` | post @manualanomics:3749 | -1 | other | 2 | R1 |
+| A | 377 | blogger_ru, 82 | `6c2c4566` | post @tengenomika:9589 | -1 | other | 2 | R1 |
+| A | 393 | blogger_ru, 84 | `706795a9` | post @atamekenbusiness:32314 | -1 | other | 3 | R1 |
 | A | 4 | government_kz, 1 | `b5d2fb77` | post @samrukkazynaofficial:8712 | +1 | tariffs | 2 | R1, R5 parallel |
 | A | 81 | government_kz, 2 | `cac54a09` | post @samrukkazynaofficial:8707 | +1 | tariffs | 2 | R1, R5 parallel |
 | A | 124 | government_kz, 3 | `63e40b69` | post @samrukkazynaofficial:8699 | +1 | other | 2 | R1, R5 parallel |
 | A | 21 | government_ru, 3 | `927b082a` | post @KZgovernment:23635 | +1 | other | 3 | R1 |
+| A | 27 | government_ru, 6 | `12f8f6f0` | post @KZgovernment:23788 | -1 | taxes, wages | 3 | R1 |
 | A | 43 | government_ru, 8 | `c47c63c7` | post @KZgovernment:23476 | +1 | tariffs | 2 | R1 |
 | A | 61 | government_ru, 9 | `f0de216c` | post @aqorda_resmi:32812 | +1 | other | 3 | R1 |
 | A | 64 | government_ru, 10 | `1b665590` | post @KZgovernment:23789 | +1 | taxes | 3 | R1 |
@@ -56,7 +79,6 @@ The v1.0 labels are in git: the gold set at HEAD, the recall sample at `5472f6c`
 | B | 491 | blogger_kz, 38 | `39d7f5bd` | post @atamekenbusiness_qaz:25956 | 0 | fuel | 3 | R3 fuel |
 | B | 1 | blogger_ru, 1 | `4f0d1cc3` | post @halykfinance:4516 | 0 | fuel, currency | 3 | R3 fuel |
 | B | 6 | blogger_ru, 3 | `40c3edfb` | post @vlastkz:22483 | 0 | fuel, taxes, tariffs | 3 | R3 fuel |
-| B | 70 | blogger_ru, 15 | `0a0acfc9` | post @kapitalkz:14942 | +1 | currency, policy_rate, inflation | 3 | R3 policy_rate |
 | B | 181 | blogger_ru, 33 | `73275007` | post @kapitalkz:14934 | 0 | policy_rate | 2 | R3 policy_rate |
 | B | 200 | blogger_ru, 38 | `750345c1` | post @vlastkz:22281 | 0 | taxes, policy_rate, other | 2 | R3 policy_rate |
 | B | 241 | blogger_ru, 49 | `6e4aa963` | post @kapitalkz:14966 | 0 | currency, policy_rate | 3 | R3 policy_rate |
@@ -77,7 +99,6 @@ The v1.0 labels are in git: the gold set at HEAD, the recall sample at `5472f6c`
 | B | 120 | government_mixed, 1 | `c14ee136` | post @samrukkazynaofficial:9139 | 0 | other | 2 | R1, R5 parallel |
 | B | 323 | government_mixed, 3 | `6facb49c` | post @KZgovernment:23728 | 0 | other | 3 | R1, R5 parallel |
 | B | 10 | government_ru, 1 | `dbd8ea90` | post @KZgovernment:23334 | 0 | other | 3 | R1 |
-| B | 27 | government_ru, 6 | `12f8f6f0` | post @KZgovernment:23788 | -1 | taxes, wages | 3 | R1 |
 | B | 80 | government_ru, 13 | `80c3fceb` | post @tv24kz_rus:25742 | 0 | other | 2 | R1 |
 | B | 155 | government_ru, 19 | `05bd6ed8` | post @KZgovernment:23655 | 0 | other, tariffs | 2 | R1 |
 | B | 166 | government_ru, 20 | `55035764` | post @KZgovernment:23485 | 0 | tariffs | 2 | R1 |
@@ -107,6 +128,33 @@ The v1.0 labels are in git: the gold set at HEAD, the recall sample at `5472f6c`
 | B | 279 | mass_ru, 90 | `76070b80` | comment @halykfinance:1551 | 0 | taxes, other, policy_rate | 2 | R3 policy_rate |
 | B | 284 | mass_ru, 93 | `589d0aa9` | comment @tengenomika:26653 | -1 | policy_rate | 2 | R3 policy_rate |
 | B | 398 | mass_ru, 132 | `bb40370b` | comment @atamekenbusiness:583182 | -1 | policy_rate | 3 | R3 policy_rate |
+
+## Recall sample: in scope (6)
+
+| pri | # | stratum, pos | document | sent | topic | conf | rules |
+|---|---:|---|---|---:|---|---:|---|
+| A | 18 | blogger_mixed, 1 | post @ulysmediatg:21456 | -1 | other | 2 | R1 |
+| A | 3 | government_kz, 1 | post @KZgovernment:25050 | +1 | other | 2 | R1, R5 parallel |
+| A | 65 | government_kz, 6 | post @samrukkazynaofficial:9086 | +1 | other | 3 | R1, R5 parallel |
+| A | 15 | government_ru, 3 | post @KZgovernment:22898 | +1 | tariffs | 2 | R1 |
+| A | 74 | government_ru, 12 | post @samrukkazynaofficial:8415 | +1 | other | 2 | R1 |
+| A | 79 | government_ru, 14 | post @KZgovernment:24647 | +1 | other | 3 | R1 |
+
+## Outside the defined scope (optional)
+
+| # | stratum, pos | UI doc_id | document | sent | topic | conf | why |
+|---:|---|---|---|---:|---|---:|---|
+
+The text search also found four comments criticising outlets rather than their errors (gold #126, #231, #244; recall #47). All four are already `off_topic`, which is the v1.1 outcome, so they need no change.
+
+## Out of scope: listed for the record, not rechecked
+
+See *Why C is out of scope* above.
+
+### Gold set (29)
+
+| pri | # | stratum, pos | UI doc_id | document | sent | topic | conf | rules |
+|---|---:|---|---|---|---:|---|---:|---|
 | C | 250 | government_kz, 9 | `6f1b8684` | post @samrukkazynaofficial:8892 | 0 | off_topic | 3 | R1, R5 parallel |
 | C | 376 | government_kz, 14 | `1c34891b` | post @samrukkazynaofficial:8851 | 0 | off_topic | 3 | R1, R5 parallel |
 | C | 389 | government_kz, 15 | `661db87c` | post @samrukkazynaofficial:8727 | 0 | off_topic | 3 | R1, R5 parallel |
@@ -137,15 +185,10 @@ The v1.0 labels are in git: the gold set at HEAD, the recall sample at `5472f6c`
 | C | 490 | government_ru, 51 | `05939d26` | post @tv24kz_rus:25828 | 0 | off_topic | 3 | R1 |
 | C | 114 | mass_mixed, 11 | `bee5fb80` | comment @qumash_kz:2793304 | 0 | off_topic | 2 | R5 parallel |
 
-## Recall sample (40)
+### Recall sample (35)
 
 | pri | # | stratum, pos | document | sent | topic | conf | rules |
 |---|---:|---|---|---:|---|---:|---|
-| A | 3 | government_kz, 1 | post @KZgovernment:25050 | +1 | other | 2 | R1, R5 parallel |
-| A | 65 | government_kz, 6 | post @samrukkazynaofficial:9086 | +1 | other | 3 | R1, R5 parallel |
-| A | 15 | government_ru, 3 | post @KZgovernment:22898 | +1 | tariffs | 2 | R1 |
-| A | 74 | government_ru, 12 | post @samrukkazynaofficial:8415 | +1 | other | 2 | R1 |
-| A | 79 | government_ru, 14 | post @KZgovernment:24647 | +1 | other | 3 | R1 |
 | C | 14 | government_kz, 2 | post @qazaqstantv:50211 | 0 | off_topic | 3 | R1 |
 | C | 19 | government_kz, 3 | post @qazaqstantv:51476 | 0 | off_topic | 3 | R1 |
 | C | 30 | government_kz, 4 | post @aqorda_resmi:30369 | 0 | off_topic | 3 | R1, R5 parallel |
@@ -181,18 +224,3 @@ The v1.0 labels are in git: the gold set at HEAD, the recall sample at `5472f6c`
 | C | 115 | government_ru, 22 | post @tv24kz_rus:27859 | 0 | off_topic | 3 | R1 |
 | C | 116 | government_ru, 23 | post @tv24kz_rus:22354 | 0 | off_topic | 3 | R1 |
 | C | 119 | government_ru, 24 | post @tv24kz_rus:20945 | 0 | off_topic | 3 | R1 |
-
-## Outside the defined scope (optional)
-
-The criteria above do not select these documents, but the new rules may still apply to them.
-
-| # | stratum, pos | UI doc_id | document | sent | topic | conf | why |
-|---:|---|---|---|---:|---|---:|---|
-| 59 | mass_ru, 13 | `9dbee302` | comment @tengenomika:25997 | +1 | currency | 2 | R1 if it relays a directive |
-| 70 | blogger_ru, 15 | `0a0acfc9` | post @kapitalkz:14942 | +1 | currency, policy_rate, inflation | 3 | R1 if it relays a directive (also R3, listed above) |
-| 109 | mass_ru, 34 | `32eff6dc` | comment @halykfinance:2427 | +1 | other | 2 | R1 if it relays a directive |
-| 258 | blogger_ru, 52 | `49ef13df` | post @manualanomics:3741 | +1 | other | 2 | R1 if it relays a directive |
-| 277 | blogger_ru, 58 | `fb3b43d4` | post @tengenomika:9340 | +1 | other | 3 | R1 if it relays a directive |
-| 478 | mass_ru, 165 | `5d20f13e` | comment @kapitalkz:17370 | +1 | other | 2 | R1 if it relays a directive |
-
-The last six rows are every non-government document at +1 in the gold set. The recall sample has none. The text search also found four comments criticising outlets rather than their errors (gold #126, #231, #244; recall #47). All four are already `off_topic`, which is the v1.1 outcome, so they need no change.
