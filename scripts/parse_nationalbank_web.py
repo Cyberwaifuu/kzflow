@@ -931,7 +931,7 @@ def validate_rows(rows: list[dict], d_from: date, d_to: date) -> None:
     """Ассерты: окно, уникальность doc_id, непустой текст, язык, пересчёт word_count."""
     from_s, to_s = d_from.isoformat(), d_to.isoformat()
     doc_ids = set()
-    valid_langs = {"ru", "kz", "mixed", "other"}
+    valid_langs = {"ru", "kz", "mixed", "parallel", "other"}
     for r in rows:
         assert from_s <= r["date"][:10] <= to_s, f"date вне окна: {r['date']} ({r['doc_id']})"
         assert r["doc_id"] not in doc_ids, f"дубль doc_id: {r['doc_id']}"

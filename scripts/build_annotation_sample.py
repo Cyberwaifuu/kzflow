@@ -56,10 +56,9 @@ MIXED_MAX_SHARE: float = 0.20
 DAY_BASES: tuple[str, ...] = ("local", "utc")
 DEFAULT_DAY_BASIS: str = "local"
 # Языки, образующие именованные страты (mixed - до MIXED_MAX_SHARE; ru/kz по квотам).
-# "other" - не страта, только резерв для добора квоты actor_type в крайнем случае.
-STRATUM_LANGS: tuple[str, ...] = ("mixed", "kz", "ru")
+STRATUM_LANGS: tuple[str, ...] = ("mixed", "parallel", "kz", "ru")
 # Приоритет языков при доборе дефицита внутри actor-группы (kz первичен - upsampling).
-FALLBACK_LANG_PRIORITY: tuple[str, ...] = ("kz", "ru", "mixed", "other")
+FALLBACK_LANG_PRIORITY: tuple[str, ...] = ("kz", "ru", "mixed", "parallel", "other")
 
 # Критерии отбора
 MIN_WORDS: int = 10

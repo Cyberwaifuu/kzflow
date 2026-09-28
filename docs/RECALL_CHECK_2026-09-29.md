@@ -286,6 +286,38 @@ The same issue reaches the recall sample:
 
 The current detector gets 2 of 11 right. The two diagnostic rules classify all 11 as expected. These 11 were used to calibrate the rules, so this is a consistency check, not a validation.
 
+### C5. Threshold sensitivity (added 2026-09-29)
+
+These figures come from the corrected detector in `scripts/filter_and_annotate.py`, run read-only on v4. A **post** is `parallel` when its Kazakh paragraph blocks hold a set share of the letters in blocks with a detected language. That band was first 0.20-0.80 and was **set to 0.35-0.65 on 2026-09-29**. Comments are never `parallel`: a comment with Kazakh and Russian paragraphs (each side >= 20 %) is `mixed`.
+
+Real translations sit close to half and half: 856 of 863 parallel posts have a Kazakh share between 0.40 and 0.60, and the government 1st-99th percentile range is 0.448-0.571.
+
+Tightening the bounds changes almost nothing:
+
+| Kazakh-share bounds | government `parallel` | share of government layer | government Kazakh-only | blogger `parallel` |
+|---|---:|---:|---:|---:|
+| **0.35-0.65 (rule in force since 2026-09-29)** | **854** | **12.3 %** | **60.4 %** | **3** |
+| 0.20-0.80 (first rule) | 859 | 12.4 % | 60.4 % | 4 |
+| floor 0.30 or 0.35; ceiling 0.60 or 0.65 | 854 | 12.3 % | 60.4 % | 3 |
+| floor 0.30 or 0.35; ceiling 0.70 | 855 | 12.3 % | 60.4 % | 3 |
+| floor 0.40; ceiling 0.60 or 0.65 | 854 | 12.3 % | 60.4 % | 2 |
+| floor 0.40; ceiling 0.70 | 855 | 12.3 % | 60.4 % | 2 |
+
+- Across all nine floor x ceiling combinations, government `parallel` stays at 854-855 and the Kazakh-only share at 60.4 %.
+- The 4-5 government posts that drop out when the bounds tighten are relabelled `ru` (2-3), `mixed` (1) or `kz` (1).
+- **The language split does not depend on the exact bounds.**
+
+**With the band in force (0.35-0.65), the government layer is `kz` 4,198 (60.4 %), `ru` 1,883 (27.1 %), `parallel` 854 (12.3 %), `mixed` 15, `other` 3. So 39.4 % of government documents carry a full Russian text.**
+
+Narrowing the band from 0.20-0.80 moved six posts out of `parallel`:
+- @aqorda_resmi:29202 (Kazakh share 0.20, a Russian speech quoting a Kazakh proverb) -> `mixed`.
+- @nationalbankkz:5689 and :5636 (0.22-0.23, Russian coin announcements with an all-caps Kazakh coin title) -> `ru`.
+- @samrukkazynaofficial:9077 (0.67, a Russian results list full of Kazakh names) -> `ru`.
+- @kursivm:44072 (blogger, 0.21) -> `ru`.
+- @KZgovernment:25152 (0.72) -> `kz`. This one looks like a real translation followed by a long Russian list, so it is the cost of the ceiling.
+
+§C1-C3 used the diagnostic detector, which gave 847 parallel and 60.5 % Kazakh-only. The corrected detector differs in three ways: it ignores Kazakh proper nouns inside paragraph blocks, it drops the rule that the two languages must form two contiguous runs, and it applies the band above.
+
 ## D. Government official-only subset
 
 Channels: @KZgovernment, @aqorda_resmi, @nationalbankkz. Window: 274 local days, 2025-12-01 ... 2026-08-31, made up of 196 weekdays and 78 weekend days.
@@ -311,6 +343,29 @@ Channels: @KZgovernment, @aqorda_resmi, @nationalbankkz. Window: 274 local days,
 - @samrukkazynaofficial is excluded by definition, and it is 80 % parallel posts.
 
 Recommended form: a weekday-only daily series, or a weekly series, with the lag regression re-run on it. A 7-day daily series needs weekend pooling, such as Sat+Sun+Mon, or explicit missing-day handling.
+
+## E. Requirements for wave 2 (added 2026-09-29)
+
+**The gold set contains no Kazakh-only government document.**
+
+- All 19 gold government documents that the detector labelled `kz` are @samrukkazynaofficial parallel kz+ru posts. The corrected detector labels them `parallel`.
+- The full gold government split under the corrected detector is `ru` 53, `parallel` 21, `mixed` 1, `kz` 0 (75 documents).
+- The cause is the source of the gold set: it was drawn from v1 (2026-02-01 ... 05-25, the original 19 channels), before @qazaqstantv and @tv24kz_kaz were collected. In v4 those two channels hold 2,607 of the 4,207 Kazakh-only government documents.
+- Consequence: the "Kazakh government" cell that the per-language model evaluation depends on cannot be evaluated with the current gold set.
+
+**Requirement:** annotation wave 2 needs a quota of at least **50 Kazakh-only government posts**.
+
+"Kazakh-only" must come from the corrected detector (label `kz` once the `parallel` label exists). Under the v4 labels, the government `kz` cell still contains 840 parallel posts.
+
+**Open design question for the classifier step (recorded, not acted on).** A parallel post contains the same text twice, and the Kazakh half comes first in almost all of them (854 of 858 in the §C1 run). With an input limit of about 256 tokens, the model would see mostly the Kazakh half of a long parallel post. The sentiment of a parallel post would then be scored on Kazakh text even though a full Russian version exists. How to feed parallel posts to the classifier has to be decided before training.
+
+**For the pipeline specification: common-shock events inside the analysis window.** Three political events fall inside the window and can move every layer at once. How the lag regression treats them is decided in the specification. Dates are from official sources; they are not inferred from the data.
+
+| date | event |
+|---|---|
+| 15 March 2026 | Constitutional referendum |
+| 1 July 2026 | New Constitution enters into force; Mazhilis and Senate dissolved |
+| 23 August 2026 | Kurultai election, called by presidential decree; day of silence 22 August |
 
 ## Verdict
 

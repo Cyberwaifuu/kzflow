@@ -81,6 +81,15 @@ DOC_ID_PREFIX: dict[str, str] = {
 # Қазақша ерекше әріптер - code-switching эвристикасы үшін.
 KAZAKH_SPECIFIC: frozenset[str] = frozenset("әғқңөұүіһ")
 
+PARALLEL_MIN_BLOCK_LETTERS: int = 20
+PARALLEL_BLOCK_CONF: float = 0.70
+PARALLEL_MIN_SIDE_SHARE: float = 0.35
+# Комментарий: казахский и русский абзацы - переключение кодов ("mixed"). Полоса
+CODESWITCH_MIN_SIDE_SHARE: float = 0.20
+
+_TOKEN_RE = re.compile(r"[^\W\d_]+(?:[-‐'’][^\W\d_]+)*")
+_SENTENCE_BOUNDARY: frozenset[str] = frozenset(".!?…\n:")
+
 
 # 1. Загрузка словаря и построение матчеров
 def load_keywords() -> tuple[list[str], list[str]]:
@@ -159,11 +168,134 @@ def _cyrillic_share(letters: list[str]) -> float:
     return cyr / len(letters)
 
 
-def detect_language(text: str) -> tuple[str, bool]:
+def _is_sentence_initial(text: str, start: int) -> bool:
+    """
+    Стоит ли слово в начале предложения: слева от него до границы (.!?...:, перевод
+    строки, начало текста) нет букв, цифр, запятых и тире. Кавычки, скобки и эмодзи
+    """
+    i = start - 1
+    while i >= 0:
+        c = text[i]
+        if c in _SENTENCE_BOUNDARY:
+            return True
+        if c.isalnum() or c in ",-–—":
+            return False
+        i -= 1
+    return True
+
+
+def _mask_proper_nouns(text: str) -> str:
+    """
+    Убирает слова с заглавной буквы не в начале предложения, содержащие казахскую
+    букву, - имена собственные не входят в долю казахского. Текст, написанный
+    """
+    letters = [c for c in text if c.isalpha()]
+    if letters and sum(c.isupper() for c in letters) > 0.5 * len(letters):
+        return text
+    parts: list[str] = []
+    last = 0
+    for m in _TOKEN_RE.finditer(text):
+        token = m.group(0)
+        if (
+            token[0].isupper()
+            and any(c in KAZAKH_SPECIFIC for c in token.lower())
+            and not _is_sentence_initial(text, m.start())
+        ):
+            parts.append(text[last:m.start()])
+            parts.append(" ")
+            last = m.end()
+    parts.append(text[last:])
+    return "".join(parts)
+
+
+def _split_blocks(text: str) -> list[str]:
+    """Абзацные блоки. Граница - строка без букв и цифр: пустая или разделитель любого"""
+    blocks: list[str] = []
+    current: list[str] = []
+    for line in text.split("\n"):
+        if any(c.isalnum() for c in line):
+            current.append(line)
+        elif current:
+            blocks.append("\n".join(current))
+            current = []
+    if current:
+        blocks.append("\n".join(current))
+    return blocks
+
+
+def _lingua_block(text: str) -> tuple[str | None, int]:
+    """Язык фрагмента по lingua ("kz" / "ru" / None) и число букв. / Фрагмент тілі."""
+    letters = [c for c in text.lower() if c.isalpha()]
+    if len(letters) < PARALLEL_MIN_BLOCK_LETTERS or _cyrillic_share(letters) < 0.5:
+        return None, len(letters)
+    conf = {c.language: c.value for c in _DETECTOR.compute_language_confidence_values(text)}
+    if conf.get(Language.KAZAKH, 0.0) >= PARALLEL_BLOCK_CONF:
+        return "kz", len(letters)
+    if conf.get(Language.RUSSIAN, 0.0) >= PARALLEL_BLOCK_CONF:
+        return "ru", len(letters)
+    return None, len(letters)
+
+
+def _block_language(block: str) -> tuple[str | None, int]:
+    """Язык абзаца ("kz" / "ru" / None - не определён) и число букв в нём. Абзац,"""
+    clean = _URL_RE.sub(" ", block)
+    lang, n = _lingua_block(clean)
+    if lang != "ru":
+        masked = _mask_proper_nouns(clean)
+        if masked != clean:
+            masked_lang, masked_n = _lingua_block(masked)
+            if masked_lang == "ru":
+                return masked_lang, masked_n
+    return lang, n
+
+
+def _bilingual_blocks(text: str, min_side: float) -> bool:
+    """
+    Есть и казахские, и русские абзацы, и на каждую сторону приходится не меньше
+    min_side букв абзацев с определённым языком. Порог и смысл (перевод или
+    """
+    if not any(c in KAZAKH_SPECIFIC for c in text.lower()):
+        return False
+    blocks = _split_blocks(text)
+    if len(blocks) < 2:
+        return False
+    letters = {"kz": 0, "ru": 0}
+    for block in blocks:
+        lang, n = _block_language(block)
+        if lang is not None:
+            letters[lang] += n
+    total = letters["kz"] + letters["ru"]
+    return total > 0 and min(letters.values()) >= min_side * total
+
+
+def detect_language(text: str, *, comment: bool = False) -> tuple[str, bool]:
     """Возвращает (language, is_codeswitched)."""
-    if not text or not text.strip():
+    # Не строка (None, NaN, pd.NA) - текста нет. run() считает такие входы отдельно
+    if not isinstance(text, str) or not text.strip():
         return "other", False
 
+    # (П) Абзацы на двух языках - до анализа текста целиком. У поста это перевод,
+    if comment:
+        if _bilingual_blocks(text, CODESWITCH_MIN_SIDE_SHARE):
+            return "mixed", True
+    elif _bilingual_blocks(text, PARALLEL_MIN_SIDE_SHARE):
+        return "parallel", False
+
+    result = _classify_text(text)
+
+    if result[0] in ("kz", "mixed"):
+        masked = _mask_proper_nouns(text)
+        if (
+            masked != text
+            and any(c.isalpha() for c in masked)
+            and _classify_text(masked)[0] == "ru"
+        ):
+            return "ru", False
+    return result
+
+
+def _classify_text(text: str) -> tuple[str, bool]:
+    """Шаги 0-3 detect_language для текста целиком - прежняя логика, без изменений."""
     # Убираем URL/handle: латиница внутри ссылок занижает долю кириллицы и
     # уводит содержательные русские тексты в "other".
     clean = _URL_RE.sub(" ", text).strip()
@@ -226,6 +358,16 @@ def classify_file(name: str) -> str | None:
     if name.endswith("_posts.parquet"):
         return "posts"
     return None
+
+
+def _is_missing(value) -> bool:
+    """Значение отсутствует: None, NaN, pd.NA. Строка (в том числе пустая) - не"""
+    if value is None or isinstance(value, str):
+        return value is None
+    try:
+        return bool(pd.isna(value))
+    except (TypeError, ValueError):   # не скаляр (список, массив) - значение есть
+        return False
 
 
 def safe_read_parquet(
@@ -420,6 +562,7 @@ def run(
 
     # --- Счётчики отчёта / Есеп санауыштары ---
     total_raw = 0            # контент-кандидаты (posts + comments), без news_posts
+    language_input_missing = 0   # строки без текста (None/NaN) - не анализировались
     after_minlen = 0
     after_keyword = 0
     orphan_comments_encountered = 0
@@ -437,8 +580,14 @@ def run(
         df = df.assign(parsed_ts=pd.to_datetime(df["date"], utc=True, errors="coerce"))
 
         for row in df.itertuples(index=False):
-            raw_text = str(getattr(row, "text", "") or "")
+            text_value = getattr(row, "text", None)
             total_raw += 1
+
+            # Текста нет (None/NaN) - это не «короткий текст» и не язык "other":
+            if _is_missing(text_value):
+                language_input_missing += 1
+                continue
+            raw_text = str(text_value)
 
             # (5) минимальная длина
             if len(raw_text.strip()) < MIN_CHARS:
@@ -610,7 +759,9 @@ def run(
     # --- Аннотация языка + финальные поля (на выживших) / Тілді аннотациялау ---
     logger.info("Детекция языка для {} документов…", len(deduped))
     for doc in tqdm(deduped, desc="Детекция языка", unit="doc"):
-        lang, codeswitched = detect_language(doc["text"])
+        lang, codeswitched = detect_language(
+            doc["text"], comment=doc["source"] == SOURCE_LABELS["comments"],
+        )
         doc["doc_id"] = make_doc_id(doc["source"], doc["source_id"])
         doc["build_run_id"] = run_id
         doc["language"] = lang
@@ -780,6 +931,9 @@ def run(
         "unreadable_input_files": read_failures,   # пусто: иначе прогон не дошёл бы сюда
         "total_raw": total_raw,
         "news_reference_posts_excluded": news_reference,
+        # Строки без текста (None/NaN): не входят в after_minlen_filter и не
+        # получают язык. / Мәтіні жоқ жолдар: тілі анықталмайды.
+        "language_input_missing": language_input_missing,
         "after_minlen_filter": after_minlen,
         "after_keyword_filter": after_keyword,
         "after_dedup": n_collection,
@@ -947,6 +1101,7 @@ def _print_summary(report: dict) -> None:
     print(f"  вход:    {ident['input_files_total']} файлов, "
           f"{ident['input_rows_total']} строк, отпечаток {ident['input_fingerprint']}")
     print(f"  сырых контент-документов (posts+comments): {report['total_raw']}")
+    print(f"  без текста (None/NaN), не анализировались: {report['language_input_missing']}")
     print(f"  после minlen-фильтра:                      {report['after_minlen_filter']}")
     print(f"  после keyword/parent-фильтра:              {report['after_keyword_filter']}")
     print(f"  после дедупликации (всё окно сбора):        {report['after_dedup']}")
