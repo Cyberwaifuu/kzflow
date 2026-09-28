@@ -211,11 +211,13 @@ The new material is 83.4 % Russian and 15.0 % Kazakh, so the corpus-wide Kazakh 
 
 | layer | ru | kz | mixed |
 |---|---:|---:|---:|
-| government (unchanged) | 1,855 (26.7 %) | **5,037 (72.4 %)** | 58 (0.8 %) |
+| government (unchanged) | 1,855 (26.7 %) | 5,037 (72.4 %)† | 58 (0.8 %) |
 | blogger | 14,079 (82.7 %) | 2,716 (16.0 %) | 221 (1.3 %) |
 | mass | 54,860 (86.2 %) | 7,930 (12.5 %) | 596 (0.9 %) |
 
-The blogger layer's Kazakh share rises 14.1 % -> 16.0 %, mostly from `@ulysmedia` and `@qarzhylyq_sauat`. **The core asymmetry is untouched: government remains 72.4 % Kazakh while mass is 86.2 % Russian**, so the per-language model evaluation argued for in the v1->v3 comparison §10 remains mandatory and unaffected by this build.
+† The table shows the detector's labels. The government `kz` count includes 830 parallel kz+ru posts. For the measured split see [RECALL_CHECK_2026-09-29.md](RECALL_CHECK_2026-09-29.md) §C3.
+
+The blogger layer's Kazakh share rises 14.1 % -> 16.0 %, mostly from `@ulysmedia` and `@qarzhylyq_sauat`. **The core asymmetry is untouched: government remains 60.5 % Kazakh-only (plus 12.2 % parallel kz+ru; about 39 % of government documents carry a full Russian text), while mass is 86.2 % Russian.** *(Corrected 2026-09-29. This sentence previously read "72.4 % Kazakh", which is the detector's `kz` count including parallel posts; see [RECALL_CHECK_2026-09-29.md](RECALL_CHECK_2026-09-29.md) §C3.)* So the per-language model evaluation argued for in the v1->v3 comparison §10 remains mandatory and unaffected by this build.
 
 ---
 

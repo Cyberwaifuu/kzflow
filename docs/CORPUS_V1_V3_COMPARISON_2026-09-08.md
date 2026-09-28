@@ -334,12 +334,14 @@ Overall v3 is 80.2 % Russian and 18.7 % Kazakh, but that aggregate hides an almo
 
 | layer | n | ru | kz | mixed | other |
 |---|---:|---:|---:|---:|---:|
-| government | 6,953 | 1,855 (26.7 %) | **5,037 (72.4 %)** | 58 (0.8 %) | 3 (0.0 %) |
+| government | 6,953 | 1,855 (26.7 %) | 5,037 (72.4 %)† | 58 (0.8 %) | 3 (0.0 %) |
 | blogger | 9,707 | 8,196 (84.4 %) | 1,364 (14.1 %) | 146 (1.5 %) | 1 (0.0 %) |
 | mass | 53,087 | 45,853 (86.4 %) | 6,609 (12.4 %) | 434 (0.8 %) | 191 (0.4 %) |
 | **all** | **69,747** | **55,904 (80.2 %)** | **13,010 (18.7 %)** | **638 (0.9 %)** | **195 (0.3 %)** |
 
-**The government layer is 72.4 % Kazakh; the mass layer is 86.4 % Russian.** The two layers whose relationship the lag regression is built to measure are written predominantly in *different languages*.
+† The table shows the detector's labels. The government `kz` count includes 830 parallel kz+ru posts. For the measured split see [RECALL_CHECK_2026-09-29.md](RECALL_CHECK_2026-09-29.md) §C3.
+
+**The government layer is 60.5 % Kazakh-only and 12.2 % parallel kz+ru, so about 39 % of government documents carry a full Russian text. The mass layer is 86.4 % Russian.** *(Corrected 2026-09-29. This sentence previously read "72.4 % Kazakh", which is the detector's `kz` count including parallel posts; see [RECALL_CHECK_2026-09-29.md](RECALL_CHECK_2026-09-29.md) §C3.)* The two layers whose relationship the lag regression is built to measure are written predominantly in *different languages*.
 
 This makes a per-language breakdown mandatory in the sentiment-model comparison, for a specific reason rather than a general one: any model that performs unevenly across Russian and Kazakh will produce a systematic, layer-correlated bias. A model weaker on Kazakh degrades S_gov(t) and barely touches S_mass(t); the resulting difference between the series would be indistinguishable from a real difference in sentiment. Reporting one pooled accuracy figure would conceal exactly the error that matters most here.
 

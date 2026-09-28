@@ -467,7 +467,7 @@ So the sample must show, per layer, roughly **no more than 2 of 40 government, 3
 
 - **>= 4 of 40 on-topic in any layer (>= 10 %)** refutes the design at that layer: recall there would be below ~60 % for mass and ~75 % for government, and the discarded discourse would be comparable in size to the kept discourse.
 - **0-1 of 40** is consistent with the design but cannot certify the mass threshold: 0 of 40 leaves a 95 % upper bound near 7 %, twice the 3.2 % the mass layer needs. If the first 40 mass rows come back at 0-1, the honest next step is a second mass draw of >= 200 before calling recall adequate.
-- Watch the Kazakh government rows specifically. The rejected government pool is 62 % Kazakh and the kept government layer is 72 % Kazakh; if the 12 Kazakh government rows show on-topic content the Russian ones do not, recall is language-dependent in the layer where language already confounds everything else (v1->v3 comparison §10).
+- Watch the Kazakh government rows specifically. The rejected government pool is 62 % Kazakh and the kept government layer is 72 % Kazakh *(corrected 2026-09-29: both figures are the detector's `kz` labels, which include parallel kz+ru posts; measured, the kept layer is 60.5 % Kazakh-only and 12.2 % parallel, and about 39 % of government documents carry a full Russian text; see [RECALL_CHECK_2026-09-29.md](RECALL_CHECK_2026-09-29.md) §C3)*; if the 12 Kazakh government rows show on-topic content the Russian ones do not, recall is language-dependent in the layer where language already confounds everything else (v1->v3 comparison §10).
 
 ### What changes if recall turns out poor
 
