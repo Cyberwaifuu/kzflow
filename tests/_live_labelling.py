@@ -9,6 +9,9 @@ LIVE_LABELLING: tuple[str, ...] = (
     "data/annotation/.filter_rejected_sample_*.tmp",                  # её temp-файл до os.replace
     "data/annotation/filter_rejected_sample_*.parquet.unreadable_*",  # копия нечитаемой при слиянии
     "data/annotation/backups/filter_rejected_sample_*_before_session_*.parquet",  # резерв сессии
+    # Режим списка (--order-file): прогресс перепроверки пишет живая сессия.
+    "data/annotation/recheck/*.progress.json",                        # прогресс списка
+    "data/annotation/recheck/.*.progress.json.*.tmp",                 # его temp до os.replace
 )
 
 

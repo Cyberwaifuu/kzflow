@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import argparse
 import html
+import json
 import sys
 import time
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
+import pandas as pd
 import streamlit as st
 from loguru import logger
 
@@ -15,6 +17,7 @@ from loguru import logger
 # поэтому добавляем папку scripts/ в путь, как в остальных модулях проекта.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import annotation_helpers as H  # noqa: E402
+from utils import atomic_write_json  # noqa: E402
 
 
 # Какой файл размечаем
@@ -29,15 +32,22 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="parquet для разметки; по умолчанию золотой набор "
              "data/annotation/sample_for_labeling.parquet",
     )
+    parser.add_argument(
+        "--order-file", type=Path, default=None,
+        help="режим списка: CSV с колонками doc_id, priority, rules (и, по желанию, "
+             "document) — обходятся только эти документы и в этом порядке",
+    )
     return parser.parse_args(argv)
 
 
 # Streamlit перезапускает скрипт на каждый клик, sys.argv при этом тот же.
 # Относительный путь - от каталога запуска (запускайте из корня проекта).
 try:
-    INPUT_PATH: Optional[Path] = parse_args(sys.argv[1:]).input.resolve()
+    _ARGS = parse_args(sys.argv[1:])
+    INPUT_PATH: Optional[Path] = _ARGS.input.resolve()
+    ORDER_FILE: Optional[Path] = _ARGS.order_file.resolve() if _ARGS.order_file else None
 except SystemExit:  # argparse уже напечатал причину в терминал
-    INPUT_PATH = None
+    INPUT_PATH, ORDER_FILE = None, None
 
 st.set_page_config(
     page_title=("Разметка тональности" if INPUT_PATH is None or H.is_gold_sample(INPUT_PATH)
@@ -74,12 +84,87 @@ def display_path(path: Path) -> str:
         return str(path)
 
 
+# Режим списка
+ORDER_COLS: tuple[str, ...] = ("doc_id", "priority", "rules")
+
+
+def load_order_file(path: Path, df) -> tuple[list[int], dict[int, dict]]:
+    """Список для перепроверки -> (позиции в df в порядке списка, {позиция: метаданные})."""
+    if not path.is_file():
+        raise ValueError(f"файл списка не найден: `{path}`")
+    lst = pd.read_csv(path, dtype=str, keep_default_na=False)
+    missing = [c for c in ORDER_COLS if c not in lst.columns]
+    if missing:
+        raise ValueError(f"в файле списка нет колонок {missing} (нужны {list(ORDER_COLS)})")
+    if lst.empty:
+        raise ValueError("список пуст")
+    dup = sorted(lst.loc[lst["doc_id"].duplicated(), "doc_id"].unique())
+    if dup:
+        raise ValueError(f"doc_id повторяется в списке: {dup[:5]}")
+    pos_of = {str(d): i for i, d in enumerate(df["doc_id"])}
+    unknown = [d for d in lst["doc_id"] if d not in pos_of]
+    if unknown:
+        raise ValueError(f"{len(unknown)} doc_id из списка нет в файле разметки, например {unknown[:5]}")
+    order = [pos_of[d] for d in lst["doc_id"]]
+    meta = {
+        pos_of[r["doc_id"]]: {
+            "priority": r["priority"], "rules": r["rules"],
+            "document": r.get("document") or r["doc_id"],
+        }
+        for r in lst.to_dict("records")
+    }
+    return order, meta
+
+
+def progress_path(order_file: Path) -> Path:
+    """Файл прогресса рядом со списком. / Тізім жанындағы прогресс файлы."""
+    return order_file.with_suffix(".progress.json")
+
+
+def load_progress(order_file: Path) -> dict[str, dict]:
+    path = progress_path(order_file)
+    if not path.is_file():
+        return {}
+    reviewed = json.loads(path.read_text(encoding="utf-8")).get("reviewed", {})
+    return reviewed if isinstance(reviewed, dict) else {}
+
+
+def mark_reviewed(doc_id, action: str) -> None:
+    """
+    Отметить документ списка проверенным (saved / unchanged) и записать прогресс
+    атомарно. / Тізім құжатын тексерілген деп белгілеу.
+    """
+    progress = st.session_state.list_progress
+    progress[str(doc_id)] = {"action": action, "at": datetime.now().isoformat(timespec="seconds")}
+    atomic_write_json(
+        {
+            "order_file": st.session_state.order_file.name,
+            "input_file": st.session_state.input_path.name,
+            "reviewed": progress,
+        },
+        progress_path(st.session_state.order_file),
+    )
+
+
+def first_unreviewed_ptr() -> int:
+    """Первый непроверенный документ списка; если проверены все - последний."""
+    df, progress = st.session_state.df, st.session_state.list_progress
+    for i, pos in enumerate(st.session_state.order):
+        if str(df.iloc[pos]["doc_id"]) not in progress:
+            return i
+    return len(st.session_state.order) - 1
+
+
 # Инициализация сессии / Сессияны баптау
-def init_session(input_path: Path) -> None:
+def init_session(input_path: Path, order_file: Optional[Path] = None) -> None:
     """Один раз на сессию: читаем parquet, ставим точку возобновления, таймеры."""
     # Кадр в памяти пишется только в тот файл, из которого прочитан: если сессия
     # держит кадр другого файла, читаем заново, а не сохраняем его сюда.
-    if "df" in st.session_state and st.session_state.get("input_path") == input_path:
+    if (
+        "df" in st.session_state
+        and st.session_state.get("input_path") == input_path
+        and st.session_state.get("order_file") == order_file
+    ):
         return
     now = datetime.now()
     st.session_state.session_ts = now.strftime("%Y%m%d_%H%M%S")
@@ -98,13 +183,29 @@ def init_session(input_path: Path) -> None:
     if missing:
         st.error(f"`{input_path.name}` — не выборка для разметки: нет колонок {missing}.")
         st.stop()
+    list_order, list_meta = None, {}
+    if order_file is not None:
+        try:
+            list_order, list_meta = load_order_file(order_file, df)
+        except Exception as exc:  # noqa: BLE001 - показать словами; ничего не записано
+            st.error(f"Режим списка не запущен: {exc}. Ничего не записано.")
+            st.stop()
     st.session_state.input_path = input_path
+    st.session_state.order_file = order_file
     st.session_state.df = df
-    st.session_state.order = list(range(len(df)))          # порядок обхода (фильтры меняют)
-    st.session_state.filter_name = "все"
-
-    start = H.first_unlabeled_pos(df)
-    st.session_state.ptr = start if start is not None else len(df) - 1
+    st.session_state.list_mode = list_order is not None
+    st.session_state.list_meta = list_meta
+    if list_order is not None:
+        st.session_state.order = list_order                 # обход - только список, в его порядке
+        st.session_state.filter_name = f"список {order_file.name}"
+        st.session_state.list_progress = load_progress(order_file)
+        st.session_state.ptr = first_unreviewed_ptr()
+    else:
+        st.session_state.order = list(range(len(df)))      # порядок обхода (фильтры меняют)
+        st.session_state.filter_name = "все"
+        st.session_state.list_progress = {}
+        start = H.first_unlabeled_pos(df)
+        st.session_state.ptr = start if start is not None else len(df) - 1
     st.session_state.loaded_pos = -1                       # форсируем загрузку строки в модель
 
     st.session_state.session_backup_done = False
@@ -128,26 +229,48 @@ def current_abs_pos() -> int:
 
 
 # Загрузка значений строки в «модель» виджетов
+MODEL_KEYS: tuple[str, ...] = ("w_sentiment", "w_topics", "w_confidence", "w_notes",
+                               "w_actor_ok", "w_actor_fix")
+
+
+def model_from_row(row) -> dict:
+    """Значения формы, соответствующие сохранённым меткам документа."""
+    model = {
+        "w_sentiment": H.to_int_or_none(row["label_sentiment"]),
+        "w_topics": H.parse_topics(row["label_topic"]),
+        "w_confidence": H.to_int_or_none(row["label_confidence"]),
+        "w_notes": "" if H.is_missing(row["notes"]) else str(row["notes"]),
+        "w_actor_ok": None,
+        "w_actor_fix": None,
+    }
+    confirmed = row["label_actor_confirmed"]
+    if not H.is_missing(confirmed):
+        confirmed = str(confirmed)
+        if confirmed == H.normalize_assigned_actor(row["actor_type"]):
+            model["w_actor_ok"] = "Да"
+        else:
+            model["w_actor_ok"], model["w_actor_fix"] = "Нет", confirmed
+    return model
+
+
 def load_row_into_model(row) -> None:
     """Кладёт сохранённые значения документа в session_state до отрисовки виджетов."""
-    st.session_state.w_sentiment = H.to_int_or_none(row["label_sentiment"])
-    st.session_state.w_topics = H.parse_topics(row["label_topic"])
-    st.session_state.w_confidence = H.to_int_or_none(row["label_confidence"])
-    st.session_state.w_notes = "" if H.is_missing(row["notes"]) else str(row["notes"])
+    for key, value in model_from_row(row).items():
+        st.session_state[key] = value
 
-    assigned_confirm = H.normalize_assigned_actor(row["actor_type"])
-    confirmed = row["label_actor_confirmed"]
-    if H.is_missing(confirmed):
-        st.session_state.w_actor_ok = None
-        st.session_state.w_actor_fix = None
-    else:
-        confirmed = str(confirmed)
-        if confirmed == assigned_confirm:
-            st.session_state.w_actor_ok = "Да"
-            st.session_state.w_actor_fix = None
-        else:
-            st.session_state.w_actor_ok = "Нет"
-            st.session_state.w_actor_fix = confirmed
+
+def form_differs_from_row(row) -> bool:
+    """Отличается ли форма от сохранённых меток документа (темы - без учёта порядка)."""
+    saved = model_from_row(row)
+    for key in MODEL_KEYS:
+        cur, was = st.session_state.get(key), saved[key]
+        if key == "w_topics":
+            cur, was = sorted(cur or []), sorted(was or [])
+        elif key == "w_notes":
+            cur, was = (cur or "").strip(), (was or "").strip()
+        if cur != was:
+            return True
+    return False
 
 
 # Колбэки выбора
@@ -264,12 +387,33 @@ def save_and_next() -> None:
         return
 
     _record_session_progress(row["doc_id"])
+    if st.session_state.list_mode:
+        mark_reviewed(row["doc_id"], "saved")
     logger.info(
         "Сохранён [{}] doc_id={} sentiment={} topics={} conf={} actor={}",
         st.session_state.input_path.name, row["doc_id"], st.session_state.w_sentiment,
         st.session_state.w_topics, st.session_state.w_confidence, confirmed,
     )
     st.session_state.flash = ("success", f"Сохранено (doc_id={row['doc_id']}).")
+    advance()
+
+
+def unchanged_and_next() -> None:
+    """
+    on_click «Без изменений -> дальше» (режим списка): метки верны, в parquet
+    ничего не пишется (labeled_at не трогается), документ отмечается в прогрессе.
+    """
+    row = st.session_state.df.iloc[current_abs_pos()]
+    if form_differs_from_row(row):
+        st.session_state.flash = (
+            "error",
+            "Форма изменена — «Без изменений» не применено. Нажмите «Сохранить и далее», "
+            "чтобы сохранить изменения, или верните прежние значения.",
+        )
+        return
+    mark_reviewed(row["doc_id"], "unchanged")
+    logger.info("Без изменений [{}] doc_id={}", st.session_state.input_path.name, row["doc_id"])
+    st.session_state.flash = ("info", f"Без изменений (doc_id={row['doc_id']}).")
     advance()
 
 
@@ -396,16 +540,20 @@ def render_sidebar() -> None:
         st.divider()
         st.subheader("Фильтр набора")
         st.caption(f"Текущий: «{st.session_state.filter_name}» — {len(st.session_state.order)} док.")
-        st.button("Все документы", use_container_width=True,
-                  on_click=set_filter, args=("все",))
-        st.button("Только неразмеченные", use_container_width=True,
-                  on_click=set_filter, args=("unlabeled",))
-        st.button("Только confidence = 1", use_container_width=True,
-                  on_click=set_filter, args=("low_conf",))
-        strata = sorted(df["stratum_id"].astype(str).unique().tolist())
-        st.selectbox("По стратуму", ["—"] + strata, key="stratum_select")
-        st.button("Показать стратум", use_container_width=True,
-                  on_click=set_filter_from_stratum)
+        if st.session_state.list_mode:
+            # Фильтр заменил бы список - в режиме списка фильтров нет.
+            st.caption("Режим списка: обход только документов списка, фильтры отключены.")
+        else:
+            st.button("Все документы", use_container_width=True,
+                      on_click=set_filter, args=("все",))
+            st.button("Только неразмеченные", use_container_width=True,
+                      on_click=set_filter, args=("unlabeled",))
+            st.button("Только confidence = 1", use_container_width=True,
+                      on_click=set_filter, args=("low_conf",))
+            strata = sorted(df["stratum_id"].astype(str).unique().tolist())
+            st.selectbox("По стратуму", ["—"] + strata, key="stratum_select")
+            st.button("Показать стратум", use_container_width=True,
+                      on_click=set_filter_from_stratum)
 
         st.divider()
         st.text_input("Разметчик (labeled_by)", key="annotator")
@@ -421,6 +569,29 @@ def render_sidebar() -> None:
             st.session_state.use_hotkeys = False
             st.caption("streamlit-shortcuts не установлен — работаем мышью. "
                        "Установить: pip install streamlit-shortcuts")
+
+
+# Режим списка: счётчик и строка документа
+def render_list_status(row) -> None:
+    """Счётчик перепроверки и приоритет/правила текущего документа."""
+    order, progress = st.session_state.order, st.session_state.list_progress
+    df = st.session_state.df
+    ids = [str(df.iloc[pos]["doc_id"]) for pos in order]
+    done = [progress[d]["action"] for d in ids if d in progress]
+    n_saved, n_unchanged = done.count("saved"), done.count("unchanged")
+    st.markdown(
+        f"**Перепроверено {len(done)} из {len(order)}** "
+        f"(сохранено {n_saved} · без изменений {n_unchanged})"
+    )
+    meta = st.session_state.list_meta.get(current_abs_pos(), {})
+    status = progress.get(str(row["doc_id"]))
+    line = (f"Приоритет {meta.get('priority', '?')} · правила: {meta.get('rules', '?')} · "
+            f"{meta.get('document', row['doc_id'])}")
+    if status:
+        line += f" · ✓ уже проверен ({status['action']}, {status['at']})"
+    st.info(line)
+    if len(done) == len(order):
+        st.success(f"Все {len(order)} документов списка проверены.")
 
 
 # Основной экран документа
@@ -456,6 +627,8 @@ def render_document() -> None:
         f"&nbsp;·&nbsp; позиция {st.session_state.ptr + 1} из {len(order)} "
         f"в наборе «{st.session_state.filter_name}»"
     )
+    if st.session_state.list_mode:
+        render_list_status(row)
 
     # --- Flash-сообщение прошлого действия (не затирается концом набора) ---
     flash = st.session_state.flash
@@ -540,7 +713,12 @@ def render_document() -> None:
               disabled=st.session_state.ptr == 0, on_click=go_back)
     b2.button(SAVE_LABEL, key="nav_save", type="primary",
               use_container_width=True, on_click=save_and_next)
-    b3.button("Пропустить", key="nav_skip", use_container_width=True, on_click=skip_doc)
+    if st.session_state.list_mode:
+        # «Пропустить» пишет пометку в notes - при перепроверке файл трогать нельзя.
+        b3.button("Без изменений → дальше", key="nav_unchanged", use_container_width=True,
+                  on_click=unchanged_and_next)
+    else:
+        b3.button("Пропустить", key="nav_skip", use_container_width=True, on_click=skip_doc)
 
     # Опциональные hot-keys: связываем клавиши с кнопками по тексту.
     if st.session_state.get("use_hotkeys") and _SHORTCUTS_AVAILABLE:
@@ -563,7 +741,7 @@ def main() -> None:
             "Золотой набор НЕ открыт."
         )
         st.stop()
-    init_session(INPUT_PATH)
+    init_session(INPUT_PATH, ORDER_FILE)
     render_file_banner()
     st.title("Ручная разметка тональности")
     render_sidebar()
