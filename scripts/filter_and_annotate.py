@@ -83,9 +83,9 @@ KAZAKH_SPECIFIC: frozenset[str] = frozenset("әғқңөұүіһ")
 
 PARALLEL_MIN_BLOCK_LETTERS: int = 20
 PARALLEL_BLOCK_CONF: float = 0.70
+# Одна полоса для постов и комментариев (решение 2026-09-29): у комментария те же
+# абзацы на двух языках дают "mixed", а не "parallel". Ниже полосы - обычно русский
 PARALLEL_MIN_SIDE_SHARE: float = 0.35
-# Комментарий: казахский и русский абзацы - переключение кодов ("mixed"). Полоса
-CODESWITCH_MIN_SIDE_SHARE: float = 0.20
 
 _TOKEN_RE = re.compile(r"[^\W\d_]+(?:[-‐'’][^\W\d_]+)*")
 _SENTENCE_BOUNDARY: frozenset[str] = frozenset(".!?…\n:")
@@ -249,11 +249,7 @@ def _block_language(block: str) -> tuple[str | None, int]:
     return lang, n
 
 
-def _bilingual_blocks(text: str, min_side: float) -> bool:
-    """
-    Есть и казахские, и русские абзацы, и на каждую сторону приходится не меньше
-    min_side букв абзацев с определённым языком. Порог и смысл (перевод или
-    """
+def _bilingual_blocks(text: str) -> bool:
     if not any(c in KAZAKH_SPECIFIC for c in text.lower()):
         return False
     blocks = _split_blocks(text)
@@ -265,7 +261,7 @@ def _bilingual_blocks(text: str, min_side: float) -> bool:
         if lang is not None:
             letters[lang] += n
     total = letters["kz"] + letters["ru"]
-    return total > 0 and min(letters.values()) >= min_side * total
+    return total > 0 and min(letters.values()) >= PARALLEL_MIN_SIDE_SHARE * total
 
 
 def detect_language(text: str, *, comment: bool = False) -> tuple[str, bool]:
@@ -275,11 +271,8 @@ def detect_language(text: str, *, comment: bool = False) -> tuple[str, bool]:
         return "other", False
 
     # (П) Абзацы на двух языках - до анализа текста целиком. У поста это перевод,
-    if comment:
-        if _bilingual_blocks(text, CODESWITCH_MIN_SIDE_SHARE):
-            return "mixed", True
-    elif _bilingual_blocks(text, PARALLEL_MIN_SIDE_SHARE):
-        return "parallel", False
+    if _bilingual_blocks(text):
+        return ("mixed", True) if comment else ("parallel", False)
 
     result = _classify_text(text)
 

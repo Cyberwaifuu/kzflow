@@ -288,7 +288,9 @@ The current detector gets 2 of 11 right. The two diagnostic rules classify all 1
 
 ### C5. Threshold sensitivity (added 2026-09-29)
 
-These figures come from the corrected detector in `scripts/filter_and_annotate.py`, run read-only on v4. A **post** is `parallel` when its Kazakh paragraph blocks hold a set share of the letters in blocks with a detected language. That band was first 0.20-0.80 and was **set to 0.35-0.65 on 2026-09-29**. Comments are never `parallel`: a comment with Kazakh and Russian paragraphs (each side >= 20 %) is `mixed`.
+These figures come from the corrected detector in `scripts/filter_and_annotate.py`, run read-only on v4. A **post** is `parallel` when its Kazakh paragraph blocks hold a set share of the letters in blocks with a detected language. That band was first 0.20-0.80 and was **set to 0.35-0.65 on 2026-09-29**.
+
+Comments use the **same band** (one rule for all texts). A comment whose Kazakh and Russian paragraphs fall in the band is `mixed`, never `parallel`. Moving comments from an earlier 0.20 floor onto the band changed one v4 comment: gold @qumash_kz:2793304 is now `ru`. It is Russian text with a Kazakh place name («Өскемен», «өскеменцы»); lingua read one paragraph as Kazakh, giving a share of 0.25.
 
 Real translations sit close to half and half: 856 of 863 parallel posts have a Kazakh share between 0.40 and 0.60, and the government 1st-99th percentile range is 0.448-0.571.
 
@@ -314,7 +316,7 @@ Narrowing the band from 0.20-0.80 moved six posts out of `parallel`:
 - @nationalbankkz:5689 and :5636 (0.22-0.23, Russian coin announcements with an all-caps Kazakh coin title) -> `ru`.
 - @samrukkazynaofficial:9077 (0.67, a Russian results list full of Kazakh names) -> `ru`.
 - @kursivm:44072 (blogger, 0.21) -> `ru`.
-- @KZgovernment:25152 (0.72) -> `kz`. This one looks like a real translation followed by a long Russian list, so it is the cost of the ceiling.
+- @KZgovernment:25152 (0.72) -> `kz`. **Accepted as a known single error of the ceiling (decision, 2026-09-29).** It is a real translation followed by a long Russian list, which pushes the Kazakh share to 0.72.
 
 §C1-C3 used the diagnostic detector, which gave 847 parallel and 60.5 % Kazakh-only. The corrected detector differs in three ways: it ignores Kazakh proper nouns inside paragraph blocks, it drops the rule that the two languages must form two contiguous runs, and it applies the band above.
 
