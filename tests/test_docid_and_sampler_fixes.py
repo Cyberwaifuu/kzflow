@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import inspect
+import io
 import json
 import shutil
 import sys
@@ -26,6 +29,11 @@ OUT_DIR: Path | None = None
 
 CAPTURED: list[tuple[str, str]] = []
 FAILURES: list[str] = []
+
+# --input и --output обязательны (D4, D5); там, где проверяется другой флаг,
+# оба задаются явно.
+REQ_INPUT = ["--input", "corpus.parquet"]
+REQ_ARGS = [*REQ_INPUT, "--output", "out.parquet"]
 
 POST_COLS = ["id", "channel", "date", "text", "actor_type", "views", "forwards", "replies_count"]
 COMMENT_COLS = ["id", "parent_post_id", "channel", "date", "text", "actor_type", "user_hash"]
@@ -213,8 +221,8 @@ def d2_sampler_refuses_to_clobber_labels() -> None:
     check(any(lvl == "WARNING" and "--force" in t for lvl, t in since(m)),
           "и это отмечено WARNING")
 
-    check(bas.parse_args([]).force is False, "--force по умолчанию выключен")
-    check(bas.parse_args(["--force"]).force is True, "--force парсится")
+    check(bas.parse_args(REQ_ARGS).force is False, "--force по умолчанию выключен")
+    check(bas.parse_args([*REQ_ARGS, "--force"]).force is True, "--force парсится")
 
     # Живой файл разметки проекта защищён (только чтение, ничего не пишем).
     live = bas.DEFAULT_OUT_PARQUET
@@ -274,13 +282,11 @@ def d2b_backup_before_write() -> None:
 # D3. --input и отсутствие мутации глобалов
 def d3_input_and_no_globals() -> None:
     print("\nD3. Сэмплер умеет --input и не мутирует глобалы (находка 32)")
-    args = bas.parse_args([])
-    check(args.input_path == bas.DEFAULT_IN_PARQUET,
-          f"--input по умолчанию: {args.input_path.name}")
+    # Значения по умолчанию у --input больше нет - это проверяет D4.
     custom = bas.FILTERED_DIR / "all_documents_v3.parquet"
-    check(bas.parse_args(["--input", str(custom)]).input_path == custom,
+    check(bas.parse_args(["--input", str(custom), "--output", "out.parquet"]).input_path == custom,
           "--input принимает актуальный корпус (v3)")
-    check(bas.parse_args(["--output", "x.parquet"]).output == Path("x.parquet"),
+    check(bas.parse_args([*REQ_INPUT, "--output", "x.parquet"]).output == Path("x.parquet"),
           "--output по-прежнему работает")
 
     src = (PROJECT_ROOT / "scripts" / "build_annotation_sample.py").read_text(encoding="utf-8")
@@ -310,6 +316,151 @@ def d3_input_and_no_globals() -> None:
         bas.run(target_size=1, seed=1, output=d / "out.parquet", input_path=d / "in.parquet")
     check((bas.IN_PARQUET, bas.OUT_PARQUET, bas.OUT_REPORT) == before,
           "после прогона модульные константы не изменились")
+
+
+# D4. --input обязателен (2026-09-30): без него CLI молча рисовал из v1
+def _parse_failure(argv: list[str]) -> tuple[object, str]:
+    """(код SystemExit, stderr) разбора; (None, stderr) - если разбор прошёл."""
+    err = io.StringIO()
+    try:
+        with contextlib.redirect_stderr(err):
+            bas.parse_args(argv)
+    except SystemExit as exc:
+        return exc.code, err.getvalue()
+    return None, err.getvalue()
+
+
+def _error_text(err: str) -> str:
+    """Только текст ошибки argparse: строка usage перечисляет все флаги,
+    и проверка «сообщение называет --input» проходила бы по ней."""
+    return err.split("error:", 1)[1] if "error:" in err else ""
+
+
+def d4_input_required() -> None:
+    print("\nD4. --input обязателен: без него сэмплер молча рисовал из замороженного v1")
+    # --output задан везде, где возможно: отказ должен идти именно от --input.
+    for label, argv in (("без аргументов", []),
+                        ("только --output", ["--output", "x.parquet"]),
+                        ("пустой --input", ["--input", "", "--output", "x.parquet"])):
+        code, err = _parse_failure(argv)
+        check(code == 2, f"{label}: отказ с кодом 2 (получено {code})")
+        msg = _error_text(err)
+        check("--input" in msg and "обязател" in msg,
+              f"{label}: сообщение называет --input и говорит, что он обязателен")
+        check("Traceback" not in err, f"{label}: сообщение, а не трассировка")
+
+    _, err = _parse_failure([])
+    # Литералы - свои, не из модуля (правило 1): так воспроизводится набор 2026.
+    check("data/filtered/all_documents.parquet" in err and "--day-basis utc" in err
+          and "--seed 42" in err,
+          "сообщение подсказывает, как воспроизвести золотой набор 2026")
+    try:
+        err.encode("cp1251")
+        cp1251_ok = True
+    except UnicodeEncodeError:
+        cp1251_ok = False
+    check(bool(err) and cp1251_ok, "сообщение печатается в консоли cp1251 (находка 34 не повторяется)")
+
+    # main(): отказ до любой работы - run() не вызван, каталог логов не создан.
+    # logger подменён: main() снимает все обработчики loguru, в том числе захват теста.
+    d = case_dir("d4")
+    calls: list[dict] = []
+
+    def rec_run(**kw):
+        calls.append(kw)
+        return {}
+
+    logs = d / "logs"
+    with mock.patch.multiple(bas, run=rec_run, LOGS_DIR=logs, logger=mock.MagicMock()):
+        code = None
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                bas.main([])
+        except SystemExit as exc:
+            code = exc.code
+        check(code == 2, f"main() без --input: выход с кодом 2 (получено {code})")
+        check(not calls, "run() не вызван — корпус не читался")
+        check(not logs.exists(), "каталог логов не создан: отказ до любой работы")
+
+        corpus = d / "corpus_v4.parquet"
+        rc = bas.main(["--input", str(corpus), "--output", str(d / "out.parquet")])
+        check(rc == 0 and len(calls) == 1 and calls[0].get("input_path") == corpus,
+              "с --input run() получает ровно этот путь")
+
+
+# D5. --output обязателен; у run() нет входа по умолчанию (2026-09-30)
+def d5_output_required_and_run_input_keyword() -> None:
+    print("\nD5. --output обязателен (живой файл разметки — не значение по умолчанию); "
+          "run() без input_path не работает")
+    for label, argv in (("только --input", REQ_INPUT),
+                        ("пустой --output", [*REQ_INPUT, "--output", ""])):
+        code, err = _parse_failure(argv)
+        check(code == 2, f"{label}: отказ с кодом 2 (получено {code})")
+        msg = _error_text(err)
+        check("--output" in msg and "обязател" in msg and "--input обязател" not in msg,
+              f"{label}: сообщение называет --output и говорит, что он обязателен")
+        check("Traceback" not in err, f"{label}: сообщение, а не трассировка")
+
+    _, err = _parse_failure(REQ_INPUT)
+    # Литерал свой (правило 1): имя живого файла разметки проекта.
+    check("sample_for_labeling.parquet" in err,
+          "сообщение предупреждает, что живой файл разметки больше не цель по умолчанию")
+    try:
+        err.encode("cp1251")
+        cp1251_ok = True
+    except UnicodeEncodeError:
+        cp1251_ok = False
+    check(bool(err) and cp1251_ok, "сообщение печатается в консоли cp1251")
+
+    # main(): отказ до любой работы (logger подменён - см. D4).
+    d = case_dir("d5")
+    calls: list[dict] = []
+
+    def rec_run(**kw):
+        calls.append(kw)
+        return {}
+
+    logs = d / "logs"
+    with mock.patch.multiple(bas, run=rec_run, LOGS_DIR=logs, logger=mock.MagicMock()):
+        code = None
+        try:
+            with contextlib.redirect_stderr(io.StringIO()):
+                bas.main(["--input", str(d / "corpus.parquet")])
+        except SystemExit as exc:
+            code = exc.code
+    check(code == 2, f"main() без --output: выход с кодом 2 (получено {code})")
+    check(not calls, "run() не вызван — ни чтения, ни записи")
+    check(not logs.exists(), "каталог логов не создан: отказ до любой работы")
+
+    # run(): input_path - обязательный keyword-only, без значения по умолчанию.
+    param = inspect.signature(bas.run).parameters["input_path"]
+    check(param.kind is inspect.Parameter.KEYWORD_ONLY, f"input_path — keyword-only ({param.kind.name})")
+    check(param.default is inspect.Parameter.empty,
+          f"у input_path нет значения по умолчанию (сейчас: {param.default!r})")
+
+    reads: list[Path] = []
+    out = d / "run_out.parquet"
+
+    def rec_load(p, **k):
+        reads.append(Path(p))
+        return pd.DataFrame({"x": [1]}), {}
+
+    with mock.patch.multiple(
+        bas,
+        load_eligible=rec_load,
+        build_sample=lambda e, t, s: (pd.DataFrame([{"doc_id": "d", "label_sentiment": None}]), {}),
+        build_report=lambda *a, **k: {},
+        make_session_backup=lambda ts, src=None: None,
+    ):
+        raised = None
+        try:
+            bas.run(target_size=1, seed=1, output=out)
+        except TypeError as exc:
+            raised = exc
+    check(raised is not None and "input_path" in str(raised),
+          f"run() без input_path — TypeError с именем аргумента ({raised})")
+    check(not reads, f"корпус не читался (прочитано: {[p.name for p in reads]})")
+    check(not out.exists(), "выборка не записана")
 
 
 # Доля mixed, output_file отчёта, окно по местному дню
@@ -400,8 +551,9 @@ def s3_window_by_local_day() -> None:
 def s4_day_basis() -> None:
     print()
     print("S4. --day-basis: local по умолчанию; utc воспроизводит золотой набор 2026 года")
-    check(bas.parse_args([]).day_basis == "local", "по умолчанию --day-basis local")
-    check(bas.parse_args(["--day-basis", "utc"]).day_basis == "utc", "--day-basis utc принимается")
+    check(bas.parse_args(REQ_ARGS).day_basis == "local", "по умолчанию --day-basis local")
+    check(bas.parse_args([*REQ_ARGS, "--day-basis", "utc"]).day_basis == "utc",
+          "--day-basis utc принимается")
     v1 = bas.FILTERED_DIR / "all_documents.parquet"
     gold = set(pd.read_parquet(bas.DEFAULT_OUT_PARQUET, columns=["doc_id"])["doc_id"])
     overlap = {}
@@ -435,6 +587,8 @@ def main(out_dir: Path | None = None) -> None:
         d2_sampler_refuses_to_clobber_labels()
         d2b_backup_before_write()
         d3_input_and_no_globals()
+        d4_input_required()
+        d5_output_required_and_run_input_keyword()
         s1_mixed_is_capped()
         s2_report_names_real_output()
         s3_window_by_local_day()

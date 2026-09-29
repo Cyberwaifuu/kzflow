@@ -136,7 +136,7 @@ try:
     elif which == 'build_annotation_sample':
         import build_annotation_sample as m
         with mock.patch.object(m, 'LOGS_DIR', logs), mock.patch.object(m, 'run', leaky):
-            m.main(['--output', str(logs / 'x.parquet')])
+            m.main(['--input', str(logs / 'in.parquet'), '--output', str(logs / 'x.parquet')])
     elif which == 'filter_and_annotate':
         import filter_and_annotate as m
         with mock.patch.object(m, 'LOGS_DIR', logs), mock.patch.object(m, 'run', leaky):

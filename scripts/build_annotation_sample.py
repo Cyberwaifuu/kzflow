@@ -521,7 +521,7 @@ def run(
     seed: int,
     output: Path,
     *,
-    input_path: Path = DEFAULT_IN_PARQUET,
+    input_path: Path,        # без значения по умолчанию: иначе вызов без него молча брал v1
     force: bool = False,
     day_basis: str = DEFAULT_DAY_BASIS,
 ) -> dict:
@@ -561,6 +561,23 @@ def run(
     return report
 
 
+# Только кириллица и ASCII: сообщение печатается при каждом пропуске --input и
+# должно проходить через консоль cp1251.
+INPUT_REQUIRED_MSG: str = (
+    "--input обязателен: укажите корпус явно (раньше без него сэмплер молча брал "
+    "замороженный v1). Воспроизвести золотой набор 2026: --input "
+    "data/filtered/all_documents.parquet --day-basis utc --seed 42 --output "
+    "<временный файл, не живой sample_for_labeling.parquet>. Новая выборка: "
+    "--input <текущий рабочий корпус> --day-basis local."
+)
+OUTPUT_REQUIRED_MSG: str = (
+    "--output обязателен: укажите, куда писать выборку (раньше по умолчанию это был "
+    "живой золотой набор data/annotation/sample_for_labeling.parquet). Новая выборка: "
+    "--output data/annotation/<новый файл>.parquet; воспроизведение набора 2026: "
+    "--output <временный файл>."
+)
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Разбор аргументов / Аргументтерді талдау."""
     parser = argparse.ArgumentParser(
@@ -571,15 +588,19 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                         help="Целевой размер выборки (по умолчанию 500; спринт-минимум 300).")
     parser.add_argument("--seed", type=int, default=42,
                         help="Seed воспроизводимости (по умолчанию 42).")
-    parser.add_argument("--input", dest="input_path", type=Path, default=DEFAULT_IN_PARQUET,
+    parser.add_argument("--input", dest="input_path", type=Path, default=None,
                         help=(
-                            "Корпус, из которого рисуем выборку. Без него сэмплер мог "
-                            "читать ТОЛЬКО all_documents.parquet и не видел актуальную "
-                            "версию (аудит 2026-09-04, находка 32). / Таңдама алынатын корпус "
-                            f"(default: {DEFAULT_IN_PARQUET.name})."
+                            "ОБЯЗАТЕЛЕН. Корпус, из которого рисуем выборку. Значения по "
+                            "умолчанию нет: раньше им был замороженный v1 "
+                            f"({DEFAULT_IN_PARQUET.name}), и запуск без --input молча "
+                            "рисовал из него. / Таңдама алынатын корпус (міндетті)."
                         ))
-    parser.add_argument("--output", type=Path, default=DEFAULT_OUT_PARQUET,
-                        help="Путь к выходному Parquet (по умолчанию data/annotation/sample_for_labeling.parquet).")
+    parser.add_argument("--output", type=Path, default=None,
+                        help=(
+                            "ОБЯЗАТЕЛЕН. Путь к выходному Parquet. Значения по умолчанию "
+                            "нет: раньше им был живой золотой набор "
+                            f"({DEFAULT_OUT_PARQUET.name})."
+                        ))
     parser.add_argument("--force", action="store_true",
                         help=(
                             "Разрешить перезапись файла с ГОТОВОЙ разметкой. Без него "
@@ -592,7 +613,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                             "умолчанию) или utc. Золотой набор 2026 года нарисован с utc. / "
                             "Күн негізі: local (әдепкі) немесе utc."
                         ))
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    # Пустое значение даёт Path("."): это не файл, а тот же пропуск.
+    if args.input_path is None or args.input_path == Path("."):
+        parser.error(INPUT_REQUIRED_MSG)
+    if args.output is None or args.output == Path("."):
+        parser.error(OUTPUT_REQUIRED_MSG)
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
