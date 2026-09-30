@@ -557,11 +557,11 @@ def run(
     total_raw = 0            # контент-кандидаты (posts + comments), без news_posts
     language_input_missing = 0   # строки без текста (None/NaN) - не анализировались
     after_minlen = 0
-    after_keyword = 0
+    keyword_pass_prededup = 0   # v5: прошли бы прежний фильтр (до дедупа); не отсеиваются
     orphan_comments_encountered = 0
     truncated_docs: list[dict] = []   # Обрезка перестала быть молчаливой
 
-    candidates: list[dict] = []  # пережившие keyword-фильтр (до дедупа)
+    candidates: list[dict] = []  # все документы после minlen (до дедупа)
 
     content_files = [f for f in files if classify_file(f.name) in ("posts", "comments")]
     for path in tqdm(content_files, desc="Чтение и фильтрация", unit="file"):
@@ -598,7 +598,9 @@ def run(
             self_kz = matched_keywords(text, rx_kz)
             self_econ = bool(self_ru or self_kz)
 
-            # --- Раздельная логика удержания ---
+            # --- Раздельная логика фильтра: решение записывается, не отсеивает ---
+            # parent_ok - у постов и сирот None (родителя нет или он не найден).
+            parent_ok = None
             if kind == "posts":
                 actor = str(getattr(row, "actor_type", "") or "")
                 keep = self_econ
@@ -606,7 +608,6 @@ def run(
             else:  # comments -> actor_type = mass
                 actor = "mass"
                 pid = getattr(row, "parent_post_id", None)
-                parent_ok = None
                 if pid is not None and not pd.isna(pid):
                     parent_ok = parent_econ.get((channel, int(pid)))
                 if parent_ok is None:
@@ -626,9 +627,9 @@ def run(
                     else:
                         kept_reason = ""
 
-            if not keep:
-                continue
-            after_keyword += 1
+            # (v5) Решение фильтра - колонка keyword_pass, документ остаётся в корпусе:
+            if keep:
+                keyword_pass_prededup += 1
 
             if was_truncated:
                 truncated_docs.append({
@@ -679,6 +680,10 @@ def run(
                     "text": text,
                     "matched_keywords_ru": self_ru,
                     "matched_keywords_kz": self_kz,
+                    # Ключ из обоих словарей - один раз.
+                    "n_keywords_self": len(set(self_ru) | set(self_kz)),
+                    "parent_keyword_pass": parent_ok,
+                    "keyword_pass": keep,
                     "char_length_original": original_chars,
                     "raw_metadata": json.dumps(meta, ensure_ascii=False),
                 }
@@ -700,6 +705,15 @@ def run(
         raise UnreadableInputError(
             f"не прочитано {len(read_failures)} входных файлов: {listing}"
         )
+
+    # (v5) Инвариант: каждый документ, прошедший minlen, стал кандидатом. Прежний
+    if len(candidates) != after_minlen:
+        logger.error(
+            "ПОТЕРЯ ДОКУМЕНТОВ: minlen прошли {}, кандидатов {}. Ничего не записано. / "
+            "Құжаттар жоғалды: {} орнына {}.",
+            after_minlen, len(candidates), after_minlen, len(candidates),
+        )
+        raise RuntimeError(f"minlen прошли {after_minlen}, кандидатов {len(candidates)}")
 
     if truncated_docs:
         logger.warning(
@@ -766,10 +780,17 @@ def run(
         "doc_id", "source", "source_id", "channel_or_portal", "actor_type",
         "date", "local_day", "text", "language", "is_codeswitched",
         "matched_keywords_ru", "matched_keywords_kz",
+        "n_keywords_self", "parent_keyword_pass", "keyword_pass",
         "char_length", "char_length_original", "word_count",
         "build_run_id", "raw_metadata",
     ]
-    collection_df = pd.DataFrame(deduped, columns=columns)
+    # Типы - явно: у прогона без комментариев parent_keyword_pass весь пуст, и
+    # без приведения Arrow записал бы тип null вместо bool (правило 3).
+    collection_df = pd.DataFrame(deduped, columns=columns).astype({
+        "n_keywords_self": "int64",
+        "parent_keyword_pass": "boolean",
+        "keyword_pass": "bool",
+    })
 
     # doc_id теперь детерминирован, поэтому его уникальность - проверяемый
     # инвариант, а не свойство генератора случайных чисел.
@@ -891,6 +912,20 @@ def run(
         if src == "telegram_comment"
     )
 
+    # (v5) Решение прежнего фильтра - по слоям окна, без отсева.
+    # (v5) Бұрынғы сүзгі шешімі - терезе қабаттары бойынша.
+    kw_pass = out_df["keyword_pass"].astype(bool)
+    keyword_pass_by_actor = {
+        actor: {"true": int((kw_pass & (out_df["actor_type"] == actor)).sum()),
+                "false": int((~kw_pass & (out_df["actor_type"] == actor)).sum())}
+        for actor in sorted(by_actor)
+    }
+    parent_pass = Counter(
+        "null" if pd.isna(v) else ("true" if v else "false")
+        for v in out_df.loc[out_df["source"] == SOURCE_LABELS["comments"], "parent_keyword_pass"]
+    )
+    n_self = out_df["n_keywords_self"]
+
     codeswitched_n = int(out_df["is_codeswitched"].sum())
 
     report = {
@@ -928,7 +963,7 @@ def run(
         # получают язык. / Мәтіні жоқ жолдар: тілі анықталмайды.
         "language_input_missing": language_input_missing,
         "after_minlen_filter": after_minlen,
-        "after_keyword_filter": after_keyword,
+        # v5: этапа «после keyword-фильтра» нет - решение фильтра в keyword_gate.
         "after_dedup": n_collection,
         "after_analysis_window": n_final,
         # Две разные операции - два разных числа.
@@ -1012,14 +1047,46 @@ def run(
                 "лишь на 6 дней, и неполный месяц исказил бы месячные агрегаты."
             ),
         },
+        # (v5) Ключевые слова - признаки, а не фильтр. / Кілт сөздер - белгі, сүзгі емес.
+        "keyword_gate": {
+            "applied": False,
+            "policy": (
+                "С v5 (2026-10-01) в корпусе все документы окна после minlen и "
+                "дедупа. keyword_pass — решение прежнего фильтра: пост — свои ключи; "
+                "комментарий — ключи родителя ИЛИ свои; сирота — свои. "
+                "parent_keyword_pass — у комментариев с найденным родителем, у постов "
+                "и сирот пусто. n_keywords_self — число разных ключей в самом тексте. "
+                "Фильтр удерживает около 60 % экономических документов "
+                "(docs/RECALL_CHECK_2026-09-29.md §F)."
+            ),
+            "keyword_pass_prededup": {
+                "true": keyword_pass_prededup,
+                "false": after_minlen - keyword_pass_prededup,
+            },
+            "keyword_pass_by_actor": keyword_pass_by_actor,
+            "parent_keyword_pass_comments": {
+                "true": parent_pass.get("true", 0),
+                "false": parent_pass.get("false", 0),
+                "null": parent_pass.get("null", 0),
+            },
+            "n_keywords_self": {
+                "0": int((n_self == 0).sum()),
+                "1": int((n_self == 1).sum()),
+                "2": int((n_self == 2).sum()),
+                "3": int((n_self == 3).sum()),
+                "4+": int((n_self >= 4).sum()),
+            },
+        },
         "comment_retention_path": {
             "kept_by_parent_only": comment_reasons.get("parent", 0),
             "kept_by_self_only": comment_reasons.get("self", 0),
             "kept_by_both": comment_reasons.get("both", 0),
             "kept_by_orphan_self": comment_reasons.get("orphan_self", 0),
+            # v5: комментарии, которые прежний фильтр отбросил бы (kept_reason пуст).
+            "not_passed": comment_reasons.get("", 0),
             "orphan_comments_encountered_prededup": orphan_comments_encountered,
         },
-        "posts_kept_by_keyword": int((out_df["source"] == "telegram_post").sum()),
+        "posts_kept_by_keyword": int(((out_df["source"] == "telegram_post") & kw_pass).sum()),
         "by_actor": dict(by_actor),
         "by_language": dict(by_language),
         "by_source": dict(by_source),
@@ -1075,7 +1142,9 @@ def run(
             out_parquet.name, n_final, out_collection.name, n_collection, out_report.name,
         )
     else:
-        atomic_write_parquet(collection_df, out_collection, columns, expected_rows=n_collection)
+        # Ожидание - по счётчикам цикла, а не len(collection_df): minlen - дубли.
+        atomic_write_parquet(collection_df, out_collection, columns,
+                             expected_rows=after_minlen - dup_pair - dup_hash_posts)
         logger.success("Окно сбора: {} документов → {}", n_collection, out_collection)
         atomic_write_parquet(out_df, out_parquet, columns, expected_rows=n_final)
         logger.success("Аналитическое окно: {} документов → {}", n_final, out_parquet)
@@ -1096,7 +1165,9 @@ def _print_summary(report: dict) -> None:
     print(f"  сырых контент-документов (posts+comments): {report['total_raw']}")
     print(f"  без текста (None/NaN), не анализировались: {report['language_input_missing']}")
     print(f"  после minlen-фильтра:                      {report['after_minlen_filter']}")
-    print(f"  после keyword/parent-фильтра:              {report['after_keyword_filter']}")
+    kg = report["keyword_gate"]
+    print(f"  keyword_pass до дедупа (фильтр НЕ применяется): "
+          f"{kg['keyword_pass_prededup']['true']} да / {kg['keyword_pass_prededup']['false']} нет")
     print(f"  после дедупликации (всё окно сбора):        {report['after_dedup']}")
     aw = report["analysis_window"]
     print(f"  аналитическое окно {aw['analysis']['start']} … {aw['analysis']['end']} "
@@ -1124,8 +1195,10 @@ def _print_summary(report: dict) -> None:
     cr = report["comment_retention_path"]
     print(f"  комментарии: по теме родителя {cr['kept_by_parent_only']}, "
           f"по своему слову {cr['kept_by_self_only']}, по обоим {cr['kept_by_both']}, "
-          f"сироты {cr['kept_by_orphan_self']}")
+          f"сироты {cr['kept_by_orphan_self']}, фильтр не прошли {cr['not_passed']}")
     print(f"  посты по ключу: {report['posts_kept_by_keyword']}")
+    print(f"  keyword_pass по слоям (окно): {kg['keyword_pass_by_actor']}")
+    print(f"  n_keywords_self (окно): {kg['n_keywords_self']}")
     cw = report["corpus_window"]
     print(f"  охват корпуса: {cw['min_local_day']} … {cw['max_local_day']} "
           f"({cw['days_covered_local']} местных дней)")

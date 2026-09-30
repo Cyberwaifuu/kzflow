@@ -13,6 +13,9 @@ logs/
 data/filtered/*_collection_window.parquet
 # Близнец v1 под старым именем, до соглашения «_collection_window» - тот же тип файла.
 data/filtered/all_documents_full_window.parquet
+# Корпус v5 не в git: 91,5 МБ и user_hash 148 тыс. комментариев.
+# Воспроизводится: filter_and_annotate.py --output ..._v5.parquet.
+data/filtered/all_documents_v5.parquet
 
 # Python
 venv/
