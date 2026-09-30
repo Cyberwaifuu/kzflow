@@ -393,7 +393,7 @@ The rule (a separate script, not part of the pipeline):
 - The mass hits are concentrated. 82 of the 140 are @zakonkz comments from 23 accounts, and 3 of those accounts wrote 41 of them. Over the whole layer, 66 accounts wrote the 140, and the top 5 wrote 52. With a cap of 1, 2 or 3 documents per account, the pool is 66, 90 or 101 documents.
 - The gold set contains 2 flagged documents: a97d8fe6 and @qumash_kz:2793330.
 
-**Requirement:** annotation wave 2 needs a code-switching quota drawn from the mass comments this rule flags, with a cap per account. In v4 the pool supports about 90 documents at 2 per account. Wave 2 is drawn from v5, whose mass layer also contains the comments the keyword gate rejected, so the rule must be re-run on v5 before the draw.
+**Requirement (decision 2026-10-01):** annotation wave 2 needs a code-switching quota drawn from the mass comments this rule flags, with a cap of **2 documents per account**, so that the code-switching hypothesis is not tested on the speech of three people. In v4 the pool supports about 90 documents at that cap. Wave 2 is drawn from v5, whose mass layer also contains the comments the keyword gate rejected, so the rule must be re-run on v5 before the draw.
 
 Examples (the switched words in bold):
 
@@ -404,3 +404,57 @@ Examples (the switched words in bold):
 ## Verdict
 
 **The keyword gate fails the recall test that was set in advance.** Every layer has at least 4 of 40 rejected documents on-topic, and post-stratified, the gate keeps about 55 % of on-topic documents (54.4 % over all lengths, 56.2 % like-for-like at 10-280 words), far below the 80 % the current design needs. How firm this is depends on the layer. For bloggers it is firm: 11 of 40 are on-topic, 6 of them at confidence 3, and recall stays at 50-59 % under every consistent definition; it rises to 70 % only if confidence-2 labels are demoted on the rejected side alone. Government recall is probably below 80 %, but the language-cell figure overstates the loss: once the sample's excess of institutional channels and parallel posts is corrected, government recall is 71-76 %. Mass is undecided, because it rests on three short confidence-2 comments: recall is 51 % with them and 91-96 % without. **What the gate loses is almost entirely topic `other`** (18 of 20 misses), while recall for the named topics is about 90 % or higher. The dictionary therefore works as a gate for topic-specific series but not for a general economic-discourse index. That supports the design inversion described on 2026-09-10 (a classifier scores the whole in-window pool) for the blogger layer and for any series that includes `other`. The mass layer needs a draw of at least 200 before it can be decided. **The language picture also needs restating.** The government layer is 60.5 % Kazakh-only, not "72.4 % Kazakh": 12.2 % of it is parallel kz+ru posts that the detector labels `kz`, and 39 % of government documents carry a full Russian text. Government `mixed` is mostly Russian text with Kazakh names, as is about half of blogger `mixed`, and the detector gets only 2 of the 11 manual test cases right. **The official-only government series (3,348 docs) is viable as a robustness check on weekdays or weekly**: 188 of 196 weekdays have >= 3 docs and every full week has >= 33. It is not viable as a 7-day daily series, since only 27 of 78 weekend days reach 3 docs. Nothing was fixed; the recall-sample labels are still uncommitted.
+
+## F. Final recall after the codebook v1.1 recheck (2026-10-01)
+
+This is the keyword-gate recall for Chapter 2. It replaces the recall figures in §B3-B4 and in the Verdict. Read-only; computed from the committed labels.
+
+| input | identity |
+|---|---|
+| recall sample | `data/annotation/filter_rejected_sample_2026-09-10.parquet`, commit 7bd83f9, sha256 `ae541557...de62` |
+| gold set | `data/annotation/sample_for_labeling.parquet`, commit 8edec17, sha256 `c25bb1e5...ae86` |
+| rejected pools, v4 kept counts | §B1 and §B4, unchanged |
+
+**Result: the keyword gate keeps 60 % of on-topic documents** (59.8 %, 95 % interval 36-81 %) when confidence-2 labels count as on-topic, and **62 %** (62.3 %, 24-91 %) when they count as off-topic on both sides. **Range: 60-62 %.**
+
+### F1. What changed in the labels
+
+- **Recall sample: 19 of 120 on-topic** (was 20). @kapitalkz:17962 moved to `off_topic` under §3.7, so mass is 3/40 (was 4/40). Government 5/40 and blogger 11/40 are the same documents as in §A2.
+- The recheck moved @KZgovernment:25050 and :22898 from +1 at confidence 2 to 0 at confidence 3. Of the 19 on-topic documents, 8 are confidence 2 and 11 are confidence 3; in government, 4 of 5 are now confidence 3 (was 2 of 5).
+- **Gold set: 214 on-topic** (was 217). Three blogger posts moved to `off_topic`: @halykfinance:4516, @atamekenbusiness_qaz:25918, @vlastkz:22264. Gold precision is now government 47/75, blogger 85/150 (was 88/150), mass 82/275. Of the 214, 133 are confidence 2.
+- No on-topic document in either set is confidence 1, so "confidence-2 out" demotes every uncertain label.
+
+### F2. Recall by layer
+
+The method is the one in §B3-B4:
+- share = Σ N_c*p_c / Σ N_c over the 9 actor x language cells of the rejected 10-280-word pool (§B1);
+- captured = gold precision x v4 kept documents; missed = share x full rejected pool of the layer;
+- recall = captured / (captured + missed).
+
+"Conf-2 out" demotes confidence-2 labels on both sides, as in §B4 scenario C.
+
+| layer | on-topic of 40 (conf 3 only) | share, conf-2 in (Wilson 95 %) | **recall, conf-2 in** (95 %) | share, conf-2 out | **recall, conf-2 out** (95 %) | **range** |
+|---|---:|---|---|---|---|---|
+| government | 5 (4) | 15.0 % (5.9-33.2) | 58.7 % (31.7-82.9) | 13.5 % (5.0-31.5) | 33.4 % (10.3-71.1) | **33-59 %** |
+| blogger | 11 (6) | 25.4 % (13.8-42.1) | 58.1 % (39.9-76.4) | 15.3 % (6.8-30.9) | 47.2 % (22.2-75.7) | **47-58 %** |
+| mass | 3 (1) | 8.2 % (2.5-24.1) | 60.9 % (27.6-88.1) | 0.5 % (0.0-13.0) | 90.7 % (18.0-99.8) | **61-91 %** |
+| **all** | **19 (11) of 120** | 11.3 % (5.0-23.5) | **59.8 % (36.2-81.0)** | 4.0 % (1.0-13.9) | **62.3 % (23.8-90.5)** | **60-62 %** |
+
+Intervals:
+- The per-cell rates are as in §B2, except mass, ru, now 2/24 (8.3 %, Wilson 2.3-25.8).
+- The layer and overall share intervals are Wilson intervals at the Kish effective sample size, n_eff = 1 / Σ (W_c² / n_c): 26 for government, 34 for blogger, 28 for mass and 46 overall.
+- The recall interval combines the 97.5 % Wilson intervals of gold precision and of the share at their unfavourable ends, so it covers at least 95 % (Bonferroni).
+- The "all" row uses gold precision post-stratified by v4 kept documents per layer: 37.6 % with confidence-2 in, 14.6 % with it out.
+
+### F3. How to read it
+
+- **The overall figure hardly moves with the confidence-2 rule (60-62 %), but the layers move in opposite directions.** Dropping confidence-2 labels lowers government and blogger recall and raises mass recall. The overall figure is dominated by mass, whose rejected pool is 148,118 of 195,990.
+- **Government falls to 33 % with confidence-2 out** because gold precision falls from 47/75 to 15/75: 32 of the 47 gold government on-topic labels are confidence 2, while 4 of the 5 rejected government on-topic labels are confidence 3. Split as in §B3 (parallel vs. Kazakh-only, or broadcaster vs. institutional), government recall with confidence-2 in stays 71-76 %, because the five documents are the same.
+- **Blogger is firm:** 47-58 %, and 6 of its 11 rejected on-topic posts are confidence 3.
+- **Mass is still undecided.** It rests on 3 of 40 documents, 2 of them confidence 2. The screen set in advance (>= 4 of 40 on-topic refutes the gate for a layer, §A1) is now met by government (5; 4 at confidence 3) and blogger (11; 6), but not by mass (3; 1). A second mass draw of at least 200 is still needed before the mass figure is quoted on its own.
+- **Like-for-like at 10-280 words on both sides** (§B4 scenario D): 59.8 % (40.5-77.7) with confidence-2 in, 55.4 % (26.5-82.0) with it out. The extrapolation to documents under 10 words does not drive the result.
+- **Pools as §B1, not as v5.** Corpus v5 (built 2026-10-01) also removes same-day duplicate posts from the rejected side: 491 in the window, 489 of them government (20,024 instead of 20,513). §B1 kept the duplicates on purpose, and this section follows it. With v5's pools, government recall is 59.3 % instead of 58.7 % (33.9 % instead of 33.4 % with confidence-2 out), and the overall figure moves by at most 0.2 points.
+- **Demoting confidence 2 on the recall side only** (§B4 scenario B) gives 81.0 %. It is not a valid comparison, because the gold side keeps its confidence-2 labels.
+- Against §B4 (54.4 %), the overall rise to 59.8 % comes from mass (51.5 -> 60.9 %) after @kapitalkz:17962 left the on-topic set. Government is unchanged at 58.7 %; blogger moves from 59.0 to 58.1 % with the three gold posts.
+
+**For Chapter 2:** keyword-gate recall is **60 %** (59.8 %; 95 % interval 36-81 %), and **60-62 %** depending on how confidence-2 labels are counted. By layer it is government 33-59 %, blogger 47-58 % and mass 61-91 %; the mass figure rests on 3 documents. The gate misses the 80 % the current design needs overall and in the government and blogger layers under both counting rules; mass reaches it only with confidence-2 labels counted off-topic (91 %).
