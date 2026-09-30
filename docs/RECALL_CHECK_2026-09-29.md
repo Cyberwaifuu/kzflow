@@ -369,6 +369,38 @@ Recommended form: a weekday-only daily series, or a weekly series, with the lag 
 | 1 July 2026 | New Constitution enters into force; Mazhilis and Senate dissolved |
 | 23 August 2026 | Kurultai election, called by presidential decree; day of silence 22 August |
 
+**Code-switching quota: seed (added 2026-10-01).** Read-only scan of v4. No label and no detector rule was changed.
+
+Gold document `a97d8fe6…` (`tgcomment_@atamekenbusiness_qaz:299748`) is Kazakh with Russian words inside its sentences («именно», «качествасы»). The detector labels it `kz`, both in v4 and after the 2026-09-29 correction. Its stored label stays `kz`. To size a code-switching quota for wave 2, v4 was scanned for documents like it.
+
+The rule (a separate script, not part of the pipeline):
+- **Candidates:** the 15,269 v4 documents that the corrected detector labels `kz` or `ru` and that contain a Kazakh-specific letter.
+- **Kazakh token:** has a Kazakh-specific letter, or is at least 20 times more frequent in Kazakh-only v4 documents than in pure-Russian ones.
+- **Russian token:** the reverse frequency test, or a Russian stem with a Kazakh ending whose stem is rare in Kazakh text («качествасы»).
+- **Not counted:** proper nouns and the lowercase words that follow them («Қазақстан темір жолы»), quoted spans, hashtags, abbreviations, Latin words, «теңге», and words that are both Russian and Kazakh (я, от, а, с).
+- **Flag:** one sentence with at least 2 distinct Kazakh and 2 distinct Russian tokens, or at least 2 sentences with one of each.
+
+| layer | candidates | flagged (`kz` / `ru`) | read | code-switching | estimate |
+|---|---:|---:|---:|---:|---:|
+| government | 4,531 | 7 (3 / 4) | all 7 | 0 | 0 |
+| blogger | 3,548 | 13 (6 / 7) | all 13 | 2 | 2 |
+| mass | 7,190 | 140 (134 / 6) | 20 at random | 19 | ~ 133 (107-139) |
+| all | 15,269 | 160 | 40 | 21 | ~ 135 |
+
+- The mass estimate is 140 x 19/20. The interval applies the Wilson 95 % interval of 19/20 (76-99 %) to the 140.
+- In government and blogger posts the rule mostly finds names of sports and rituals («қазақ күресі», «құда түсу»), Russian glosses in brackets («(основной долг)») and loanwords with Kazakh endings. Real switching there is 0 of 7 and 2 of 13, so no quota comes from those layers.
+- The detector labels 134 of the 140 flagged mass comments `kz`. A language cell cannot find them, so wave 2 needs a separate quota.
+- The mass hits are concentrated. 82 of the 140 are @zakonkz comments from 23 accounts, and 3 of those accounts wrote 41 of them. Over the whole layer, 66 accounts wrote the 140, and the top 5 wrote 52. With a cap of 1, 2 or 3 documents per account, the pool is 66, 90 or 101 documents.
+- The gold set contains 2 flagged documents: a97d8fe6 and @qumash_kz:2793330.
+
+**Requirement:** annotation wave 2 needs a code-switching quota drawn from the mass comments this rule flags, with a cap per account. In v4 the pool supports about 90 documents at 2 per account. Wave 2 is drawn from v5, whose mass layer also contains the comments the keyword gate rejected, so the rule must be re-run on v5 before the draw.
+
+Examples (the switched words in bold):
+
+| doc_id | layer | label | excerpt |
+|---|---|---|---|
+| tgpost_@financeview:1009 | blogger | ru | «…есть tertius gaudens, **бірі өліп бірі қалсын деп мәз болып отырған** бенефициар.» |
+
 ## Verdict
 
 **The keyword gate fails the recall test that was set in advance.** Every layer has at least 4 of 40 rejected documents on-topic, and post-stratified, the gate keeps about 55 % of on-topic documents (54.4 % over all lengths, 56.2 % like-for-like at 10-280 words), far below the 80 % the current design needs. How firm this is depends on the layer. For bloggers it is firm: 11 of 40 are on-topic, 6 of them at confidence 3, and recall stays at 50-59 % under every consistent definition; it rises to 70 % only if confidence-2 labels are demoted on the rejected side alone. Government recall is probably below 80 %, but the language-cell figure overstates the loss: once the sample's excess of institutional channels and parallel posts is corrected, government recall is 71-76 %. Mass is undecided, because it rests on three short confidence-2 comments: recall is 51 % with them and 91-96 % without. **What the gate loses is almost entirely topic `other`** (18 of 20 misses), while recall for the named topics is about 90 % or higher. The dictionary therefore works as a gate for topic-specific series but not for a general economic-discourse index. That supports the design inversion described on 2026-09-10 (a classifier scores the whole in-window pool) for the blogger layer and for any series that includes `other`. The mass layer needs a draw of at least 200 before it can be decided. **The language picture also needs restating.** The government layer is 60.5 % Kazakh-only, not "72.4 % Kazakh": 12.2 % of it is parallel kz+ru posts that the detector labels `kz`, and 39 % of government documents carry a full Russian text. Government `mixed` is mostly Russian text with Kazakh names, as is about half of blogger `mixed`, and the detector gets only 2 of the 11 manual test cases right. **The official-only government series (3,348 docs) is viable as a robustness check on weekdays or weekly**: 188 of 196 weekdays have >= 3 docs and every full week has >= 33. It is not viable as a 7-day daily series, since only 27 of 78 weekend days reach 3 docs. Nothing was fixed; the recall-sample labels are still uncommitted.

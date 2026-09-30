@@ -23,3 +23,5 @@ __pycache__/
 
 # Локальные бэкапы и снапшоты
 backups/
+# Копии файлов разметки перед правками (atomic_save).
+data/annotation/backups/
