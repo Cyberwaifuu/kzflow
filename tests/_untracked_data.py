@@ -37,11 +37,44 @@ def _file(rel: str, rebuild: str) -> Requirement:
     return Requirement(rel, lambda: (PROJECT_ROOT / rel).is_file(), rebuild)
 
 
+def _hf(repo: str, revision: str, files: tuple[str, ...], download: str) -> Requirement:
+    """Файлы модели в кэше Hugging Face (без сети: только проверка кэша)."""
+    def present() -> bool:
+        from huggingface_hub import try_to_load_from_cache
+        return all(isinstance(try_to_load_from_cache(repo, f, revision=revision), str) for f in files)
+    return Requirement(f"HF cache {repo}@{revision[:8]} ({', '.join(files)})", present,
+                       f'venv\\Scripts\\python -c "{download}"')
+
+
+# Ревизии моделей.
+_LABSE = ("sentence-transformers/LaBSE", "836121a0533e5664b21c7aacc5d22951f2b8b25b")
+_E5_BASE = ("intfloat/multilingual-e5-base", "d128750597153bb5987e10b1c3493a34e5a4502a")
+_E5_SMALL = ("intfloat/multilingual-e5-small", "614241f622f53c4eeff9890bdc4f31cfecc418b3")
+_XLMR = ("FacebookAI/xlm-roberta-base", "e73636d4f797dec63c3081bb6ed5c7b0bb3f2089")
+_TOKENIZER_FILES = ("config.json", "tokenizer.json", "tokenizer_config.json")
+_ST_FILES = ("modules.json", "sentence_bert_config.json", "model.safetensors")
+
+
+def _st_download(repo: str, rev: str) -> str:
+    return (f"from sentence_transformers import SentenceTransformer as S; "
+            f"S('{repo}', revision='{rev}')")
+
+
 # Тізілім: атау -> деректер.
 UNTRACKED: dict[str, Requirement] = {
     "v5": _file("data/filtered/all_documents_v5.parquet",
                 "venv\\Scripts\\python scripts\\filter_and_annotate.py "
                 "--output data/filtered/all_documents_v5.parquet"),
+    "hf:labse-tokenizer": _hf(*_LABSE, _TOKENIZER_FILES, _st_download(*_LABSE)),
+    "hf:e5-base-tokenizer": _hf(*_E5_BASE, _TOKENIZER_FILES, _st_download(*_E5_BASE)),
+    "hf:e5-small-tokenizer": _hf(*_E5_SMALL, _TOKENIZER_FILES, _st_download(*_E5_SMALL)),
+    "hf:e5-small": _hf(*_E5_SMALL, _TOKENIZER_FILES + _ST_FILES, _st_download(*_E5_SMALL)),
+    "hf:xlmr-tokenizer": _hf(*_XLMR, ("config.json", "tokenizer.json"),
+                             f"from transformers import AutoTokenizer as T; "
+                             f"T.from_pretrained('{_XLMR[0]}', revision='{_XLMR[1]}')"),
+    "hf:xlmr-weights": _hf(*_XLMR, ("model.safetensors",),
+                           f"from huggingface_hub import hf_hub_download as d; "
+                           f"d('{_XLMR[0]}', 'model.safetensors', revision='{_XLMR[1]}')"),
 }
 
 
