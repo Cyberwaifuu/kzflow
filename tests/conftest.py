@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from _live_labelling import is_live_labelling
+from _untracked_data import not_run_lines, summary_line, tally
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = PROJECT_ROOT / "scripts"
@@ -273,3 +274,24 @@ def _isolation_guard():
                      + (f" … и ещё {len(changed) - 20}" if len(changed) > 20 else ""))
     if leaks:
         pytest.fail("Тест оставил состояние:\n  " + "\n  ".join(leaks), pytrace=False)
+
+
+# 3. Сводка PASS / FAIL / NOT RUN
+_OUTPUTS: list[str] = []
+
+
+def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    # Отчёт teardown несёт вывод всех фаз теста (setup, call, teardown) - берём только
+    # его, иначе вывод setup и call посчитался бы дважды-трижды.
+    if report.when == "teardown":
+        _OUTPUTS.append(report.capstdout)
+
+
+def pytest_terminal_summary(terminalreporter, exitstatus, config: pytest.Config) -> None:
+    if config.getoption("capture") == "no":
+        terminalreporter.write_sep("-", "PASS / FAIL / NOT RUN не посчитано: вывод не перехвачен (-s)")
+        return
+    text = "".join(_OUTPUTS)
+    terminalreporter.write_sep("-", summary_line(tally(text)))
+    for line in not_run_lines(text):
+        terminalreporter.write_line(line)

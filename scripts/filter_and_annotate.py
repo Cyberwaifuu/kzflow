@@ -264,6 +264,21 @@ def _bilingual_blocks(text: str) -> bool:
     return total > 0 and min(letters.values()) >= PARALLEL_MIN_SIDE_SHARE * total
 
 
+def split_parallel(text: str) -> tuple[str, str]:
+    """
+    Делит параллельный пост на (казахская половина, русская половина) по тем же
+    абзацам и тому же языку абзаца, что и детектор (_split_blocks, _block_language).
+    """
+    if not isinstance(text, str):
+        return "", ""
+    halves: dict[str, list[str]] = {"kz": [], "ru": []}
+    for block in _split_blocks(text):
+        lang, _ = _block_language(block)
+        if lang is not None:
+            halves[lang].append(block)
+    return "\n\n".join(halves["kz"]), "\n\n".join(halves["ru"])
+
+
 def detect_language(text: str, *, comment: bool = False) -> tuple[str, bool]:
     """Возвращает (language, is_codeswitched)."""
     # Не строка (None, NaN, pd.NA) - текста нет. run() считает такие входы отдельно
