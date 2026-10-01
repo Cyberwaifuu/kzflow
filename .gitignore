@@ -16,6 +16,9 @@ data/filtered/all_documents_full_window.parquet
 # Корпус v5 не в git: 91,5 МБ и user_hash 148 тыс. комментариев.
 # Воспроизводится: filter_and_annotate.py --output ..._v5.parquet.
 data/filtered/all_documents_v5.parquet
+# Корпус v5 с оценками классификатора релевантности (v5 + p_on_topic, in_training):
+# тот же размер и user_hash, что у v5; воспроизводится скриптом скоринга.
+data/filtered/*_scored.parquet
 
 # Python
 venv/
@@ -28,3 +31,7 @@ __pycache__/
 backups/
 # Копии файлов разметки перед правками (atomic_save).
 data/annotation/backups/
+
+# Артефакты моделей (веса, коэффициенты, словари): воспроизводятся обучением;
+# конфигурация и хэши - в отчёте docs/RELEVANCE_CLASSIFIER_V0_*.md.
+models/
