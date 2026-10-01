@@ -708,12 +708,16 @@ def cv_m3(encoder: str, out: Path, oof_out: Path) -> dict:
 
     summary, units, frames, sample, info = _start("M3")
     summary["encoder"] = encoder
+    ident = summary["run_identity"]
     enc_summary = json.loads((rv.SUMMARY_DIR / f"encode_{encoder}.json").read_text(encoding="utf-8"))
+    rv.require_current(enc_summary.get("run_identity"), f"encode_{encoder}.json",
+                       f"venv\\Scripts\\python scripts\\relevance_encoders.py encode --encoder {encoder}", current=ident)
     summary["encode_run_identity"] = enc_summary.get("run_identity")
-    cache = {v: renc.load_cached(encoder, v, units) for v in LONG_VARIANTS if renc.cache_exists(encoder, v)}
+    cache = {v: renc.load_cached(encoder, v, units, current=ident)
+             for v in LONG_VARIANTS if renc.cache_exists(encoder, v)}
     if "a" not in cache:
         raise FileNotFoundError(f"нет кэша эмбеддингов {encoder} (a): сначала relevance_encoders.py encode")
-    sample_cache = {v: renc.load_cached(encoder, f"{v}_v5sample", sample)[0] for v in cache}
+    sample_cache = {v: renc.load_cached(encoder, f"{v}_v5sample", sample, current=ident)[0] for v in cache}
     tokens = cache["a"][1]["tokens"]
     long_mask = np.asarray(tokens) > rv.MAX_TOKENS
     results, records = {}, {}

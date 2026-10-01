@@ -558,6 +558,31 @@ def run_identity(repo: Path = PROJECT_ROOT) -> dict:
             "code_clean": not any(p.startswith(("scripts/", "tests/")) for p in tracked + untracked)}
 
 
+class StaleArtifact(RuntimeError):
+    """Артефакт записан другим коммитом или незакоммиченным кодом - не переиспользуется."""
+
+
+def artifact_is_current(recorded: dict | None, current: dict) -> bool:
+    """
+    Можно ли переиспользовать артефакт: записан коммитом HEAD (current) при чистом
+    коде, и код чист сейчас. Нет run_identity (старый артефакт) - нельзя.
+    """
+    return (isinstance(recorded, dict) and recorded.get("git_commit") is not None
+            and recorded.get("git_commit") == current.get("git_commit")
+            and recorded.get("code_clean") is True and current.get("code_clean") is True)
+
+
+def require_current(recorded: dict | None, what: str, recompute: str, *, current: dict | None = None) -> None:
+    """Артефакт не текущий -> StaleArtifact с командой пересчёта. / Ескі артефакт - қате."""
+    current = current if current is not None else run_identity()
+    if not artifact_is_current(recorded, current):
+        rec = recorded if isinstance(recorded, dict) else {}
+        raise StaleArtifact(
+            f"{what}: записан коммитом {str(rec.get('git_commit') or 'нет')[:7]} (код чист: {rec.get('code_clean')}), "
+            f"HEAD {str(current.get('git_commit'))[:7]} (код чист: {current.get('code_clean')}) — "
+            f"не переиспользуется; пересчитать: {recompute}")
+
+
 def write_summary(summary: dict, out: Path) -> None:
     """Атомарная запись сводки JSON. Сводка без run_identity получает его в момент"""
     if "run_identity" not in summary:

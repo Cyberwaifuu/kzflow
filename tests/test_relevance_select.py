@@ -24,6 +24,8 @@ from _relevance_synth import synth_units  # noqa: E402
 
 OUT_DIR: Path | None = None
 FAILURES: list[str] = []
+HEAD_A = {"git_commit": "a" * 40, "git_dirty": False, "code_clean": True}
+HEAD_B = {**HEAD_A, "git_commit": "b" * 40}
 
 
 def check(condition: bool, label: str) -> None:
@@ -166,15 +168,15 @@ def s5_load(units: pd.DataFrame) -> None:
     sample = units.iloc[:20].assign(unit_id="s" + units["unit_id"].iloc[:20])
     res = rcv.run_cv(units, rcv.m1_inputs(units, "self"), lambda: rcv.make_m1("self"),
                      sample_X=rcv.m1_inputs(sample, "self"))
-    ident = {"git_commit": "x"}
+    ident = HEAD_A
     m1_cfg = {f"m1|kw={kw}": {"v5_hours_estimate": 0.1} for kw in ("self", "none")}
     rcv.write_oof(d / "oof_m1.json", ident, units, sample, {k: rcv.oof_record(res, None) for k in m1_cfg})
-    (d / "cv_m1.json").write_text(json.dumps({"configs": m1_cfg}), encoding="utf-8")
+    (d / "cv_m1.json").write_text(json.dumps({"run_identity": ident, "configs": m1_cfg}), encoding="utf-8")
     m3_cfg = {f"m3|e5-small|long={v}|kw=self": {"v5_hours_estimate": h} for v, h in (("a", 1.0), ("b", 2.0))}
     rcv.write_oof(d / "oof_m3_e5-small.json", ident, units, sample, {k: rcv.oof_record(res, None) for k in m3_cfg})
-    (d / "cv_m3_e5-small.json").write_text(json.dumps({"configs": m3_cfg, "long_texts": {"rule": {"choice": "b"}}}),
-                                           encoding="utf-8")
-    cands = rs.load_candidates(d, units)
+    (d / "cv_m3_e5-small.json").write_text(json.dumps({"run_identity": ident, "configs": m3_cfg,
+                                                       "long_texts": {"rule": {"choice": "b"}}}), encoding="utf-8")
+    cands = rs.load_candidates(d, units, current=HEAD_A)
     labels = sorted(c.label for c in cands)
     expected = sorted([f"m1|kw={kw}|par={v}" for kw in ("self", "none") for v in ("mean", "ru")]
                       + [f"m3|e5-small|long=b|kw=self|par={v}" for v in ("mean", "ru")])
@@ -182,8 +184,17 @@ def s5_load(units: pd.DataFrame) -> None:
     c = next(c for c in cands if c.label == "m3|e5-small|long=b|kw=self|par=mean")
     check(c.cost_hours == 2.0 and c.encoder == "e5-small" and c.long == "b" and c.kw == "self",
           "поля кандидата M3 из сводки")
-    check(raises(rs.load_candidates, d, units.iloc[::-1].reset_index(drop=True)) is not None,
+    check(raises(rs.load_candidates, d, units.iloc[::-1].reset_index(drop=True), current=HEAD_A) is not None,
           "OOF с другим порядком единиц → ошибка")
+
+    def stale_accepted() -> bool:
+        """Примет ли отбор сводки и OOF коммита A, когда HEAD - коммит B."""
+        err = raises(rs.load_candidates, d, units, current=HEAD_B)
+        return err is None or "StaleArtifact" not in err
+
+    check(not stale_accepted(), "сводки и OOF другого коммита → StaleArtifact, отбор не идёт")
+    with mock.patch.object(rs.rv, "artifact_is_current", lambda recorded, current: True):
+        check(stale_accepted(), "отрицательный контроль: без сверки коммита чужие сводки принимаются — ловится")
 
 
 def s6_analysis(units: pd.DataFrame) -> None:

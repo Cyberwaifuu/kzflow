@@ -360,6 +360,23 @@ def r9_identity() -> None:
     check(json.loads(out.read_text(encoding="utf-8"))["run_identity"] == {"git_commit": "x"},
           "run_identity, снятый в начале прогона, не перезаписывается")
 
+    # Переиспользовать можно только артефакт текущего HEAD, записанный и читаемый чистым кодом.
+    head = {"git_commit": "a" * 40, "code_clean": True}
+    cases = {
+        "тот же коммит, код чист при записи и сейчас": (head, head, True),
+        "другой коммит": ({**head, "git_commit": "b" * 40}, head, False),
+        "записан грязным кодом": ({**head, "code_clean": False}, head, False),
+        "сейчас код грязный": (head, {**head, "code_clean": False}, False),
+        "без run_identity (старый артефакт)": (None, head, False),
+        "run_identity без полей": ({}, head, False),
+    }
+    for name, (recorded, current, expected) in cases.items():
+        check(rv.artifact_is_current(recorded, current) is expected, f"artifact_is_current: {name} → {expected}")
+    err = raises(rv.require_current, {**head, "git_commit": "b" * 40}, "x.json", "make x", current=head)
+    check(err is not None and "StaleArtifact" in err and "make x" in err and "bbbbbbb" in err,
+          f"require_current: устаревший → StaleArtifact с командой пересчёта ({err})")
+    check(raises(rv.require_current, head, "x.json", "make x", current=head) is None, "require_current: текущий → тихо")
+
 
 def d1_degenerate(has_v5: bool) -> None:
     print("\n[D1] Вырожденный ввод")

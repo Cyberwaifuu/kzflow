@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import json
 import shutil
 import sys
 import tempfile
@@ -27,6 +28,8 @@ OWNER = "tests/test_relevance_encoders.py"
 # Литералы теста (правило 1): карточки моделей, pre-check §2.
 MAX_INPUT = {"labse": 512, "e5-base": 512, "e5-small": 512}
 PREFIX = {"labse": "", "e5-base": "query: ", "e5-small": "query: "}
+HEAD_A = {"git_commit": "a" * 40, "git_dirty": False, "code_clean": True}
+HEAD_B = {**HEAD_A, "git_commit": "b" * 40}
 TOKENIZER_DATA = {"labse": "hf:labse-tokenizer", "e5-base": "hf:e5-base-tokenizer",
                   "e5-small": "hf:e5-small-tokenizer"}
 
@@ -203,18 +206,40 @@ def e6_cache() -> None:
     d = case_dir("e6")
     units = pd.DataFrame({"unit_id": ["u1", "u2#kz", "u2#ru"], "text": ["а", "б", "в"]})
     emb = np.arange(6, dtype=np.float32).reshape(3, 2)
-    renc.save_cached("e5-small", "a", emb, units, {"tokens": [3, 4, 5]}, cache_dir=d)
+    renc.save_cached("e5-small", "a", emb, units, {"tokens": [3, 4, 5]}, cache_dir=d, identity=HEAD_A)
     npy, meta = renc.cache_paths("e5-small", "a", cache_dir=d)
     check(npy.is_file() and meta.is_file() and renc.cache_exists("e5-small", "a", cache_dir=d),
           f"записаны {npy.name} и {meta.name}")
-    got, m = renc.load_cached("e5-small", "a", units, cache_dir=d)
-    check(np.array_equal(got, emb) and m["tokens"] == [3, 4, 5], "чтение = запись")
+    got, m = renc.load_cached("e5-small", "a", units, cache_dir=d, current=HEAD_A)
+    check(np.array_equal(got, emb) and m["tokens"] == [3, 4, 5] and m["run_identity"] == HEAD_A,
+          "чтение = запись, коммит записан в кэш")
     check(np.load(npy, allow_pickle=False).shape == (3, 2), "np.load(allow_pickle=False) читает")
-    check(raises(renc.load_cached, "e5-small", "a", units.iloc[::-1], cache_dir=d) is not None,
+    check(raises(renc.load_cached, "e5-small", "a", units.iloc[::-1], cache_dir=d, current=HEAD_A) is not None,
           "другой порядок единиц → ошибка")
-    check(raises(renc.load_cached, "e5-small", "a", units.assign(text=["а", "б", "г"]), cache_dir=d) is not None,
-          "другой текст → ошибка")
+    check(raises(renc.load_cached, "e5-small", "a", units.assign(text=["а", "б", "г"]), cache_dir=d,
+                 current=HEAD_A) is not None, "другой текст → ошибка")
     check(not renc.cache_exists("e5-small", "b", cache_dir=d), "нет кэша (b) → False")
+
+    # Кэш чужого коммита или без коммита (смоук на незакоммиченном коде) не читается.
+    legacy = json.loads(meta.read_text(encoding="utf-8"))
+    legacy.pop("run_identity")
+    renc.save_cached("e5-small", "c", emb, units, {}, cache_dir=d, identity=HEAD_A)
+    meta_c = renc.cache_paths("e5-small", "c", cache_dir=d)[1]
+    meta_c.write_text(json.dumps(legacy), encoding="utf-8")
+
+    def stale_defects() -> list[str]:
+        out = []
+        for name, variant, current in (("другой коммит", "a", HEAD_B), ("без коммита", "c", HEAD_A)):
+            err = raises(renc.load_cached, "e5-small", variant, units, cache_dir=d, current=current)
+            if err is None or "StaleArtifact" not in err:
+                out.append(f"{name}: прочитан ({err})")
+        return out
+
+    check(not stale_defects(), f"кэш другого коммита и кэш без коммита → StaleArtifact {stale_defects()}")
+    with mock.patch.object(renc.rv, "artifact_is_current", lambda recorded, current: True):
+        check(bool(stale_defects()), "отрицательный контроль: без сверки коммита устаревший кэш читается — ловится")
+    check(raises(renc.save_cached, "e5-small", "a", emb, units, {}, cache_dir=d) is not None,
+          "запись кэша без identity → ошибка")
 
 
 def e7_v5_hours() -> None:

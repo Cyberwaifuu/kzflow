@@ -207,7 +207,10 @@ def cross_validate(units: pd.DataFrame, seqs: list[list[int]], extra: np.ndarray
                    sample_seqs: list[list[int]] | None = None, sample_extra: np.ndarray | None = None,
                    sample_ids: list[str] | None = None, hidden: int = HIDDEN, max_epochs: int = MAX_EPOCHS,
                    patience: int = PATIENCE, batch_size: int = BATCH_SIZE, seed: int = SEED,
-                   parts_dir: Path | None = None, label: str = "") -> tuple[rcv.CVResult, dict]:
+                   parts_dir: Path | None = None, label: str = "",
+                   identity: dict | None = None) -> tuple[rcv.CVResult, dict]:
+    if parts_dir is not None and identity is None:
+        identity = rv.run_identity()
     units = units.reset_index(drop=True)
     y = units["on_topic"].to_numpy(dtype=float)
     oof = np.full(len(units), np.nan)
@@ -220,8 +223,12 @@ def cross_validate(units: pd.DataFrame, seqs: list[list[int]], extra: np.ndarray
         te_idx = np.flatnonzero((units["fold"] == f).to_numpy())
         test_ids = units["unit_id"].iloc[te_idx].astype(str).tolist()
         part = Path(parts_dir) / f"{label}_fold{f}.json" if parts_dir is not None else None
-        if part is not None and part.is_file():
-            saved = json.loads(part.read_text(encoding="utf-8"))
+        saved = json.loads(part.read_text(encoding="utf-8")) if part is not None and part.is_file() else None
+        if saved is not None and not rv.artifact_is_current(saved.get("run_identity"), identity):
+            logger.warning("{}: записана коммитом {}, не переиспользуется, фолд обучается заново",
+                           part.name, str((saved.get("run_identity") or {}).get("git_commit"))[:7])
+            saved = None
+        if saved is not None:
             if saved["unit_ids"] != test_ids:
                 raise ValueError(f"{part.name}: другие единицы фолда — удалите части и запустите заново")
             if saved.get("sample_ids") != (list(sample_ids) if has_sample else None):
@@ -256,7 +263,8 @@ def cross_validate(units: pd.DataFrame, seqs: list[list[int]], extra: np.ndarray
             sample_seconds[f] = round(time.time() - t0, 3)
         if part is not None:
             part.parent.mkdir(parents=True, exist_ok=True)
-            _write_json(part, {"fold": f, "unit_ids": test_ids, "p_test": oof[te_idx].tolist(),
+            _write_json(part, {"run_identity": identity, "fold": f, "unit_ids": test_ids,
+                               "p_test": oof[te_idx].tolist(),
                                "thresholds": thresholds[f], "platt": platt[f], "history": history,
                                "train_units": int(len(tr)), "val_units": int(len(va)),
                                "sample_ids": list(sample_ids) if has_sample else None,
@@ -310,7 +318,8 @@ def cv_command(out: Path, oof_out: Path, *, smoke: int | None, max_epochs: int, 
             res, hist = cross_validate(units, seqs, rcv.keyword_columns(units, kw), emb,
                                        sample_seqs=sample_seqs, sample_extra=rcv.keyword_columns(sample, kw),
                                        sample_ids=sample["unit_id"].tolist(),
-                                       max_epochs=max_epochs, parts_dir=parts_dir, label=label)
+                                       max_epochs=max_epochs, parts_dir=parts_dir, label=label,
+                                       identity=identity)
             epochs = [h for fold in hist.values() for h in fold]
             sample_eval = (sample, info["v5_docs_by_cell"])
             summary["configs"][name] = {

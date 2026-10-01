@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 import shutil
 import sys
 import tempfile
@@ -27,7 +28,9 @@ OUT_DIR: Path | None = None
 FAILURES: list[str] = []
 OWNER = "tests/test_relevance_bilstm.py"
 XLMR_ROWS, XLMR_DIM = 250002, 768  # config.json xlm-roberta-base: vocab_size, hidden_size
-TINY = {"hidden": 8, "max_epochs": 3, "patience": 2, "batch_size": 16}
+HEAD_A = {"git_commit": "a" * 40, "git_dirty": False, "code_clean": True}
+HEAD_B = {**HEAD_A, "git_commit": "b" * 40}
+TINY = {"hidden": 8, "max_epochs": 3, "patience": 2, "batch_size": 16, "identity": HEAD_A}
 
 
 def check(condition: bool, label: str) -> None:
@@ -245,6 +248,17 @@ def b7_resume() -> None:
         again = None if err else run_bilstm(units, seqs, extra, emb, parts_dir=parts, label="t")
     check(err is None and again is not None and np.array_equal(first.unit_oof, again.unit_oof)
           and first.thresholds == again.thresholds, f"готовые фолды не переобучаются, результат тот же ({err})")
+    saved = json.loads((parts / files[0]).read_text(encoding="utf-8"))
+    check(saved.get("run_identity") == HEAD_A, "часть записывает коммит своего прогона")
+
+    def stale_reused() -> bool:
+        """Прочитаны ли части коммита A прогоном на коммите B (обучение запрещено)."""
+        with mock.patch.object(rb, "fit", boom):
+            return raises(run_bilstm, units, seqs, extra, emb, parts_dir=parts, label="t", identity=HEAD_B) is None
+
+    check(not stale_reused(), "части другого коммита не читаются — фолд обучается заново")
+    with mock.patch.object(rb.rv, "artifact_is_current", lambda recorded, current: True):
+        check(stale_reused(), "отрицательный контроль: без сверки коммита чужие части читаются — ловится")
     (parts / files[0]).unlink()
     with mock.patch.object(rb, "fit", boom):
         err = raises(run_bilstm, units, seqs, extra, emb, parts_dir=parts, label="t")

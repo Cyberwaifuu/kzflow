@@ -151,8 +151,21 @@ def _parse_label(label: str) -> tuple[str, str | None, dict]:
     return model, encoder, fields
 
 
-def load_candidates(summary_dir: Path, units: pd.DataFrame, sample: pd.DataFrame | None = None) -> list[Candidate]:
-    """Кандидаты из сводок cv_m*.json и OOF oof_m*.json (смоуки пропускаются). Единицы"""
+def recompute_command(cv_name: str) -> str:
+    """Команда, которая заново делает сводку cv_name (cv_m1, cv_m3_<энкодер>, cv_m2)."""
+    py = "venv\\Scripts\\python scripts\\"
+    if cv_name.startswith("cv_m3_"):
+        enc = cv_name[len("cv_m3_"):]
+        return f"{py}relevance_encoders.py encode --encoder {enc}; {py}relevance_cv.py cv --model m3 --encoder {enc}"
+    if cv_name == "cv_m2":
+        return f"{py}relevance_bilstm.py cv"
+    return f"{py}relevance_cv.py cv --model m1"
+
+
+def load_candidates(summary_dir: Path, units: pd.DataFrame, sample: pd.DataFrame | None = None, *,
+                    current: dict | None = None) -> list[Candidate]:
+    """Кандидаты из сводок cv_m*.json и OOF oof_m*.json (смоуки пропускаются). Сводка и"""
+    current = current if current is not None else rv.run_identity()
     unit_ids = units["unit_id"].astype(str).tolist()
     cands = []
     for cv_path in sorted(Path(summary_dir).glob("cv_m*.json")):
@@ -161,6 +174,8 @@ def load_candidates(summary_dir: Path, units: pd.DataFrame, sample: pd.DataFrame
         oof_path = cv_path.with_name(cv_path.name.replace("cv_", "oof_", 1))
         summary = json.loads(cv_path.read_text(encoding="utf-8"))
         oof = rcv.read_oof(oof_path)
+        for what, ident in ((cv_path.name, summary.get("run_identity")), (oof_path.name, oof.get("run_identity"))):
+            rv.require_current(ident, what, recompute_command(cv_path.stem), current=current)
         if oof["unit_ids"] != unit_ids:
             raise ValueError(f"{oof_path.name}: другие единицы или порядок")
         if sample is not None and oof["sample_unit_ids"] != sample["unit_id"].astype(str).tolist():
@@ -243,7 +258,7 @@ def run(out: Path) -> dict:
     identity = rv.run_identity()
     units, frames = rcv.build_units()
     sample, info = rcv.build_sample(units)
-    cands = load_candidates(rv.SUMMARY_DIR, units, sample)
+    cands = load_candidates(rv.SUMMARY_DIR, units, sample, current=identity)
     docs = units.drop_duplicates("doc_id_v3").reset_index(drop=True)
     docs = docs.assign(w_R=docs["doc_id_v3"].map(frames["R"]))
     result = select(cands, docs)

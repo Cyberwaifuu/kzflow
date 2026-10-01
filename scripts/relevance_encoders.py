@@ -261,14 +261,14 @@ def cache_exists(name: str, variant: str, cache_dir: Path | None = None) -> bool
 
 
 def save_cached(name: str, variant: str, emb: np.ndarray, units: pd.DataFrame, extra: dict,
-                cache_dir: Path | None = None) -> None:
-    """Эмбеддинги .npy (allow_pickle=False) + JSON: единицы, хэши текстов, модель."""
+                cache_dir: Path | None = None, *, identity: dict) -> None:
+    """Эмбеддинги .npy (allow_pickle=False) + JSON: единицы, хэши текстов, модель, коммит записи."""
     npy, meta = cache_paths(name, variant, cache_dir)
     npy.parent.mkdir(parents=True, exist_ok=True)
     spec = ENCODERS[name]
     info = {"encoder": name, "repo": spec["repo"], "revision": spec["revision"], "prefix": spec["prefix"],
             "variant": variant, "shape": list(emb.shape), "unit_ids": units["unit_id"].astype(str).tolist(),
-            "text_sha256_16": _text_hashes(units["text"]), **extra}
+            "text_sha256_16": _text_hashes(units["text"]), "run_identity": identity, **extra}
     tmp = npy.with_suffix(".npy.tmp")
     with open(tmp, "wb") as f:
         np.save(f, np.asarray(emb, dtype=np.float32), allow_pickle=False)
@@ -278,11 +278,16 @@ def save_cached(name: str, variant: str, emb: np.ndarray, units: pd.DataFrame, e
     os.replace(tmp, meta)
 
 
-def load_cached(name: str, variant: str, units: pd.DataFrame,
-                cache_dir: Path | None = None) -> tuple[np.ndarray, dict]:
-    """Кэш для этих единиц в этом порядке с этими текстами - иначе ошибка."""
+def load_cached(name: str, variant: str, units: pd.DataFrame, cache_dir: Path | None = None, *,
+                current: dict | None = None) -> tuple[np.ndarray, dict]:
+    """
+    Кэш для этих единиц в этом порядке с этими текстами, записанный коммитом HEAD при
+    чистом коде (rv.require_current) - иначе ошибка, а не тихое переиспользование.
+    """
     npy, meta = cache_paths(name, variant, cache_dir)
     info = json.loads(meta.read_text(encoding="utf-8"))
+    rv.require_current(info.get("run_identity"), f"кэш эмбеддингов {name}/{variant}",
+                       f"venv\\Scripts\\python scripts\\relevance_encoders.py encode --encoder {name}", current=current)
     if info["unit_ids"] != units["unit_id"].astype(str).tolist():
         raise ValueError(f"кэш {name}/{variant}: другие единицы или порядок")
     if info["text_sha256_16"] != _text_hashes(units["text"]):
@@ -380,9 +385,9 @@ def encode_labelled(name: str, variants: list[str], batch_size: int, out: Path) 
                                                        groups, tokens[k] > rv.MAX_TOKENS, embs[k].get("a"))
             seconds = time.time() - t0
         save_cached(name, v, embs["labelled"][v], units, {"tokens": tokens["labelled"].tolist(),
-                                                          "batch_size": batch_size})
+                                                          "batch_size": batch_size}, identity=identity)
         save_cached(name, f"{v}_v5sample", embs["v5sample"][v], sample, {"tokens": tokens["v5sample"].tolist(),
-                                                                         "batch_size": batch_size})
+                                                                         "batch_size": batch_size}, identity=identity)
         per_variant[v] = {"seconds": round(seconds, 2), "timing": timing, "steady_memory_window": mem.as_dict(),
                           "embedding_finite": bool(all(np.isfinite(embs[k][v]).all() for k in sets)),
                           "labelled_units_differing_from_a": int(
