@@ -10,6 +10,7 @@ from typing import Callable
 
 import relevance_bilstm as rb
 import relevance_cv as rcv
+import relevance_diagnostics as rdg
 import relevance_encoders as renc
 import relevance_select as rs
 import relevance_v0 as rv
@@ -85,7 +86,7 @@ def _vci(d: dict, key: str) -> str:
 
 
 def _table(header: list[str], rows: list[list]) -> str:
-    out = ["| " + " | ".join(header) + " |", "|" + "|".join("---" for _ in header) + "|"]
+    out = ["| " + " | ".join(h.replace("|", "\\|") for h in header) + " |", "|" + "|".join("---" for _ in header) + "|"]
     out += ["| " + " | ".join(str(c).replace("|", "\\|") for c in row) + " |" for row in rows]
     return "\n".join(out)
 
@@ -292,7 +293,7 @@ def r_oov(s: Summaries) -> str:
 def c2_identity(s: Summaries) -> str:
     rows = []
     for name in (["checkpoint1_summary", "oov_bilstm", "cv_m1"] + [f"encode_{e}" for e in renc.ENCODERS]
-                 + [f"cv_m3_{e}" for e in renc.ENCODERS] + ["cv_m2", "selection"]):
+                 + [f"cv_m3_{e}" for e in renc.ENCODERS] + ["cv_m2", "selection", "diagnostics"]):
         sm = s.get(name)
         if sm is None:
             rows.append([f"`{name}.json`", "missing", "", ""])
@@ -830,8 +831,9 @@ def c2_proposal(s: Summaries) -> str:
         ("precision @thr [95 % CI]", lambda lab, cfg, e: _vci(e["unweighted"], "precision_on")),
         ("recall @thr [95 % CI]", lambda lab, cfg, e: _vci(e["unweighted"], "recall_on")),
         ("macro-F1 @thr [95 % CI]", lambda lab, cfg, e: _vci(e["unweighted"], "macro_f1")),
-        ("Frame G precision / recall",
-         lambda lab, cfg, e: f"{_f(e['frame_G'].get('precision_on'))} / {_f(e['frame_G'].get('recall_on'))}"),
+        ("Frame G precision [95 % CI]", lambda lab, cfg, e: _vci(e["frame_G"], "precision_on")),
+        ("Frame G recall [95 % CI]", lambda lab, cfg, e: _vci(e["frame_G"], "recall_on")),
+        ("Frame R precision [95 % CI]", lambda lab, cfg, e: _vci(e["frame_R"], "precision_on")),
         ("k/K; conf 3", lambda lab, cfg, e: f"{e['k_of_K'][0]}/{e['k_of_K'][1]}; "
                                           f"{e['k_of_K_conf3'][0]}/{e['k_of_K_conf3'][1]}"),
         ("recall sample: off-topic flagged",
@@ -849,6 +851,81 @@ def c2_proposal(s: Summaries) -> str:
     return _table(["metric"] + [t for t, _, _ in found], rows)
 
 
+# Диагностика перед скорингом v5 (relevance_diagnostics)
+ROLE: dict[str, str] = {"region": "region", "layer_judged": "layer (judged)",
+                        "layer_descriptive": "layer (descriptive)"}
+
+
+def _sci(pair, nd: int = 3) -> str:
+    """CI со знаком: «[-0.049, +0.014]». / Таңбалы CI."""
+    return "—" if not pair or pair[0] is None else f"[{pair[0]:+.{nd}f}, {pair[1]:+.{nd}f}]"
+
+
+def c2_calibration_regions(s: Summaries) -> str:
+    d = s.get("diagnostics")
+    if d is None:
+        return _pending("diagnostics")
+    ri, cc, groups, v = d["run_identity"], d["cross_checks"], d["calibration_groups"], d["verdicts"]
+    head = (f"Inputs: selection, cv summary and OOF of run `{d['input_commit'][:7]}`; diagnostics written by "
+            f"`{ri['git_commit'][:7]}`, code clean: {'yes' if ri['code_clean'] else '**no**'}. Cross-check with the cv "
+            f"summary: Brier after Platt {cc['brier_platt'][0]} vs {cc['brier_platt'][1]}, ECE {cc['ece_platt'][0]} vs "
+            f"{cc['ece_platt'][1]}, share above threshold by cell max |diff| {cc['share_by_cell_max_abs_diff']}.")
+    rows = []
+    for g in groups:
+        c = g["selected"]
+        rows.append([g["name"], ROLE.get(g["scope"], g["scope"]), "yes" if g["weighted"] else "no", c["n"], c["n_on"],
+                     _f(c["mean_p"]), _f(c["observed"]), f"{_sf(c['citl'])} {_sci(c.get('citl_ci'))}",
+                     "**yes**" if rdg.material(c.get("citl_ci")) else "no", _f(c["brier"]), _f(c["ece"])])
+    status = {r["group"]: r["status"] for r in v["keyword_regions"]}
+    rows2 = [[g["name"], f"{_sf(g['selected']['citl'])} {_sci(g['selected'].get('citl_ci'))}",
+              f"{_sf(g['no_keywords']['citl'])} {_sci(g['no_keywords'].get('citl_ci'))}",
+              f"{_sf(g['abs_citl_diff'])} {_sci(g['abs_citl_diff_ci'])}",
+              f"{_f(g['selected']['brier'])} / {_f(g['no_keywords']['brier'])}",
+              f"{_f(g['selected']['ece'])} / {_f(g['no_keywords']['ece'])}", status.get(g["name"], "—")]
+             for g in groups if g["scope"] == "region"]
+    not_better = [r["group"] for r in v["keyword_regions"] if r["status"] != "better"]
+    kw = (f"**raised** — self+parent not shown better calibrated than no keyword features in {', '.join(not_better)}"
+          if v["keyword_flag"] else "not raised — self+parent better calibrated in every region")
+    layer = (f"**raised** — Frame G layers with CITL ≠ 0: {', '.join(v['layer_material'])}"
+             if v["layer_flag"] else "not raised — no Frame G layer with CITL ≠ 0")
+    flags = (f"Keyword flag: {kw}. Regions where the selected configuration's CITL ≠ 0: "
+             f"{', '.join(v['selected_material_regions']) or 'none'}. Layer flag: {layer}. "
+             f"Frame R layers with CITL ≠ 0 (descriptive): {', '.join(v['descriptive_material']) or 'none'}.")
+    return (head + f"\n\nSelected `{d.get('selected', '?')}`, Platt-calibrated out-of-fold p:\n\n"
+            + _table(["group", "role", "design-weighted", "documents", "on-topic", "mean p", "observed on-topic",
+                      "CITL [95 % CI]", "CITL ≠ 0", "Brier", "ECE"], rows)
+            + f"\n\nWith and without keyword features (`{d.get('no_keywords', '?')}`), per region:\n\n"
+            + _table(["region", "CITL self+parent [95 % CI]", "CITL no keywords [95 % CI]",
+                      "|CITL no keywords| − |CITL self+parent| [95 % CI]", "Brier self+parent / none",
+                      "ECE self+parent / none", "self+parent"], rows2)
+            + "\n\n" + flags)
+
+
+def c2_v5_gate(s: Summaries) -> str:
+    d = s.get("diagnostics")
+    if d is None:
+        return _pending("diagnostics")
+    g = d["v5_gate"]
+
+    def tail(r: dict) -> list:
+        return [_int(round(r["v5_docs_above"])), _f(r["mean_p"]), _int(round(r["v5_expected_on"]))]
+
+    rows = []
+    for lay, tot in g["layers"].items():
+        for c, r in g["cells"].items():
+            if c.split("|")[0] == lay:
+                rows.append([lay, "passed" if c.endswith("|kw") else "rejected", _int(r["v5_docs"]), _f(r["gate_share"]),
+                             f"{_f(r['share_above'])} ({_range([r['share_min'], r['share_max']], 3)})"] + tail(r))
+        rows.append([f"**{lay}**", "all", _int(tot["v5_docs"]), _f(tot["gate_share"]), _f(tot["share_above"])] + tail(tot))
+    t = g["total"]
+    rows.append(["**all**", "all", _int(t["v5_docs"]), _f(t["gate_share"]), _f(t["share_above"])] + tail(t))
+    return (f"Selected configuration, parallel variant `{g['variant']}`: each fold model at its own threshold and "
+            f"Platt map, mean over the fold models; v5 documents exclude the labelled ones.\n\n"
+            + _table(["layer", "keyword gate", "v5 documents", "share kept by the keyword gate",
+                      "share above threshold (fold range)", "v5 documents above threshold", "mean p_on_topic (Platt)",
+                      "expected on-topic v5 documents (Σ p)"], rows))
+
+
 RENDERERS: dict[str, Callable[[Summaries], str]] = {
     "c1.labels": c1_labels, "c1.lang_layer_source": c1_lang_layer_source, "c1.frame_g": c1_frame_g,
     "c1.frame_r": c1_frame_r, "c1.fold_merge": c1_fold_merge, "c1.folds": c1_folds, "c1.model_config": c1_model_config, "c1.smoke": c1_smoke,
@@ -860,7 +937,7 @@ RENDERERS: dict[str, Callable[[Summaries], str]] = {
     "c2.results_frames": c2_results_frames, "c2.confusion_calibration": c2_confusion_calibration,
     "c2.reliability": c2_reliability, "c2.breakdowns_families": c2_breakdowns_families,
     "c2.parallel_halves": c2_parallel_halves, "c2.ablation": c2_ablation, "c2.cost": c2_cost,
-    "c2.proposal": c2_proposal,
+    "c2.proposal": c2_proposal, "c2.calibration_regions": c2_calibration_regions, "c2.v5_gate": c2_v5_gate,
 }
 
 

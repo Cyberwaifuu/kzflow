@@ -1,0 +1,266 @@
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+_SCRIPTS = str(PROJECT_ROOT / "scripts")
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
+
+import relevance_cv as rcv  # noqa: E402
+import relevance_v0 as rv  # noqa: E402
+
+OUT_DIR: Path | None = None
+FAILURES: list[str] = []
+B_TEST = 300
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        FAILURES.append(label)
+    print(f"  [{'PASS' if condition else 'FAIL'}] {label}")
+
+
+def raises(fn, *args, **kwargs) -> str | None:
+    try:
+        fn(*args, **kwargs)
+    except Exception as exc:  # noqa: BLE001 - нужно любое исключение
+        return f"{type(exc).__name__}: {exc}"
+    return None
+
+
+def _rd():
+    import relevance_diagnostics as rd
+    return rd
+
+
+# Gold: 100 документов на слой, on-topic 50 / 30 / 10; recall: 30 на слой, 5 / 10 / 5.
+GOLD_ON = {"government": 50, "blogger": 30, "mass": 10}
+RECALL_ON = {"government": 5, "blogger": 10, "mass": 5}
+W_G = {"government": 1.0, "blogger": 2.0, "mass": 4.0}
+W_R = {"government": 10.0, "blogger": 1.0, "mass": 5.0}
+
+
+def synth_docs() -> tuple[pd.DataFrame, dict[str, pd.Series]]:
+    rows = [{"doc_id_v3": f"{src[0]}_{lay}_{i}", "on_topic": i < k, "label_source": src, "actor_type": lay,
+             "group": f"{src[0]}_{lay}_{i}"}
+            for src, on, n in (("gold", GOLD_ON, 100), ("recall", RECALL_ON, 30))
+            for lay, k in on.items() for i in range(n)]
+    docs = pd.DataFrame(rows).set_index("doc_id_v3")
+    frames = {"G": pd.Series({d: W_G[r.actor_type] for d, r in docs.iterrows() if r.label_source == "gold"}),
+              "R": pd.Series({d: W_R[r.actor_type] for d, r in docs.iterrows() if r.label_source == "recall"})}
+    return docs, frames
+
+
+def p_cell_rate(docs: pd.DataFrame) -> np.ndarray:
+    """p = доля on-topic своей ячейки (источник x слой): CITL = 0 в любой группе."""
+    rate = {("gold", k): v / 100 for k, v in GOLD_ON.items()} | {("recall", k): v / 30 for k, v in RECALL_ON.items()}
+    return np.array([rate[(s, a)] for s, a in zip(docs["label_source"], docs["actor_type"])])
+
+
+def p_flat(docs: pd.DataFrame, gold: float, recall: float) -> np.ndarray:
+    return np.where(docs["label_source"] == "gold", gold, recall)
+
+
+def _group(groups: list[dict], name: str) -> dict:
+    return next(g for g in groups if g["name"] == name)
+
+
+def k1_calibration() -> None:
+    print("\n[K1] calibration: средний p, доля, CITL, Brier, ECE")
+    rd = _rd()
+    c = rd.calibration([1, 0, 0, 0], [0.5, 0.5, 0.5, 0.5])
+    check(abs(c["mean_p"] - 0.5) < 1e-12 and abs(c["observed"] - 0.25) < 1e-12 and abs(c["citl"] - 0.25) < 1e-12
+          and abs(c["brier"] - 0.25) < 1e-12 and abs(c["ece"] - 0.25) < 1e-12, f"без весов: арифметика {c}")
+    c = rd.calibration([1, 0], [0.8, 0.2], [3.0, 1.0])
+    check(abs(c["mean_p"] - 0.65) < 1e-12 and abs(c["observed"] - 0.75) < 1e-12 and abs(c["citl"] + 0.1) < 1e-12
+          and abs(c["brier"] - 0.04) < 1e-12 and abs(c["ece"] - 0.2) < 1e-12, f"с весами: арифметика {c}")
+    rng = np.random.default_rng(7)
+    y, p = rng.random(400) < 0.3, rng.random(400)
+    c = rd.calibration(y, p)
+    check(abs(c["brier"] - rcv.brier(y, p)) < 1e-12 and abs(c["ece"] - rcv.ece(y, p)) < 1e-12,
+          "без весов Brier и ECE = relevance_cv.brier / ece")
+    e, z = rd.calibration([], []), rd.calibration([1, 0], [0.5, 0.5], [0.0, 0.0])
+    check(e["citl"] is None and e["n"] == 0 and z["citl"] is None and z["brier"] is None,
+          "пусто и нулевые веса → None, не падение")
+
+
+def k2_groups() -> None:
+    print("\n[K2] Группы: веса дизайна, CI CITL")
+    rd = _rd()
+    docs, frames = synth_docs()
+    good, bad = p_cell_rate(docs), p_flat(docs, 0.3, 0.5)
+    groups = rd.calibration_groups(docs, bad, good, frames, B=B_TEST, seed=1)
+    names = [g["name"] for g in groups]
+    check(names[:4] == ["source gold", "source recall", "Frame G", "Frame R"] and len(names) == 10,
+          f"группы: регионы, затем слои Frame G и Frame R ({len(names)})")
+    fg = _group(groups, "Frame G")["selected"]
+    check(abs(fg["citl"] - (0.3 - 150 / 700)) < 1e-4, f"CITL Frame G с весами = 0.3 − 150/700: {fg['citl']}")
+    fr = _group(groups, "Frame R")["selected"]
+    exp_r = 0.5 - (5 * 10 + 10 * 1 + 5 * 5) / (30 * 10 + 30 * 1 + 30 * 5)
+    check(abs(fr["citl"] - exp_r) < 1e-4, f"CITL Frame R с весами = арифметика: {fr['citl']}")
+    gold = _group(groups, "source gold")["selected"]
+    check(abs(gold["citl"]) < 1e-12 and rd.material(_group(groups, "Frame G | government")["selected"]["citl_ci"]),
+          "без весов gold откалиброван в целом, а слой government — нет")
+    check(all(not rd.material(g["no_keywords"]["citl_ci"]) for g in groups if g["selected"]["n"]),
+          "откалиброванная по ячейкам: CI CITL содержит 0 во всех группах")
+    check(rd.material(_group(groups, "Frame R")["selected"]["citl_ci"]), "сдвинутая: CI CITL Frame R не содержит 0")
+
+
+def k3_verdicts() -> None:
+    print("\n[K3] Флаги: ключевые признаки и слой")
+    rd = _rd()
+    docs, frames = synth_docs()
+    good = p_cell_rate(docs)
+    off = np.clip(good + 0.25, 0, 1)
+    v = rd.verdicts(rd.calibration_groups(docs, good, off, frames, B=B_TEST, seed=1))
+    check(all(r["status"] == "better" for r in v["keyword_regions"]) and v["keyword_flag"] is False,
+          "self+parent лучше во всех регионах → флага нет")
+    v = rd.verdicts(rd.calibration_groups(docs, off, good, frames, B=B_TEST, seed=1))
+    check(all(r["status"] == "worse" for r in v["keyword_regions"]) and v["keyword_flag"] is True,
+          "отр. контроль: поменять местами → worse и флаг")
+    v = rd.verdicts(rd.calibration_groups(docs, good, good, frames, B=B_TEST, seed=1))
+    check(all(r["status"] == "not shown better" for r in v["keyword_regions"]) and v["keyword_flag"] is True,
+          "одинаковые → not shown better и флаг")
+    check(v["layer_flag"] is False, "отр. контроль: откалиброванная по слоям → флага слоя нет")
+    v = rd.verdicts(rd.calibration_groups(docs, p_flat(docs, 0.3, 0.3), good, frames, B=B_TEST, seed=1))
+    check(v["layer_flag"] is True and {"Frame G | government", "Frame G | mass"} <= set(v["layer_material"]),
+          f"слои Frame G существенно ≠ 0 → флаг ({v['layer_material']})")
+    p_r = np.where(docs["label_source"] == "gold", good, 0.9)
+    v = rd.verdicts(rd.calibration_groups(docs, p_r, good, frames, B=B_TEST, seed=1))
+    check(v["layer_flag"] is False and len(v["descriptive_material"]) == 3,
+          "слои Frame R существенно ≠ 0, но флаг слоя не поднят (описательно)")
+
+
+def synth_sample() -> tuple[pd.DataFrame, rcv.CVResult, dict]:
+    units = ([("a%d" % i, "", "blogger|kw") for i in range(4)] + [("b%d" % i, "", "blogger|nokw") for i in range(4)]
+             + [("c1", "kz", "government|kw"), ("c1", "ru", "government|kw"), ("c2", "", "government|kw")])
+    sample = pd.DataFrame(units, columns=["doc_id_v3", "half", "cell"])
+    sample["unit_id"] = sample["doc_id_v3"] + sample["half"]
+    scores = {0: [0.9, 0.8, 0.2, 0.1, 0.6, 0.1, 0.1, 0.1, 0.9, 0.2, 0.7],
+              1: [0.9, 0.9, 0.9, 0.9, 0.1, 0.1, 0.1, 0.6, 0.5, 0.8, 0.3]}
+    thr = {v: 0.5 for v in ("mean", "ru", "unit")}
+    res = rcv.CVResult(np.zeros(0), {0: dict(thr), 1: dict(thr)}, {f: {"mean": (1.0, 0.0), "ru": (1.0, 0.0)} for f in (0, 1)},
+                       sample_scores={f: np.asarray(s) for f, s in scores.items()})
+    info = {"v5_docs_by_cell": {"blogger|kw": 1000, "blogger|nokw": 3000, "government|kw": 200}}
+    return sample, res, info
+
+
+def k4_v5_gate() -> None:
+    print("\n[K4] Выборка v5: доли по ячейкам, перевзвешивание к v5, фильтр")
+    rd = _rd()
+    sample, res, info = synth_sample()
+    g = rd.v5_gate_table(sample, res, "ru", info)
+    c = g["cells"]
+    check(abs(c["blogger|kw"]["share_above"] - 0.75) < 1e-12 and abs(c["blogger|nokw"]["share_above"] - 0.25) < 1e-12
+          and abs(c["government|kw"]["share_above"] - 0.5) < 1e-12, "доли выше порога по ячейкам (среднее фолдов)")
+    check(c["blogger|kw"]["share_min"] == 0.5 and c["blogger|kw"]["share_max"] == 1.0, "размах по фолдам")
+    blog = g["layers"]["blogger"]
+    check(abs(blog["share_above"] - 1500 / 4000) < 1e-12 and abs(blog["gate_share"] - 0.25) < 1e-12
+          and abs(blog["v5_docs_above"] - 1500) < 1e-9, "слой: (0.75·1000 + 0.25·3000)/4000, фильтр 1000/4000")
+    t = g["total"]
+    check(abs(t["share_above"] - 1600 / 4200) < 1e-12 and abs(t["gate_share"] - 1200 / 4200) < 1e-12, "итог по v5")
+    check(abs(c["blogger|kw"]["mean_p"] - 0.7) < 1e-9 and abs(c["government|kw"]["mean_p"] - 0.5) < 1e-9,
+          "средний p после Platt (a=1, b=0 — тождество) по ячейке")
+    m = rd.v5_gate_table(sample, res, "mean", info)["cells"]["government|kw"]["share_above"]
+    check(abs(m - 0.75) < 1e-12, f"отр. контроль: вариант mean берёт среднее половин и даёт другое ({m})")
+
+
+def ident(commit: str = "abc1234", clean: bool = True) -> dict:
+    return {"git_commit": commit, "git_dirty": False, "code_clean": clean}
+
+
+def k5_provenance() -> None:
+    print("\n[K5] Происхождение входов")
+    rd = _rd()
+    ok = {"selection.json": ident(), "oof.json": ident(), "cv.json": ident()}
+    check(rd.check_inputs(ok, changed=lambda c: []) == "abc1234", "входы одного чистого прогона → коммит")
+    bad = [({**ok, "cv.json": ident("def5678")}, "разные коммиты"),
+           ({**ok, "oof.json": ident(clean=False)}, "незакоммиченный код"),
+           ({**ok, "oof.json": None}, "нет run_identity")]
+    for idents, what in bad:
+        err = raises(rd.check_inputs, idents, changed=lambda c: [])
+        check(err is not None and "StaleArtifact" in err, f"отр. контроль: {what} → отказ")
+    err = raises(rd.check_inputs, ok, changed=lambda c: ["scripts/relevance_cv.py"])
+    check(err is not None and "relevance_cv.py" in err, "отр. контроль: код изменился с коммита прогона → отказ")
+    check(rd.changed_code("bc9b88a", "bc9b88a") == [], "коммит с самим собой → пусто")
+    moved = rd.changed_code("1e8f5ee", "bc9b88a")
+    raw = subprocess.run(["git", "-C", str(PROJECT_ROOT), "diff", "--name-only", "1e8f5ee", "bc9b88a", "--", "scripts/"],
+                         capture_output=True, text=True, check=True).stdout.split()
+    check("scripts/relevance_cv.py" in moved and "scripts/relevance_report.py" not in moved
+          and "scripts/relevance_report.py" in raw, "relevance_cv.py в списке; генератор отчёта исключён, хотя git его видит")
+    check(rd.oof_name("m3|e5-small|long=b|kw=self+parent") == "oof_m3_e5-small" and rd.oof_name("m1|kw=self") == "oof_m1",
+          "имя OOF-файла по метке конфигурации")
+    check(issubclass(rv.StaleArtifact, RuntimeError), "отказ — StaleArtifact")
+
+
+def d1_degenerate() -> None:
+    print("\n[D1] Вырожденный ввод")
+    rd = _rd()
+    docs, frames = synth_docs()
+    gold_only = docs[docs["label_source"] == "gold"]
+    p = p_cell_rate(gold_only)
+    err = raises(rd.calibration_groups, gold_only, p, p, {"G": frames["G"], "R": frames["R"].iloc[:0]}, B=50, seed=1)
+    check(err is None, f"нет recall → не падение ({err})")
+    groups = rd.calibration_groups(gold_only, p, p, {"G": frames["G"], "R": frames["R"].iloc[:0]}, B=50, seed=1)
+    fr = _group(groups, "Frame R")
+    check(fr["selected"]["citl"] is None and fr["selected"]["citl_ci"] == [None, None]
+          and not rd.material(fr["selected"]["citl_ci"]), "пустая группа: None, CI [None, None], не существенна")
+
+
+def main(out_dir: Path | None = None) -> None:
+    """Все случаи; провал - AssertionError. / Барлық жағдай; сәтсіздік - AssertionError."""
+    global OUT_DIR
+    prev_out_dir = OUT_DIR
+    try:
+        OUT_DIR = Path(out_dir) if out_dir is not None else Path(tempfile.mkdtemp(prefix="relevance_diag_"))
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
+        FAILURES.clear()
+        print("=" * 78)
+        print("Диагностика перед скорингом v5: калибровка, флаги, выборка v5, происхождение")
+        print("=" * 78)
+        try:
+            _rd()
+        except ImportError as exc:
+            check(False, f"relevance_diagnostics импортируется ({exc})")
+        else:
+            k1_calibration()
+            k2_groups()
+            k3_verdicts()
+            k4_v5_gate()
+            k5_provenance()
+            d1_degenerate()
+        print("\n" + "=" * 78)
+        if FAILURES:
+            for f in FAILURES:
+                print(f"  x {f}")
+            raise AssertionError(f"провалено проверок / тексеру сәтсіз: {len(FAILURES)}")
+        print("ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")
+        print("=" * 78)
+    finally:
+        OUT_DIR = prev_out_dir
+
+
+def test_relevance_diagnostics(tmp_path: Path) -> None:
+    """Точка входа для pytest. / pytest үшін кіру нүктесі."""
+    main(tmp_path)
+
+
+if __name__ == "__main__":
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    try:
+        main(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None)
+    except AssertionError as exc:
+        print(exc)
+        sys.exit(1)

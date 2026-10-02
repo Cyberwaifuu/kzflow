@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sys
 import tempfile
@@ -341,12 +342,84 @@ def g5_checkpoint2() -> None:
     check("kz 11, ru 16" in low, "низкие баллы: разрез по языку v5")
 
 
+REGION_NAMES = ("source gold", "source recall", "Frame G", "Frame R")
+
+
+def diagnostics_summary(keyword_flag: bool = True) -> dict:
+    """Сводка relevance_diagnostics: группы калибровки, флаги, выборка v5 против фильтра."""
+    def grp(name, scope, weighted, citl, ci):
+        return {"name": name, "scope": scope, "weighted": weighted,
+                "selected": {"n": 100, "n_on": 40, "mean_p": 0.4, "observed": round(0.4 - citl, 4), "citl": citl,
+                             "citl_ci": ci, "brier": 0.13, "ece": 0.03},
+                "no_keywords": {"n": 100, "n_on": 40, "mean_p": 0.42, "observed": round(0.4 - citl, 4),
+                                "citl": round(citl + 0.02, 4), "citl_ci": [ci[0] + 0.02, ci[1] + 0.02],
+                                "brier": 0.14, "ece": 0.04},
+                "abs_citl_diff": 0.02, "abs_citl_diff_ci": [0.01, 0.03] if not keyword_flag else [-0.01, 0.03]}
+    groups = [grp("source gold", "region", False, -0.018, [-0.049, 0.014]),
+              grp("source recall", "region", False, 0.07, [0.021, 0.12]),
+              grp("Frame G", "region", True, -0.019, [-0.1, 0.056]), grp("Frame R", "region", True, 0.064, [0.009, 0.123]),
+              grp("Frame G | government", "layer_judged", True, -0.017, [-0.124, 0.087]),
+              grp("Frame R | mass", "layer_descriptive", True, 0.062, [-0.014, 0.144])]
+    status = "not shown better" if keyword_flag else "better"
+    cell = lambda n, gate, share, p: {"v5_docs": n, "gate_share": gate, "share_above": share, "share_min": share - 0.02,  # noqa: E731
+                                      "share_max": share + 0.02, "v5_docs_above": share * n, "mean_p": p,
+                                      "v5_expected_on": p * n}
+    cells = {"blogger|kw": cell(16869, 1.0, 0.721, 0.512), "blogger|nokw": cell(27315, 0.0, 0.338, 0.212)}
+    lay = {"v5_docs": 44184, "gate_share": 16869 / 44184, "share_above": 0.484, "v5_docs_above": 21385.0,
+           "mean_p": 0.327, "v5_expected_on": 14448.0}
+    return {"run_identity": {"git_commit": "869d25e" + "0" * 33, "git_dirty": False, "code_clean": False},
+            "input_commit": "bc9b88a" + "0" * 33,
+            "cross_checks": {"brier_platt": [0.1256, 0.1256], "ece_platt": [0.0252, 0.0252],
+                             "share_by_cell_max_abs_diff": 0.0},
+            "calibration_groups": groups,
+            "verdicts": {"keyword_regions": [{"group": g, "status": status,
+                                              "selected_citl_material": g in ("source recall", "Frame R")}
+                                             for g in REGION_NAMES],
+                         "keyword_flag": keyword_flag, "selected_material_regions": ["source recall", "Frame R"],
+                         "layer_material": [], "layer_flag": False, "descriptive_material": []},
+            "v5_gate": {"variant": "ru", "cells": cells, "layers": {"blogger": lay}, "total": dict(lay)}}
+
+
+def g6_diagnostics() -> None:
+    print("\n[G6] Диагностика перед скорингом: калибровка по регионам и слоям, выборка v5 против фильтра")
+    rr = _rr()
+    d = case_dir("g6")
+    write_world(d)
+    (d / "diagnostics.json").write_text(json.dumps(diagnostics_summary()), encoding="utf-8")
+    s = rr.Summaries(d)
+    cal = _u(rr.RENDERERS["c2.calibration_regions"](s))
+    row_g = _row(cal, "| Frame G | government")
+    check("-0.017 [-0.124, +0.087]" in row_g and "| no |" in row_g, "калибровка: CITL с CI по слою Frame G, CI содержит 0 → «no»")
+    check("**yes**" in _row(cal, "| source recall | region"), "калибровка: CI CITL не содержит 0 → **yes**")
+    check("code clean: **no**" in cal and "`bc9b88a`" in cal and "`869d25e`" in cal,
+          "калибровка: коммит входов и коммит диагностики, грязный код виден")
+    flag_line = next((ln for ln in cal.splitlines() if ln.startswith("Keyword flag")), "")
+    check("**raised**" in flag_line.split("Layer flag")[0] and "Layer flag: not raised" in flag_line,
+          "флаг ключевых признаков поднят, флаг слоя — нет")
+    (d / "diagnostics.json").write_text(json.dumps(diagnostics_summary(keyword_flag=False)), encoding="utf-8")
+    cal2 = rr.RENDERERS["c2.calibration_regions"](rr.Summaries(d))
+    flag2 = next((ln for ln in cal2.splitlines() if ln.startswith("Keyword flag")), "")
+    check(flag2 != "" and "**raised**" not in flag2.split("Layer flag")[0] and "| better |" in cal2,
+          "отр. контроль: флаг не поднят → «not raised», статус better")
+    gate = rr.RENDERERS["c2.v5_gate"](s)
+    check("| blogger | passed | 16,869 | 1.000 | 0.721 (0.701–0.741) | 12,163 |" in gate,
+          "выборка v5: ячейка, доля фильтра, доля выше порога с размахом, документы v5")
+    check("| **blogger** | all | 44,184 | 0.382 | 0.484 | 21,385 |" in gate and "| **all** | all |" in gate,
+          "выборка v5: строка слоя и итог")
+    prop = rr.RENDERERS["c2.proposal"](s)
+    check("0.400 [0.200, 0.600]" in _row(prop, "| Frame R precision") and _row(prop, "| Frame G precision") != "",
+          "предложение: Frame R и Frame G precision с CI")
+    ident = rr.RENDERERS["c2.identity"](s)
+    check("| `diagnostics.json` | `869d25e` | no | **no** |" in ident, "идентичность: строка диагностики")
+
+
 def d2_degenerate_checkpoint2() -> None:
     print("\n[D2] Вырожденный ввод checkpoint 2")
     rr = _rr()
     d = case_dir("d2")
     s = rr.Summaries(d)
-    for name in ("c2.results_frames", "c2.proposal", "c2.reliability", "c2.cost", "c2.ablation"):
+    for name in ("c2.results_frames", "c2.proposal", "c2.reliability", "c2.cost", "c2.ablation",
+                 "c2.calibration_regions", "c2.v5_gate"):
         check("pending" in rr.RENDERERS[name](s), f"нет сводок → {name}: pending")
     write_world(d, selection=False)
     s = rr.Summaries(d)
@@ -358,6 +431,15 @@ def d2_degenerate_checkpoint2() -> None:
     err = raises(rr.RENDERERS["c2.cost"], rr.Summaries(d))
     check(err is None and "—" in _row(rr.RENDERERS["c2.cost"](rr.Summaries(d)), "| e5-small | b"),
           f"вариант без блоков выборки → «—», не падение ({err})")
+
+
+def g7_table_pipes() -> None:
+    print("\n[G7] Таблица: «|» в заголовке и ячейках экранирован, число колонок сходится")
+    rr = _rr()
+    cells = lambda line: len(re.split(r"(?<!\\)\|", line)) - 2  # noqa: E731
+    t = rr._table(["max |kz − ru|", "b"], [["|x|", 1]]).splitlines()
+    check(all(cells(ln) == 2 for ln in t), f"заголовок, разделитель и строка — по 2 колонки: {[cells(ln) for ln in t]}")
+    check(cells("| max |kz − ru| | b |") != 2, "отр. контроль: неэкранированный «|» в заголовке ломает число колонок")
 
 
 def d1_degenerate() -> None:
@@ -392,6 +474,8 @@ def main(out_dir: Path | None = None) -> None:
             g3_check()
             g4_tables()
             g5_checkpoint2()
+            g6_diagnostics()
+            g7_table_pipes()
             d1_degenerate()
             d2_degenerate_checkpoint2()
         print("\n" + "=" * 78)
