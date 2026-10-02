@@ -1,9 +1,11 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import shutil
 import subprocess
 import sys
 import tempfile
+import types
 from pathlib import Path
 
 import numpy as np
@@ -194,15 +196,19 @@ def k5_provenance() -> None:
     print("\n[K5] Происхождение входов")
     rd = _rd()
     ok = {"selection.json": ident(), "oof.json": ident(), "cv.json": ident()}
-    check(rd.check_inputs(ok, changed=lambda c: []) == "abc1234", "входы одного чистого прогона → коммит")
+    check(rd.check_inputs(ok, changed=lambda c: [], new_code=no_new_code) == "abc1234",
+          "входы одного чистого прогона → коммит")
     bad = [({**ok, "cv.json": ident("def5678")}, "разные коммиты"),
            ({**ok, "oof.json": ident(clean=False)}, "незакоммиченный код"),
            ({**ok, "oof.json": None}, "нет run_identity")]
     for idents, what in bad:
-        err = raises(rd.check_inputs, idents, changed=lambda c: [])
+        err = raises(rd.check_inputs, idents, changed=lambda c: [], new_code=no_new_code)
         check(err is not None and "StaleArtifact" in err, f"отр. контроль: {what} → отказ")
-    err = raises(rd.check_inputs, ok, changed=lambda c: ["scripts/relevance_cv.py"])
+    err = raises(rd.check_inputs, ok, changed=lambda c: ["scripts/relevance_cv.py"], new_code=no_new_code)
     check(err is not None and "relevance_cv.py" in err, "отр. контроль: код изменился с коммита прогона → отказ")
+    err = raises(rd.check_inputs, ok, changed=lambda c: [], new_code=lambda c: {"flagged": ["scripts/new_mod.py"]})
+    check(err is not None and "StaleArtifact" in err and "new_mod.py" in err,
+          "отр. контроль: во время прогона загружен новый код → отказ")
     check(rd.changed_code("bc9b88a", "bc9b88a") == [], "коммит с самим собой → пусто")
 
     def raw(a, b):
@@ -217,6 +223,54 @@ def k5_provenance() -> None:
     check(rd.oof_name("m3|e5-small|long=b|kw=self+parent") == "oof_m3_e5-small" and rd.oof_name("m1|kw=self") == "oof_m1",
           "имя OOF-файла по метке конфигурации")
     check(issubclass(rv.StaleArtifact, RuntimeError), "отказ — StaleArtifact")
+
+
+def no_new_code(commit) -> dict:
+    return {"flagged": []}
+
+
+def k6_loaded_code() -> None:
+    print("\n[K6] Загруженный код вне коммита входов")
+    rd = _rd()
+    repo = OUT_DIR / "k6_repo"
+    if repo.exists():
+        shutil.rmtree(repo)
+    (repo / "scripts").mkdir(parents=True)
+
+    def git(*a):
+        return subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                              capture_output=True, text=True, check=True).stdout.strip()
+    git("init", "-q")
+    (repo / "scripts" / "a.py").write_text("x = 1\n", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-q", "-m", "c1")
+    c1 = git("rev-parse", "HEAD")
+    for name in ("b.py", "relevance_score.py"):
+        (repo / "scripts" / name).write_text("y = 2\n", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-q", "-m", "c2")
+    for name in ("c.py", "e.py"):
+        (repo / "scripts" / name).write_text("z = 3\n", encoding="utf-8")
+    loaded = ["scripts/a.py", "scripts/b.py", "scripts/c.py", "scripts/relevance_score.py"]
+    r = rd.new_loaded_code(c1, repo=repo, loaded=loaded)
+    check(r["flagged"] == ["scripts/b.py", "scripts/c.py"], f"загружены добавленный и неотслеживаемый → флаг {r['flagged']}")
+    check({"scripts/c.py", "scripts/e.py"} <= set(r["untracked_all"]), "все неотслеживаемые записаны, загруженные или нет")
+    check("scripts/relevance_score.py" in r["loaded_added_since_input"] and "scripts/relevance_score.py" not in r["flagged"],
+          "потребитель из NOT_INPUT_CODE виден, но не флагуется")
+    check(rd.new_loaded_code(c1, repo=repo, loaded=["scripts/a.py"])["flagged"] == [],
+          "отр. контроль: ничего нового не загружено → пусто")
+    check(rd.new_loaded_code(None, repo=repo, loaded=loaded)["flagged"] == ["scripts/c.py"],
+          "без коммита входов — только загруженные неотслеживаемые")
+    err = raises(rd.assert_no_new_loaded_code, c1, repo=repo, loaded=loaded)
+    check(err is not None and "StaleArtifact" in err and "c.py" in err, "флаг → StaleArtifact с путями")
+    fake = [types.SimpleNamespace(__file__=str(repo / "scripts" / "a.py")),
+            types.SimpleNamespace(__file__=str(repo / "venv" / "lib" / "x.py")),
+            types.SimpleNamespace(__file__=str(OUT_DIR / "elsewhere.py")),
+            types.SimpleNamespace(__file__=str(repo / "scripts" / "data.json")), types.SimpleNamespace(),
+            types.SimpleNamespace(__file__=str(repo / "_ghost.py"))]
+    check(rd.loaded_code_files(repo, modules=fake) == ["scripts/a.py"],
+          "модули: только существующие .py проекта вне venv (несуществующий _ghost.py — нет)")
+    check("scripts/relevance_diagnostics.py" in rd.loaded_code_files(), "процесс: загруженный модуль найден по sys.modules")
 
 
 def d1_degenerate() -> None:
@@ -254,6 +308,7 @@ def main(out_dir: Path | None = None) -> None:
             k3_verdicts()
             k4_v5_gate()
             k5_provenance()
+            k6_loaded_code()
             d1_degenerate()
         print("\n" + "=" * 78)
         if FAILURES:

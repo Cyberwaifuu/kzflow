@@ -26,7 +26,10 @@ v5 скорингі алдындағы диагностика (тек дайын
 
 Входы (selection, cv и OOF выбранной модели) - из одного прогона с чистым кодом, и
 код, который их построил и которым они читаются, с тех пор не менялся (иначе
-StaleArtifact). Пишет logs/relevance_v0/diagnostics.json.
+StaleArtifact): ни один отслеживаемый файл scripts/ не изменён и не удалён, и ни
+один загруженный в этот процесс .py-файл проекта не является неотслеживаемым или
+добавленным после коммита входов (кроме потребителей из NOT_INPUT_CODE).
+Пишет logs/relevance_v0/diagnostics.json.
 
   venv\\Scripts\\python scripts\\relevance_diagnostics.py
 """
@@ -49,9 +52,10 @@ OUT_PATH: Path = rv.SUMMARY_DIR / "diagnostics.json"
 CALIBRATION_BINS: int = 10
 LAYERS: tuple[str, ...] = ("government", "blogger", "mass")
 REGIONS: tuple[str, ...] = ("source gold", "source recall", "Frame G", "Frame R")
-# Код, который входы не строит и не читает: генератор отчёта и этот скрипт (его
-# версия записана в run_identity его же сводки). Разделение по роли, не слепое пятно.
-NOT_INPUT_CODE: frozenset[str] = frozenset({"scripts/relevance_report.py", "scripts/relevance_diagnostics.py"})
+# Потребители входов, а не их источник: генератор отчёта, этот скрипт и скоринг. Их
+# версия записана в run_identity их собственных сводок (коммит HEAD, чистый код).
+NOT_INPUT_CODE: frozenset[str] = frozenset({"scripts/relevance_report.py", "scripts/relevance_diagnostics.py",
+                                            "scripts/relevance_score.py"})
 
 
 # 1. Калибровка / Калибрлеу
@@ -198,10 +202,58 @@ def changed_code(since: str, until: str | None = None, repo: Path = rv.PROJECT_R
     return sorted(set(out.splitlines()) - NOT_INPUT_CODE - {""})
 
 
-def check_inputs(idents: dict[str, dict | None], *, changed=changed_code) -> str:
+def _git_lines(repo: Path, *args: str) -> list[str]:
+    out = subprocess.run(["git", "-C", str(repo), "-c", "core.quotepath=off", *args], capture_output=True,
+                         text=True, encoding="utf-8", check=True).stdout
+    return [x for x in out.split("\0") if x]
+
+
+def loaded_code_files(repo: Path = rv.PROJECT_ROOT, modules=None) -> list[str]:
     """
-    Все входы - один прогон с чистым кодом, и код с тех пор не менялся; иначе
-    StaleArtifact. Возвращает коммит прогона. / Кірістер бір таза іске қосудан.
+    .py-файлы проекта (вне venv/), загруженные в этот процесс (sys.modules или
+    modules), - пути относительно repo. / Процеске жүктелген жоба файлдары.
+    """
+    repo = Path(repo).resolve()
+    venv = repo / "venv"
+    out = set()
+    for m in (list(sys.modules.values()) if modules is None else modules):
+        f = getattr(m, "__file__", None)
+        if not f:
+            continue
+        p = Path(f).resolve()
+        # Существующий файл: у части модулей torch __file__ - относительное имя без файла.
+        if p.suffix == ".py" and repo in p.parents and venv not in p.parents and p.is_file():
+            out.add(p.relative_to(repo).as_posix())
+    return sorted(out)
+
+
+def new_loaded_code(since: str | None, *, repo: Path = rv.PROJECT_ROOT, loaded: list[str] | None = None) -> dict:
+    """
+    Загруженный код вне коммита входов: неотслеживаемые .py - всегда; добавленные
+    после since - кроме NOT_INPUT_CODE. Все неотслеживаемые файлы записываются,
+    """
+    loaded = loaded_code_files(repo) if loaded is None else sorted(loaded)
+    untracked = sorted(line[3:] for line in _git_lines(repo, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+                       if line.startswith("?? "))
+    added = set(_git_lines(repo, "diff", "--name-only", "-z", "--diff-filter=A", since)) if since else set()
+    lu = sorted(set(loaded) & set(untracked))
+    la = sorted(set(loaded) & added)
+    return {"since": since, "loaded": loaded, "untracked_all": untracked, "loaded_untracked": lu,
+            "loaded_added_since_input": la, "flagged": sorted(set(lu) | (set(la) - NOT_INPUT_CODE))}
+
+
+def assert_no_new_loaded_code(since: str | None, **kwargs) -> dict:
+    """new_loaded_code; есть флаги - StaleArtifact. / Жаңа жүктелген код - қате."""
+    r = new_loaded_code(since, **kwargs)
+    if r["flagged"]:
+        raise rv.StaleArtifact(f"во время прогона загружен код вне коммита входов: {r['flagged']}")
+    return r
+
+
+def check_inputs(idents: dict[str, dict | None], *, changed=changed_code, new_code=new_loaded_code) -> str:
+    """
+    Все входы - один прогон с чистым кодом, и код с тех пор не менялся (изменённые
+    файлы - changed, загруженный новый код - new_code); иначе StaleArtifact.
     """
     commits = {name: (i or {}).get("git_commit") for name, i in idents.items()}
     if any(c is None for c in commits.values()) or len(set(commits.values())) != 1:
@@ -213,6 +265,9 @@ def check_inputs(idents: dict[str, dict | None], *, changed=changed_code) -> str
     moved = changed(commit)
     if moved:
         raise rv.StaleArtifact(f"код, который строил и читает входы, изменился с {commit[:7]}: {moved}")
+    loaded = new_code(commit)
+    if loaded["flagged"]:
+        raise rv.StaleArtifact(f"во время прогона загружен код вне коммита входов {commit[:7]}: {loaded['flagged']}")
     return commit
 
 
@@ -271,6 +326,7 @@ def run(out: Path, summary_dir: Path = rv.SUMMARY_DIR, *, B: int = rcv.BOOTSTRAP
                                                                   for c in cv_cells))},
         "calibration_groups": groups, "verdicts": verdicts(groups), "v5_gate": gate,
     }
+    summary["loaded_code"] = assert_no_new_loaded_code(commit)  # и модули, загруженные по ходу прогона
     rv.write_summary(summary, out)
     return summary
 

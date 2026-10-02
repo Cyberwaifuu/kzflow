@@ -326,18 +326,92 @@ def s10_train_reuse() -> None:
     rs = _rs()
     d = case_dir("s10")
     sel = "m3|fake|long=b|kw=self+parent|par=ru"
-    data = json.dumps({"run_identity": IDENT, "selected": sel}).encode("utf-8")
+    inputs = {"selection.json": "1" * 64, "labels_gold": "2" * 64}
+    data = json.dumps({"run_identity": IDENT, "selected": sel, "inputs_sha256": inputs}).encode("utf-8")
     (d / "model.json").write_bytes(data)
     summary = d / "final_model.json"
-    summary.write_text(json.dumps({"model_sha256": rs.hashlib.sha256(data).hexdigest(), "ok": 1}), encoding="utf-8")
-    check(rs.trained_model_reusable(d, summary, IDENT, sel) == {"model_sha256": rs.hashlib.sha256(data).hexdigest(), "ok": 1},
-          "model.json этого коммита и сводка с его хэшем → переиспользуется")
-    check(rs.trained_model_reusable(d, summary, {**IDENT, "git_commit": "e" * 40}, sel) is None, "другой коммит → нет")
-    check(rs.trained_model_reusable(d, summary, IDENT, "m3|other|long=a|kw=none|par=ru") is None, "другая конфигурация → нет")
+    good = {"model_sha256": rs.hashlib.sha256(data).hexdigest(), "ok": 1}
+    summary.write_text(json.dumps(good), encoding="utf-8")
+    check(rs.trained_model_reusable(d, summary, IDENT, sel, inputs) == good,
+          "model.json этого коммита, тех же входов, и сводка с его хэшем → переиспользуется")
+    check(rs.trained_model_reusable(d, summary, {**IDENT, "git_commit": "e" * 40}, sel, inputs) is None, "другой коммит → нет")
+    check(rs.trained_model_reusable(d, summary, IDENT, "m3|other|long=a|kw=none|par=ru", inputs) is None,
+          "другая конфигурация → нет")
+    check(rs.trained_model_reusable(d, summary, IDENT, sel, {**inputs, "labels_gold": "3" * 64}) is None,
+          "отр. контроль: другие входы → нет")
     summary.write_text(json.dumps({"model_sha256": "0" * 64}), encoding="utf-8")
-    check(rs.trained_model_reusable(d, summary, IDENT, sel) is None, "отр. контроль: хэш в сводке не совпал → нет")
+    check(rs.trained_model_reusable(d, summary, IDENT, sel, inputs) is None, "отр. контроль: хэш в сводке не совпал → нет")
     summary.unlink()
-    check(rs.trained_model_reusable(d, summary, IDENT, sel) is None, "отр. контроль: сводки нет (сбой до неё) → нет")
+    check(rs.trained_model_reusable(d, summary, IDENT, sel, inputs) is None, "отр. контроль: сводки нет (сбой до неё) → нет")
+
+
+def s11_train_restart() -> None:
+    print("\n[S11] Перезапуск train с готовой моделью не переобучает")
+    rs = _rs()
+    d = case_dir("s11")
+    label = "m3|e5-small|long=b|kw=self+parent|par=ru"
+    sdir = d / "summaries"
+    sdir.mkdir()
+    (sdir / "selection.json").write_text(json.dumps({"selected": label}), encoding="utf-8")
+    (sdir / "cv_m3_e5-small.json").write_text("{}", encoding="utf-8")
+    labels = d / "labels.parquet"
+    labels.write_bytes(b"labels v1")
+    paths = {"selection.json": sdir / "selection.json", "cv": sdir / "cv_m3_e5-small.json", "labels": labels}
+    mdir = d / "model"
+    mdir.mkdir()
+    data = json.dumps({"run_identity": IDENT, "selected": label,
+                       "inputs_sha256": {k: rs.file_sha256(p) for k, p in paths.items()}}).encode("utf-8")
+    (mdir / "model.json").write_bytes(data)
+    summary = d / "final_model.json"
+    summary.write_text(json.dumps({"model_sha256": rs.hashlib.sha256(data).hexdigest(), "reused": True}), encoding="utf-8")
+    calls = []
+
+    def would_retrain(*a, **k):
+        calls.append(1)
+        raise RuntimeError("would retrain")
+    orig_units, orig_check = rs.rcv.labelled_units, rs.rdg.check_inputs
+    rs.rcv.labelled_units = would_retrain
+    rs.rdg.check_inputs = lambda *a, **k: "c" * 40
+    try:
+        out = rs.train(mdir, summary, summary_dir=sdir, identity=IDENT, input_paths=paths)
+        check(out.get("reused") is True and not calls, "готовая модель того же коммита и входов → возвращена, без переобучения")
+        labels.write_bytes(b"labels v2")
+        err = raises(rs.train, mdir, summary, summary_dir=sdir, identity=IDENT, input_paths=paths)
+        check(err is not None and "would retrain" in err, "отр. контроль: входы изменились → переобучение")
+        labels.write_bytes(b"labels v1")
+        err = raises(rs.train, mdir, summary, summary_dir=sdir, identity={**IDENT, "git_commit": "e" * 40},
+                     input_paths=paths)
+        check(err is not None and "would retrain" in err, "отр. контроль: другой коммит → переобучение")
+    finally:
+        rs.rcv.labelled_units, rs.rdg.check_inputs = orig_units, orig_check
+
+
+def s12_model_hash() -> None:
+    print("\n[S12] Хэш модели в каждой части включает калибровку")
+    rs = _rs()
+    d = case_dir("s12")
+    v5 = d / "v5.parquet"
+    synth_v5(v5)
+    mdir = d / "model"
+    mdir.mkdir()
+    rs.save_head(rs.Head(np.zeros(4), np.ones(4), COEF.copy(), INTERCEPT), mdir / "head.npz")
+    info = {"run_identity": IDENT, "platt": list(PLATT), "parallel_variant": "ru", "keyword_set": "self+parent",
+            "threshold_raw": 0.5, "threshold_p_on_topic": 0.4, "training_doc_ids": [],
+            "head_sha256": rs.file_sha256(mdir / "head.npz")}
+    (mdir / "model.json").write_text(json.dumps(info), encoding="utf-8")
+    sha = rs.file_sha256(v5)
+    m1 = rs.load_model(mdir, IDENT)
+    rs.score_batches(v5, m1, fake_encode, d / "parts", batch_docs=7, identity=IDENT, v5_sha=sha)
+    same = rs.score_batches(v5, rs.load_model(mdir, IDENT), fake_encode, d / "parts", batch_docs=7, identity=IDENT,
+                            v5_sha=sha)
+    check(same["reused"] == 4 and same["computed"] == 0, f"отр. контроль: та же модель → части переиспользованы {same}")
+    info["platt"] = [1.3, -0.3]
+    (mdir / "model.json").write_text(json.dumps(info), encoding="utf-8")
+    m2 = rs.load_model(mdir, IDENT)
+    again = rs.score_batches(v5, m2, fake_encode, d / "parts", batch_docs=7, identity=IDENT, v5_sha=sha)
+    md = json.loads(pq.read_schema(d / "parts" / "part_00000.parquet").metadata[rs.METADATA_KEY])
+    check(m2.sha256 != m1.sha256 and again["computed"] == 4 and md["model_sha256"] == m2.sha256,
+          f"изменена только калибровка → другой хэш, все части пересчитаны {again}")
 
 
 def d1_empty() -> None:
@@ -378,6 +452,8 @@ def main(out_dir: Path | None = None) -> None:
             s8_subset()
             s9_preflight()
             s10_train_reuse()
+            s11_train_restart()
+            s12_model_hash()
             d1_empty()
         print("\n" + "=" * 78)
         if FAILURES:

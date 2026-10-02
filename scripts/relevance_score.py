@@ -164,29 +164,38 @@ def compare_with_cv_cache(encoder: str, long: str, units: pd.DataFrame, emb: np.
     return float(np.abs(np.load(npy, allow_pickle=False) - emb).max())
 
 
-def train(model_dir: Path = MODEL_DIR, summary_path: Path = TRAIN_SUMMARY) -> dict:
-    import relevance_encoders as renc
-    import torch
+def train_input_paths(summary_dir: Path, cv_name: str) -> dict[str, Path]:
+    """Файлы, от которых зависит финальная модель: отбор, cv-сводка, разметка, v5."""
+    return {"selection.json": Path(summary_dir) / "selection.json", f"{cv_name}.json": Path(summary_dir) / f"{cv_name}.json",
+            **{f"labels_{k}": Path(p) for k, p in rv.LABEL_FILES.items()}, "v5": rv.V5_PATH}
 
-    identity = rv.run_identity()
+
+def train(model_dir: Path = MODEL_DIR, summary_path: Path = TRAIN_SUMMARY, *, summary_dir: Path = rv.SUMMARY_DIR,
+          identity: dict | None = None, input_paths: dict[str, Path] | None = None) -> dict:
+    """Финальная модель. Идемпотентно: готовая модель этого коммита, той же"""
+    identity = rv.run_identity() if identity is None else identity
     if not identity["code_clean"]:
         raise rv.StaleArtifact("код в scripts/ или tests/ не закоммичен — финальная модель обучается чистым коммитом")
-    sel = json.loads((rv.SUMMARY_DIR / "selection.json").read_text(encoding="utf-8"))
+    sel = json.loads((Path(summary_dir) / "selection.json").read_text(encoding="utf-8"))
     cfg = parse_selected(sel["selected"])
     if cfg["model"] != "m3":
         raise NotImplementedError(f"скоринг v0 реализован для M3, выбрана {sel['selected']}")
     cv_name = rdg.oof_name(cfg["base"]).replace("oof_", "cv_", 1)
-    cv = json.loads((rv.SUMMARY_DIR / f"{cv_name}.json").read_text(encoding="utf-8"))
-    input_commit = rdg.check_inputs({"selection.json": sel.get("run_identity"), f"{cv_name}.json": cv.get("run_identity")})
-    model_json = Path(model_dir) / "model.json"
-    done = trained_model_reusable(model_dir, summary_path, identity, sel["selected"])
+    inputs = {k: file_sha256(p) for k, p in (input_paths or train_input_paths(summary_dir, cv_name)).items()}
+    done = trained_model_reusable(model_dir, summary_path, identity, sel["selected"], inputs)
     if done is not None:
-        logger.info("Финальная модель этого коммита уже есть — не переобучается: {}", model_dir)
+        logger.info("Готовая модель этого коммита и тех же входов: не переобучается: {}", model_dir)
         return done
+    model_json = Path(model_dir) / "model.json"
+    cv = json.loads((Path(summary_dir) / f"{cv_name}.json").read_text(encoding="utf-8"))
+    input_commit = rdg.check_inputs({"selection.json": sel.get("run_identity"), f"{cv_name}.json": cv.get("run_identity")})
+    units = rcv.labelled_units()
+    import relevance_encoders as renc
+    import torch
+
     torch.set_num_threads(4)
     enc_name, long, kw, v = cfg["encoder"], cfg["long"], cfg["kw"], cfg["variant"]
     spec = renc.ENCODERS[enc_name]
-    units = rcv.labelled_units()
     t0 = time.time()
     enc = renc.load_encoder(enc_name)
     load_s = time.time() - t0
@@ -213,6 +222,7 @@ def train(model_dir: Path = MODEL_DIR, summary_path: Path = TRAIN_SUMMARY) -> di
     ds = rcv.doc_scores(units, oof, v)
     yd = rcv.doc_labels(units).reindex(ds.index).to_numpy(dtype=bool)
     cal = rcv.platt_apply(ds.to_numpy(), a, b)
+    loaded_code = rdg.assert_no_new_loaded_code(input_commit)  # после ленивых импортов, до записи
     Path(model_dir).mkdir(parents=True, exist_ok=True)
     save_head(head, Path(model_dir) / "head.npz")
     docs = units.drop_duplicates("doc_id_v3")
@@ -222,14 +232,14 @@ def train(model_dir: Path = MODEL_DIR, summary_path: Path = TRAIN_SUMMARY) -> di
             "parallel_variant": v, "threshold_raw": thr[v], "threshold_unit": thr["unit"],
             "threshold_p_on_topic": thr_p, "platt": [a, b], "calibration": CALIBRATION_FLAG, "usage": USAGE,
             "head_sha256": file_sha256(Path(model_dir) / "head.npz"), "head_features": int(X.shape[1]),
-            "training_doc_ids": sorted(docs["doc_id_v3"].astype(str).tolist())}
+            "inputs_sha256": inputs, "training_doc_ids": sorted(docs["doc_id_v3"].astype(str).tolist())}
     model_bytes = json.dumps(info, ensure_ascii=False, indent=1).encode("utf-8")
     summary = {
         "run_identity": identity, "input_commit": input_commit, "model_dir": str(model_dir),
         **{k: info[k] for k in ("selected", "encoder", "repo", "revision", "prefix", "long_variant", "keyword_set",
                                 "parallel_variant", "threshold_raw", "threshold_unit", "threshold_p_on_topic",
                                 "platt", "calibration", "usage", "head_sha256", "head_features")},
-        "model_sha256": hashlib.sha256(model_bytes).hexdigest(),
+        "model_sha256": hashlib.sha256(model_bytes).hexdigest(), "inputs_sha256": inputs, "loaded_code": loaded_code,
         "sanity": {"units": int(len(units)), "docs": int(len(docs)), "on_topic_docs": int(docs["on_topic"].sum()),
                    "null_text": int(units["text"].isna().sum()), "by_layer": docs["actor_type"].value_counts().to_dict(),
                    "by_lang_v5": docs["lang_v5"].value_counts().to_dict(),
@@ -250,18 +260,15 @@ def train(model_dir: Path = MODEL_DIR, summary_path: Path = TRAIN_SUMMARY) -> di
     return summary
 
 
-def trained_model_reusable(model_dir: Path, summary_path: Path, identity: dict, selected: str) -> dict | None:
-    """
-    Сводка готовой модели, если model.json записан этим коммитом при чистом коде
-    для той же конфигурации и сводка несёт его хэш; иначе None (обучить заново).
-    """
+def trained_model_reusable(model_dir: Path, summary_path: Path, identity: dict, selected: str,
+                           inputs: dict[str, str]) -> dict | None:
     model_json, summary_path = Path(model_dir) / "model.json", Path(summary_path)
     if not (model_json.is_file() and summary_path.is_file()):
         return None
     info = json.loads(model_json.read_text(encoding="utf-8"))
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     if (rv.artifact_is_current(info.get("run_identity"), identity) and info.get("selected") == selected
-            and summary.get("model_sha256") == file_sha256(model_json)):
+            and info.get("inputs_sha256") == inputs and summary.get("model_sha256") == file_sha256(model_json)):
         return summary
     return None
 
@@ -534,6 +541,7 @@ def score_command(v5_path: Path, model_dir: Path, parts_dir: Path, batch_docs: i
     def encode(texts):
         return renc.encode_units(enc, enc.tokenizer, enc_name, texts, long)[0]
 
+    loaded_code = rdg.assert_no_new_loaded_code(None)  # неотслеживаемый код не загружен
     rows = pq.ParquetFile(v5_path).metadata.num_rows
     with renc.MemorySampler(interval_s=1.0) as mem:
         t0 = time.time()
@@ -547,7 +555,8 @@ def score_command(v5_path: Path, model_dir: Path, parts_dir: Path, batch_docs: i
                "model_sha256": model.sha256, "parts_dir": str(parts_dir), "batch_docs": batch_docs, "limit": limit,
                "parallel_preflight_failures": 0, "stats": stats, "seconds": round(seconds, 1),
                "seconds_per_doc": per_doc, "projected_hours_full_v5": round(per_doc * full_rows / 3600, 2) if per_doc and full_rows else None,
-               "memory": {"run_window": mem.as_dict(), "process_end": renc.process_memory_mb()}}
+               "memory": {"run_window": mem.as_dict(), "process_end": renc.process_memory_mb()},
+               "loaded_code": loaded_code}
     rv.write_summary(summary, summary_path)
     return summary
 
@@ -599,8 +608,9 @@ def main(argv: list[str] | None = None) -> int:
     elif args.cmd == "finalize":
         identity = rv.run_identity()
         model = load_model(args.model_dir, identity)
+        loaded_code = rdg.assert_no_new_loaded_code(None)
         s = finalize(args.v5, args.parts_dir, model, args.out, identity=identity)
-        rv.write_summary({"run_identity": identity, **s}, args.summary)
+        rv.write_summary({"run_identity": identity, **s, "loaded_code": loaded_code}, args.summary)
         logger.info("Файл: {} строк → {}", s["rows"], args.out)
     elif args.cmd == "verify":
         model = load_model(args.model_dir, require_current=False)
