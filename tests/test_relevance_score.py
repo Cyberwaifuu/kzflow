@@ -321,6 +321,25 @@ def s9_preflight() -> None:
     check(rs.preflight_parallel(v5) == ["tg_003"], "отр. контроль: неделимый parallel → в списке")
 
 
+def s10_train_reuse() -> None:
+    print("\n[S10] Готовая модель переиспользуется, только если записаны и model.json, и сводка")
+    rs = _rs()
+    d = case_dir("s10")
+    sel = "m3|fake|long=b|kw=self+parent|par=ru"
+    data = json.dumps({"run_identity": IDENT, "selected": sel}).encode("utf-8")
+    (d / "model.json").write_bytes(data)
+    summary = d / "final_model.json"
+    summary.write_text(json.dumps({"model_sha256": rs.hashlib.sha256(data).hexdigest(), "ok": 1}), encoding="utf-8")
+    check(rs.trained_model_reusable(d, summary, IDENT, sel) == {"model_sha256": rs.hashlib.sha256(data).hexdigest(), "ok": 1},
+          "model.json этого коммита и сводка с его хэшем → переиспользуется")
+    check(rs.trained_model_reusable(d, summary, {**IDENT, "git_commit": "e" * 40}, sel) is None, "другой коммит → нет")
+    check(rs.trained_model_reusable(d, summary, IDENT, "m3|other|long=a|kw=none|par=ru") is None, "другая конфигурация → нет")
+    summary.write_text(json.dumps({"model_sha256": "0" * 64}), encoding="utf-8")
+    check(rs.trained_model_reusable(d, summary, IDENT, sel) is None, "отр. контроль: хэш в сводке не совпал → нет")
+    summary.unlink()
+    check(rs.trained_model_reusable(d, summary, IDENT, sel) is None, "отр. контроль: сводки нет (сбой до неё) → нет")
+
+
 def d1_empty() -> None:
     print("\n[D1] Пустой v5")
     d = case_dir("d1")
@@ -358,6 +377,7 @@ def main(out_dir: Path | None = None) -> None:
             s7_head()
             s8_subset()
             s9_preflight()
+            s10_train_reuse()
             d1_empty()
         print("\n" + "=" * 78)
         if FAILURES:
