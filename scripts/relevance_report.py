@@ -965,7 +965,7 @@ def c3_smoke(s: Summaries) -> str:
     fm, run, fin, ver = (got[n] for n in names)
     failed = [c["name"] for c in ver["checks"] if not c["ok"]]
     return (_scoring_head(fm, run) + f" Encoding and model time per document {run['seconds_per_doc']:.3f} s; projected "
-            f"for all {_int(run['v5_rows'])} v5 rows: {run['projected_hours_all_rows']} h. Finalize: {_int(fin['rows'])} rows. "
+            f"for all {_int(run['full_v5_rows'])} v5 rows: {run['projected_hours_full_v5']} h. Finalize: {_int(fin['rows'])} rows. "
             f"Verify (structure only, no share check on a subset): "
             + ("all checks passed." if ver["all_ok"] and not failed else f"**failed: {', '.join(failed)}**."))
 

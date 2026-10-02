@@ -524,10 +524,12 @@ def score_command(v5_path: Path, model_dir: Path, parts_dir: Path, batch_docs: i
                               v5_sha=v5_sha, limit=limit)
         seconds = time.time() - t0
     per_doc = stats["seconds_computing"] / max(1, stats["docs"]) if stats["computed"] else None
-    summary = {"run_identity": identity, "v5_path": str(v5_path), "v5_rows": rows, "v5_sha256": v5_sha,
+    full_rows = pq.ParquetFile(rv.V5_PATH).metadata.num_rows if rv.V5_PATH.is_file() else None
+    summary = {"run_identity": identity, "v5_path": str(v5_path), "input_rows": rows, "full_v5_rows": full_rows,
+               "v5_sha256": v5_sha,
                "model_sha256": model.sha256, "parts_dir": str(parts_dir), "batch_docs": batch_docs, "limit": limit,
                "parallel_preflight_failures": 0, "stats": stats, "seconds": round(seconds, 1),
-               "seconds_per_doc": per_doc, "projected_hours_all_rows": round(per_doc * rows / 3600, 2) if per_doc else None,
+               "seconds_per_doc": per_doc, "projected_hours_full_v5": round(per_doc * full_rows / 3600, 2) if per_doc and full_rows else None,
                "memory": {"run_window": mem.as_dict(), "process_end": renc.process_memory_mb()}}
     rv.write_summary(summary, summary_path)
     return summary

@@ -434,7 +434,8 @@ def scoring_summaries(d: Path, *, smoke: bool) -> None:
                         "sanity": {"docs": 620, "units": 645, "on_topic_docs": 233}},
         "scoring_run": {"run_identity": ident, "stats": {"batches": 1, "computed": 1, "reused": 0, "docs": 100,
                                                          "seconds_computing": 12.0},
-                        "seconds": 13.0, "seconds_per_doc": 0.12, "projected_hours_all_rows": 9.44, "v5_rows": 283093,
+                        "seconds": 13.0, "seconds_per_doc": 0.12, "projected_hours_full_v5": 9.44, "input_rows": 100,
+                        "full_v5_rows": 283093,
                         "memory": {"run_window": {"peak_working_set_mb": 1800.0}}},
         "scoring_finalize": {"run_identity": ident, "rows": 100, "in_training": 0},
         "scoring": {"run_identity": ident, "checks": checks, "all_ok": smoke, "share_above": {"layers": {"blogger": 0.5},
@@ -459,7 +460,8 @@ def g8_scoring_blocks() -> None:
           "ограничение v0: CITL Frame R с CI, средний p против наблюдаемой доли, запрет весов и сумм")
     scoring_summaries(d, smoke=True)
     sm = rr.RENDERERS["c3.smoke"](rr.Summaries(d))
-    check("0.0505" in sm and "9.44" in sm and "all checks passed" in sm, "пробный прогон: порог, прогноз часов, проверки")
+    check("0.0505" in sm and "9.44" in sm and "283,093" in sm and "all checks passed" in sm,
+          "пробный прогон: порог, прогноз часов на полный v5, проверки")
     check("pending" in rr.RENDERERS["c3.scoring"](rr.Summaries(d)), "основного прогона нет → pending")
     scoring_summaries(d, smoke=False)
     sc = _u(rr.RENDERERS["c3.scoring"](rr.Summaries(d)))
