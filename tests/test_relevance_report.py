@@ -136,6 +136,230 @@ def g4_tables() -> None:
     check("0.500 [0.450, 0.550]" in acc, "precision с CI из сводки")
 
 
+# G5: синтетический полный прогон (M1, M3 e5-small a/b/c, M2, selection, encode)
+PREC = {"m1|kw=self+parent": 0.62, "m1|kw=self": 0.63, "m1|kw=none": 0.45,
+        "m2|kw=self+parent": 0.53, "m2|kw=self": 0.56,
+        **{f"m3|e5-small|long={lg}|kw={kw}": round(base + d, 2)
+           for lg, base in (("a", 0.60), ("b", 0.61), ("c", 0.65))
+           for kw, d in (("self+parent", 0.0), ("self", 0.01), ("none", -0.01))}}
+GUARD = {"m1|kw=self+parent": ((9, 19), (11, 101), 0.08), "m1|kw=self": ((11, 19), (23, 101), 0.21),
+         "m1|kw=none": ((14, 19), (59, 101), 0.45)}
+
+
+def full_eval(label: str) -> dict:
+    """Запись evaluate() со всеми полями checkpoint 2; precision - из PREC."""
+    p = PREC[label]
+    kk, off, fp = GUARD.get(label, ((17, 19), (25, 101), 0.17))
+    e = evaluate_stub(0.05, p)
+    e["unweighted"]["confusion"] = {"tp": 200, "fp": 100, "fn": 20, "tn": 300}
+    e["frame_G"].update({"recall_on": 0.92, "recall_on_ci": [0.85, 0.97]})
+    e["frame_R"].update({"precision_on": 0.4, "precision_on_ci": [0.2, 0.6], "recall_on": 0.95,
+                         "recall_on_ci": [0.8, 1.0], "fp_share": fp, "fp_share_ci": [round(fp - 0.05, 2), fp + 0.05]})
+    e["k_of_K"], e["recall_sample_offtopic_flagged"] = list(kk), list(off)
+    metric = {"macro_f1": 0.7, "ap": 0.7}
+    e["by_layer"] = {"mass": {"n": 315, "n_on": 85, "precision_on": round(p - 0.1, 4), "recall_on": 0.87, **metric}}
+    e["by_lang_v5"] = {"kz": {"n": 139, "n_on": 51, "precision_on": round(p - 0.05, 4), "recall_on": 0.84, **metric}}
+    e["by_source"] = {"recall": {"n": 120, "n_on": 19, "precision_on": 0.4, "recall_on": 0.89, **metric}}
+    e["calibration"]["reliability_raw"] = [{"bin": "0.0-0.1", "n": 300, "mean_pred": 0.01, "observed": 0.09}]
+    e["calibration"]["reliability_platt"] = [{"bin": "0.0-0.1", "n": 180, "mean_pred": 0.04, "observed": 0.05},
+                                             {"bin": "0.9-1.0", "n": 60, "mean_pred": 0.95, "observed": 0.92}]
+    return e
+
+
+HALVES = {"docs": 25, "mean_kz": 0.73, "mean_ru": 0.74, "mean_diff_kz_minus_ru": -0.006, "kz_gt_ru": 9,
+          "max_abs_diff": 0.62, "mean_diff_on": -0.009, "mean_diff_off": 0.004}
+
+
+def cv_summary(labels: list[str], hours) -> dict:
+    return {"configs": {lab: {"variants": {v: full_eval(lab) for v in ("mean", "ru")},
+                              "final_threshold_all_620": {"mean": 0.05, "ru": 0.05, "unit": 0.05},
+                              "v5_hours_estimate": hours(lab), "parallel_halves": dict(HALVES)}
+                        for lab in labels}}
+
+
+def encode_summary() -> dict:
+    """Время по блокам: первый блок (размеченные) медленный; веса ячеек v5 = 1000."""
+    blk = lambda u, t, s, i=None: {"units": u, "inputs": i or u, "tokens": t, "seconds": s}  # noqa: E731
+    return {"v5_sample": {"units_by_cell": {"blogger|kw": 40, "mass|kw": 100},
+                          "v5_units_by_cell": {"blogger|kw": 40000, "mass|kw": 100000}},
+            "v5_estimate": {"hours": {"a": 2.66, "b": 3.33, "c": 3.11}},
+            "variants": {
+                "a": {"timing": {"labelled": {"labelled|short": blk(50, 5000, 10.0)},
+                                 "v5sample": {"blogger|kw|short": blk(30, 3000, 3.0), "blogger|kw|long": blk(10, 2560, 2.56),
+                                              "mass|kw|short": blk(100, 2000, 4.0)}}},
+                "b": {"timing": {"labelled": {"labelled|long": blk(10, 4000, 5.0)},
+                                 "v5sample": {"blogger|kw|long": blk(10, 4000, 5.0)}}},
+                "c": {"timing": {"labelled": {"labelled|long": blk(10, 4200, 4.2, 20)},
+                                 "v5sample": {"blogger|kw|long": blk(10, 4200, 4.2, 20)}}}}}
+
+
+def selection_summary(selected: str = "m1|kw=self|par=ru") -> dict:
+    """Кандидаты: M1, M3 e5-small long=c (выбор правила), M2; порядок перемешан."""
+    m3 = [f"m3|e5-small|long=c|kw={k}" for k in ("self+parent", "self", "none")]
+    labels = ["m1|kw=self+parent", "m1|kw=self", "m1|kw=none", *m3, "m2|kw=self+parent", "m2|kw=self"]
+    cost = lambda lab: 0.1 if lab.startswith("m1") else 0.23 if lab.startswith("m2") else 3.11  # noqa: E731
+    cands = [{"label": f"{lab}|par={v}", "precision_on": PREC[lab], "recall_on": 0.9, "macro_f1": 0.7,
+              "k_of_K": [17, 19], "frame_R_fp_share": 0.17, "cost_hours": cost(lab),
+              "n_keyword_features": {"self+parent": 2, "self": 1, "none": 0}[lab.rsplit("=", 1)[1]], "variant": v}
+             for lab in labels for v in ("mean", "ru")]
+    pool = ["m3|e5-small|long=c|kw=self|par=mean", "m1|kw=self|par=ru", "m1|kw=self|par=mean",
+            "m1|kw=self+parent|par=ru"]
+    return {"candidates": cands, "winner_by_precision": "m3|e5-small|long=c|kw=self|par=ru",
+            "indistinguishable": pool, "indistinguishable_ci": {lab: [-0.01, 0.05] for lab in pool},
+            "selected": selected, "guard_flags": [], "candidates_n": len(cands), "B": 1000,
+            "low_score_analysis": {"m3|e5-small|long=c|kw=self|par=ru": {
+                "cutoff": 0.107, "n_on": 233, "n_below": 30, "below": [], "quantiles": {"0": 0.0},
+                "histogram": {"edges": [0.0, 0.5, 1.0], "on_topic": [1, 2], "off_topic": [3, 4]},
+                "by_fold": {"0": {"threshold": 0.02, "on_topic": 47, "on_below_cutoff": 5, "on_below_own_threshold": 4}},
+                "below_by_layer": {"mass": 15}, "below_by_source": {"gold": 28},
+                "below_by_lang_v5": {"kz": 11, "ru": 16}}}}
+
+
+def write_world(d: Path, *, selection: bool = True) -> None:
+    hours = lambda lab: 0.1 if lab.startswith("m1") else 0.23  # noqa: E731
+    m3 = [lab for lab in PREC if lab.startswith("m3")]
+    m3_hours = lambda lab: {"a": 2.66, "b": 3.33, "c": 3.11}[lab.split("long=")[1][0]]  # noqa: E731
+    files = {"cv_m1": cv_summary([lab for lab in PREC if lab.startswith("m1")], hours),
+             "cv_m2": cv_summary([lab for lab in PREC if lab.startswith("m2")], hours),
+             "cv_m3_e5-small": {**cv_summary(m3, m3_hours), "long_texts": {"rule": {
+                 "lower_bounds": {"b": 0.01, "c": 0.02}, "fits_memory": {"b": True, "c": True}, "choice": "c"}}},
+             "encode_e5-small": encode_summary()}
+    if selection:
+        files["selection"] = selection_summary()
+    for name, obj in files.items():
+        (d / f"{name}.json").write_text(json.dumps(obj), encoding="utf-8")
+
+
+def _row(text: str, start: str) -> str:
+    return next((ln for ln in text.splitlines() if ln.startswith(start)), "")
+
+
+def _u(text: str) -> str:
+    """Метки конфигураций в ячейках экранированы (\\|) - сравниваем без экранирования."""
+    return text.replace("\\|", "|")
+
+
+def g5_checkpoint2() -> None:
+    print("\n[G5] Полный checkpoint 2: блоки из синтетических сводок")
+    rr = _rr()
+    d = case_dir("g5")
+    write_world(d)
+    s = rr.Summaries(d)
+
+    guards = rr.RENDERERS["c2.results_guards"](s)
+    has_p = lambda t: "| 0.630 | 0.900 | 11/19 |" in _row(t, "| M1 kw=self ru")  # noqa: E731
+    check(has_p(guards), "guards: precision и recall стоят рядом с k/K в строке конфигурации")
+    check(not has_p(guards.replace("0.630", "0.500")), "отр. контроль: другая precision не проходит проверку")
+
+    frames = rr.RENDERERS["c2.results_frames"](s)
+    only_cands = lambda t: ("M3 e5-small (c) kw=self ru" in t and "(a)" not in t and "(b)" not in t)  # noqa: E731
+    check(only_cands(frames), "рамки: только кандидаты отбора (M3 — вариант длинных текстов по правилу)")
+    row = _row(frames, "| M3 e5-small (c) kw=self ru")
+    check("0.400 [0.200, 0.600]" in row and "0.920 [0.850, 0.970]" in row and "0.950 [0.800, 1.000]" in row,
+          "рамки: Frame G recall, Frame R precision и recall с CI из сводки")
+    orig = rr._candidate_labels
+    rr._candidate_labels = lambda summaries: None
+    try:
+        check(not only_cands(rr.RENDERERS["c2.results_frames"](s)),
+              "отр. контроль: без фильтра кандидатов в таблицу попадают (a) и (b)")
+    finally:
+        rr._candidate_labels = orig
+
+    conf = rr.RENDERERS["c2.confusion_calibration"](s)
+    check("| 200 | 100 | 20 | 300 |" in conf and "0.150 → 0.120" in conf, "confusion и Brier до/после Platt")
+
+    best = lambda t: all(lab in t for lab in ("m1|kw=self|par=ru", "m3|e5-small|long=c|kw=self|par=ru",  # noqa: E731
+                                              "m2|kw=self|par=ru"))
+    rel = _u(rr.RENDERERS["c2.reliability"](s))
+    check(best(rel) and "m1|kw=self+parent|par=ru" not in rel, "надёжность: лучший кандидат семьи по precision")
+    check("0.050 (180)" in rel and "—" in _row(rel, "| M1 | `m1|kw=self|par=ru` | raw"),
+          "надёжность: наблюдаемая доля (n) по корзине; пустая корзина — «—»")
+    orig = rr._family_best
+
+    def first_in_list(sel):
+        out = {}
+        for c in sel["candidates"]:
+            out.setdefault(rr._family(c["label"]), c)
+        return out
+    rr._family_best = first_in_list
+    try:
+        check(not best(_u(rr.RENDERERS["c2.reliability"](s))), "отр. контроль: «первый в списке» выбирает не того")
+    finally:
+        rr._family_best = orig
+
+    fam = rr.RENDERERS["c2.breakdowns_families"](s)
+    mass = _row(fam, "| layer | mass")
+    check("0.530 / 0.870" in mass and "0.560 / 0.870" in mass and "0.460 / 0.870" in mass,
+          "разрезы по семьям: precision / recall лучшего кандидата каждой семьи")
+
+    halves = rr.RENDERERS["c2.parallel_halves"](s)
+    n_rows = len([ln for ln in halves.splitlines() if ln.startswith("| M")])
+    check(n_rows == 8 and "-0.006" in halves, f"половины parallel: строка на конфигурацию-кандидата ({n_rows})")
+
+    abl = rr.RENDERERS["c2.ablation"](s)
+    none_row = _row(abl, "| M1 kw=none")
+    check("-0.170" in none_row and "+0.370" in none_row and "59/101" in none_row and "14/19" in none_row,
+          "абляция: Δprecision и ΔFP к self+parent рядом с k/K и ложными")
+    check("| ref |" in _row(abl, "| M1 kw=self+parent"), "абляция: self+parent — опорная строка")
+
+    exp = {"a": (1000 * (3000 / 750 + 2560 / 750) + 1000 * (2000 / 750)) / 3600,
+           "b": (1000 * (3000 / 750 + 4000 / 800) + 1000 * (2000 / 750)) / 3600,
+           "c": (1000 * (3000 / 750 + 4200 / 1000) + 1000 * (2000 / 750)) / 3600}
+    got = rr.steady_v5_hours(encode_summary())
+    check(all(abs(got[v] - exp[v]) < 1e-9 for v in exp), f"часы по медианной пропускной способности = арифметика {got}")
+    cost = rr.RENDERERS["c2.cost"](s)
+    row_a = _row(cost, "| e5-small | a")
+    check("2.66" in row_a and f"{exp['a']:.2f}" in row_a and "| 500 |" in row_a,
+          "стоимость: записанные часы, часы по медиане, пропускная способность первого блока")
+    check("unchanged" in cost and "**changes**" not in cost and "`m1|kw=self|par=ru`" in cost,
+          "стоимость: выбор длинных текстов и отбор не меняются")
+    orig = rr.steady_v5_hours
+    try:
+        rr.steady_v5_hours = lambda enc: {"a": 2.8, "b": 0.01, "c": 3.0}
+        flip = rr.RENDERERS["c2.cost"](s)
+        check("**changes**" in flip and "re-run" in flip, "отр. контроль: дешёвый (b) меняет выбор длинных текстов")
+        rr.steady_v5_hours = lambda enc: {"a": 2.8, "b": 9.0, "c": 0.01}
+        flip = rr.RENDERERS["c2.cost"](s)
+        check("**changes**" in flip and "`m3|e5-small|long=c|kw=self|par=ru`" in flip,
+              "отр. контроль: дешёвый M3 меняет отбор")
+    finally:
+        rr.steady_v5_hours = orig
+
+    prop = _u(rr.RENDERERS["c2.proposal"](s))
+    head = prop.splitlines()[0]
+    check(all(t in head for t in ("selected", "winner by precision", "no keyword evidence")),
+          "предложение: выбранная, победитель, выбранная без ключевых признаков")
+    check("0.630 [0.580, 0.680]" in _row(prop, "| precision") and "`m1|kw=none|par=ru`" in prop,
+          "предложение: precision с CI и метка варианта без ключей")
+    sel2 = selection_summary("m1|kw=none|par=ru")
+    (d / "selection.json").write_text(json.dumps(sel2), encoding="utf-8")
+    prop2 = rr.RENDERERS["c2.proposal"](rr.Summaries(d))
+    check("no keyword evidence" not in prop2.splitlines()[0], "выбрана без ключей → третьей колонки нет")
+    (d / "selection.json").write_text(json.dumps(selection_summary()), encoding="utf-8")
+
+    low = rr.RENDERERS["c2.low_scores"](rr.Summaries(d))
+    check("kz 11, ru 16" in low, "низкие баллы: разрез по языку v5")
+
+
+def d2_degenerate_checkpoint2() -> None:
+    print("\n[D2] Вырожденный ввод checkpoint 2")
+    rr = _rr()
+    d = case_dir("d2")
+    s = rr.Summaries(d)
+    for name in ("c2.results_frames", "c2.proposal", "c2.reliability", "c2.cost", "c2.ablation"):
+        check("pending" in rr.RENDERERS[name](s), f"нет сводок → {name}: pending")
+    write_world(d, selection=False)
+    s = rr.Summaries(d)
+    check("(a)" in rr.RENDERERS["c2.results_frames"](s), "нет selection → рамки по всем конфигурациям")
+    check("pending" in rr.RENDERERS["c2.proposal"](s), "нет selection → предложение pending")
+    enc = encode_summary()
+    enc["variants"]["b"]["timing"]["v5sample"] = {}
+    (d / "encode_e5-small.json").write_text(json.dumps(enc), encoding="utf-8")
+    err = raises(rr.RENDERERS["c2.cost"], rr.Summaries(d))
+    check(err is None and "—" in _row(rr.RENDERERS["c2.cost"](rr.Summaries(d)), "| e5-small | b"),
+          f"вариант без блоков выборки → «—», не падение ({err})")
+
+
 def d1_degenerate() -> None:
     print("\n[D1] Вырожденный ввод")
     rr = _rr()
@@ -167,7 +391,9 @@ def main(out_dir: Path | None = None) -> None:
             g2_typed_numbers()
             g3_check()
             g4_tables()
+            g5_checkpoint2()
             d1_degenerate()
+            d2_degenerate_checkpoint2()
         print("\n" + "=" * 78)
         if FAILURES:
             for f in FAILURES:

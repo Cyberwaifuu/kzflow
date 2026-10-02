@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import statistics
 import sys
 from pathlib import Path
 from typing import Callable
@@ -17,6 +18,9 @@ REPORT_PATH: Path = rv.PROJECT_ROOT / "docs" / "RELEVANCE_CLASSIFIER_V0_2026-10-
 GEN_RE = re.compile(r"<!-- gen:(?P<name>[\w.\-]+) -->(?P<body>.*?)<!-- /gen -->", re.S)
 OPEN_RE = re.compile(r"<!-- gen:[\w.\-]+ -->")
 NUMBER_RE = re.compile(r"(?<![\w.])\d+(?:[.,]\d+)*%?")
+COST_MIN_BLOCK: int = 20
+ABLATION_VARIANT: str = "ru"
+FAMILY_ORDER: tuple[str, ...] = ("M1", *(f"M3 {e}" for e in renc.ENCODERS), "M2")
 # Что в прозе числом не считается: код, блоки, даты, хэши, ссылки, нумерация.
 MASKS: tuple[re.Pattern, ...] = (
     re.compile(r"```.*?```", re.S),
@@ -70,6 +74,16 @@ def _int(x) -> str:
     return f"{int(x):,}"
 
 
+def _sf(x, nd: int = 3) -> str:
+    """Число со знаком (разности). / Таңбалы сан."""
+    return "—" if x is None else f"{x:+.{nd}f}"
+
+
+def _vci(d: dict, key: str) -> str:
+    """Значение и CI из записи метрик: «0.620 [0.569, 0.671]»."""
+    return f"{_f(d.get(key))} {_ci(d.get(f'{key}_ci'))}"
+
+
 def _table(header: list[str], rows: list[list]) -> str:
     out = ["| " + " | ".join(header) + " |", "|" + "|".join("---" for _ in header) + "|"]
     out += ["| " + " | ".join(str(c).replace("|", "\\|") for c in row) + " |" for row in rows]
@@ -108,6 +122,7 @@ CONSTS: dict[str, Callable[[], str]] = {
     "patience": lambda: str(rb.PATIENCE),
     "list_n": lambda: str(rs.LIST_N),
     "snippet": lambda: str(rs.SNIPPET),
+    "cost_min_block": lambda: str(COST_MIN_BLOCK),
 }
 
 
@@ -381,6 +396,7 @@ def c2_results_guards(s: Summaries) -> str:
     def row(label, v, e, cfg):
         rec, fr, vs = e["recall_sample_offtopic_flagged"], e["frame_R"], e.get("v5_sample") or {}
         return [_short(label, v), _range(e["thresholds_by_fold"].values()),
+                _f(e["unweighted"]["precision_on"]), _f(e["unweighted"]["recall_on"]),
                 f"{e['k_of_K'][0]}/{e['k_of_K'][1]}", f"{e['k_of_K_conf3'][0]}/{e['k_of_K_conf3'][1]}",
                 f"{rec[0]}/{rec[1]}", f"{_f(fr['flagged_share'])} {_ci(fr['flagged_share_ci'])}",
                 f"{_f(fr['fp_share'])} {_ci(fr['fp_share_ci'])}",
@@ -389,7 +405,8 @@ def c2_results_guards(s: Summaries) -> str:
     rows = _result_rows(s, row)
     if not rows:
         return _pending("cv_m*")
-    return _table(["configuration", "threshold (folds)", "k/K", "k/K conf 3", "recall sample: off-topic flagged",
+    return _table(["configuration", "threshold (folds)", "precision @thr", "recall @thr", "k/K", "k/K conf 3",
+                   "recall sample: off-topic flagged",
                    "Frame R: pool share flagged [95 % CI]", "Frame R: false-positive share [95 % CI]",
                    "v5 sample above threshold, mean (fold range)", "v5 scoring hours"], rows)
 
@@ -464,7 +481,8 @@ def c2_low_scores(s: Summaries) -> str:
         rows.append([label, a["cutoff"], f"{a['n_below']} of {a['n_on']}",
                      ", ".join(f"{k}: {v}" for k, v in a["quantiles"].items()),
                      ", ".join(f"{k} {v}" for k, v in a["below_by_layer"].items()),
-                     ", ".join(f"{k} {v}" for k, v in a["below_by_source"].items())])
+                     ", ".join(f"{k} {v}" for k, v in a["below_by_source"].items()),
+                     ", ".join(f"{k} {v}" for k, v in (a.get("below_by_lang_v5") or {}).items())])
     if not rows:
         return "_no e5-small candidates in the selection._"
     first = next(iter(sel["low_score_analysis"].values()))
@@ -476,7 +494,7 @@ def c2_low_scores(s: Summaries) -> str:
               _f(r["score_platt"]), _f(r["fold_threshold"])] for r in first["below"]]
     first_label = next(iter(sel["low_score_analysis"]))
     return (_table(["configuration", "cutoff = max fold threshold", "on-topic below cutoff",
-                    "on-topic score quantiles", "below: by layer", "below: by source"], rows)
+                    "on-topic score quantiles", "below: by layer", "below: by source", "below: by language"], rows)
             + f"\n\nDetail for `{first_label}`. Score histogram (on / off):\n\n"
             + _table(["bin"] + bins, [["on-topic"] + hist["on_topic"], ["off-topic"] + hist["off_topic"]])
             + "\n\n" + _table(["fold", "threshold", "on-topic", "below cutoff", "below own threshold"], folds)
@@ -524,6 +542,313 @@ def c2_breakdowns(s: Summaries) -> str:
                      rows))
 
 
+# Checkpoint 2 целиком: кандидаты, рамки, семьи, стоимость, предложение
+def _candidate_labels(s: Summaries) -> set[str] | None:
+    """Метки кандидатов отбора (M3 - вариант длинных текстов по правилу); нет selection - None."""
+    sel = _selection(s)
+    return None if sel is None else {c["label"] for c in sel["candidates"]}
+
+
+def _candidate_rows(s: Summaries, fn) -> list[list]:
+    """Как _result_rows, но только кандидаты отбора; нет selection - все конфигурации."""
+    keep = _candidate_labels(s)
+    rows = []
+    for _, cv in s.cv_files():
+        for label, cfg in cv["configs"].items():
+            for v, e in cfg["variants"].items():
+                if keep is None or f"{label}|par={v}" in keep:
+                    rows.append(fn(label, v, e, cfg))
+    return rows
+
+
+def _config_eval(s: Summaries, label: str) -> tuple[dict, dict] | None:
+    """(конфигурация, запись варианта) для метки «...|par=<вариант>»; нет - None."""
+    base, _, variant = label.rpartition("|par=")
+    cfg = next((cv["configs"][base] for _, cv in s.cv_files() if base in cv["configs"]), None)
+    return None if cfg is None or variant not in cfg["variants"] else (cfg, cfg["variants"][variant])
+
+
+def _family(label: str) -> str:
+    """m3|e5-small|... -> «M3 e5-small»; m1|... -> «M1». / Модель тобы."""
+    parts = label.split("|")
+    return f"M3 {parts[1]}" if parts[0] == "m3" else parts[0].upper()
+
+
+def _family_best(sel: dict) -> dict[str, dict]:
+    """
+    Лучший кандидат каждой семьи по out-of-fold precision (главный критерий отбора),
+    ничья - порядок «дешевле и проще» правила. Порядок кандидатов в файле не важен.
+    """
+    best: dict[str, tuple[tuple, dict]] = {}
+    for c in sel["candidates"]:
+        key = (-c["precision_on"], c["cost_hours"], c["n_keyword_features"], rs.PARALLEL_RANK[c["variant"]])
+        fam = _family(c["label"])
+        if fam not in best or key < best[fam][0]:
+            best[fam] = (key, c)
+    return {fam: c for fam, (_, c) in best.items()}
+
+
+def _ordered_families(best: dict[str, dict]) -> list[tuple[str, dict]]:
+    return [(f, best[f]) for f in FAMILY_ORDER if f in best] + [(f, c) for f, c in best.items() if f not in FAMILY_ORDER]
+
+
+def c2_results_frames(s: Summaries) -> str:
+    def row(label, v, e, cfg):
+        u, g, r = e["unweighted"], e["frame_G"], e["frame_R"]
+        return [_short(label, v), _range(e["thresholds_by_fold"].values()), _vci(u, "precision_on"),
+                _vci(u, "recall_on"), _vci(u, "macro_f1"), _vci(g, "precision_on"), _vci(g, "recall_on"),
+                _vci(r, "precision_on"), _vci(r, "recall_on")]
+    rows = _candidate_rows(s, row)
+    if not rows:
+        return _pending("cv_m*")
+    return _table(["configuration", "threshold (folds)", "precision [95 % CI]", "recall [95 % CI]",
+                   "macro-F1 @thr [95 % CI]", "Frame G precision", "Frame G recall", "Frame R precision",
+                   "Frame R recall"], rows)
+
+
+def c2_confusion_calibration(s: Summaries) -> str:
+    def row(label, v, e, cfg):
+        c, cal = e["unweighted"].get("confusion") or {}, e.get("calibration") or {}
+        return [_short(label, v), _range(e["thresholds_by_fold"].values())] + [c.get(k, "—") for k in ("tp", "fp", "fn", "tn")] + [
+            f"{_f(cal.get('brier_raw'))} → {_f(cal.get('brier_platt'))}",
+            f"{_f(cal.get('ece_raw'))} → {_f(cal.get('ece_platt'))}"]
+    rows = _candidate_rows(s, row)
+    if not rows:
+        return _pending("cv_m*")
+    return _table(["configuration", "threshold (folds)", "TP", "FP", "FN", "TN", "Brier raw → Platt",
+                   "ECE raw → Platt"], rows)
+
+
+def c2_reliability(s: Summaries) -> str:
+    sel = _selection(s)
+    if sel is None:
+        return _pending("selection")
+    found = [(fam, c, _config_eval(s, c["label"])) for fam, c in _ordered_families(_family_best(sel))]
+    found = [(fam, c, ev) for fam, c, ev in found if ev is not None]
+    if not found:
+        return _pending("cv_m*")
+    bins: list[str] = []
+    for _, _, (_, e) in found:
+        for kind in ("raw", "platt"):
+            bins += [b["bin"] for b in e["calibration"][f"reliability_{kind}"] if b["bin"] not in bins]
+    bins.sort()
+    rows = []
+    for fam, c, (_, e) in found:
+        for kind in ("raw", "platt"):
+            by_bin = {b["bin"]: b for b in e["calibration"][f"reliability_{kind}"]}
+            rows.append([fam, f"`{c['label']}`", kind]
+                        + [f"{_f(by_bin[b]['observed'])} ({by_bin[b]['n']})" if b in by_bin else "—" for b in bins])
+    return ("Observed on-topic share (documents) per bin of predicted score; best candidate of each model family "
+            "by out-of-fold precision.\n\n" + _table(["family", "configuration", "scores"] + bins, rows))
+
+
+def c2_breakdowns_families(s: Summaries) -> str:
+    sel = _selection(s)
+    if sel is None:
+        return _pending("selection")
+    found = [(fam, c, _config_eval(s, c["label"])) for fam, c in _ordered_families(_family_best(sel))]
+    found = [(fam, c, ev) for fam, c, ev in found if ev is not None]
+    if not found:
+        return _pending("cv_m*")
+    first = found[0][2][1]
+    rows = []
+    for kind, key in (("layer", "by_layer"), ("v5 language", "by_lang_v5"), ("source", "by_source")):
+        for val, r in first[key].items():
+            rows.append([kind, val, r["n"], r["n_on"]]
+                        + [f"{_f((e[key].get(val) or {}).get('precision_on'))} / {_f((e[key].get(val) or {}).get('recall_on'))}"
+                           for _, _, (_, e) in found])
+    legend = "; ".join(f"{fam}: `{c['label']}`, threshold (folds) {_range(e['thresholds_by_fold'].values())}"
+                       for fam, c, (_, e) in found)
+    return (f"Best candidate of each family by out-of-fold precision — {legend}.\n\n"
+            + _table(["by", "value", "documents", "on-topic"] + [f"{fam}: precision / recall" for fam, _, _ in found],
+                     rows))
+
+
+def c2_parallel_halves(s: Summaries) -> str:
+    keep = _candidate_labels(s)
+    rows = []
+    for _, cv in s.cv_files():
+        for label, cfg in cv["configs"].items():
+            if keep is not None and not any(f"{label}|par={v}" in keep for v in cfg["variants"]):
+                continue
+            ph = cfg.get("parallel_halves")
+            if not ph:
+                continue
+            rows.append([_short(label), ph["docs"], _f(ph["mean_kz"]), _f(ph["mean_ru"]),
+                         _sf(ph["mean_diff_kz_minus_ru"]), ph["kz_gt_ru"], _f(ph["max_abs_diff"]),
+                         _sf(ph["mean_diff_on"]), _sf(ph["mean_diff_off"])])
+    if not rows:
+        return _pending("cv_m*")
+    return _table(["configuration", "parallel documents", "mean p kz half", "mean p ru half", "mean kz − ru",
+                   "documents kz > ru", "max |kz − ru|", "mean kz − ru, on-topic", "mean kz − ru, off-topic"], rows)
+
+
+def c2_ablation(s: Summaries) -> str:
+    keep = _candidate_labels(s)
+    v = ABLATION_VARIANT
+    rows = []
+    for _, cv in s.cv_files():
+        stems: dict[str, dict[str, dict]] = {}
+        for label, cfg in cv["configs"].items():
+            if v not in cfg["variants"] or (keep is not None and f"{label}|par={v}" not in keep):
+                continue
+            stem, _, kw = label.rpartition("|kw=")
+            stems.setdefault(stem, {})[kw] = cfg["variants"][v]
+        for stem, by_kw in stems.items():
+            ref = by_kw.get("self+parent")
+            for kw, e in by_kw.items():
+                u, fr = e["unweighted"], e["frame_R"]
+                if kw == "self+parent":
+                    d_p = d_fp = "ref"
+                else:
+                    d_p = _sf(None if ref is None else u["precision_on"] - ref["unweighted"]["precision_on"])
+                    d_fp = _sf(None if ref is None else fr["fp_share"] - ref["frame_R"]["fp_share"])
+                off = e["recall_sample_offtopic_flagged"]
+                rows.append([_short(f"{stem}|kw={kw}", v), _range(e["thresholds_by_fold"].values()),
+                             _f(u["precision_on"]), _f(u["recall_on"]), f"{e['k_of_K'][0]}/{e['k_of_K'][1]}",
+                             f"{off[0]}/{off[1]}", _vci(fr, "fp_share"), d_p, d_fp])
+    if not rows:
+        return _pending("cv_m*")
+    return (f"Parallel variant `{v}`; the other variant is in the tables above.\n\n"
+            + _table(["configuration", "threshold (folds)", "precision @thr", "recall @thr", "k/K",
+                      "recall sample: off-topic flagged", "Frame R false-positive share [95 % CI]",
+                      "Δ precision vs self+parent", "Δ Frame R FP share vs self+parent"], rows))
+
+
+def steady_throughput(enc: dict) -> dict[str, float | None]:
+    """
+    Токенов в секунду по варианту: медиана блоков выборки v5 с >= COST_MIN_BLOCK
+    единиц (нет таких - всех блоков); нет блоков - None.
+    """
+    out: dict[str, float | None] = {}
+    for v, rec in enc["variants"].items():
+        blocks = [b for b in rec["timing"]["v5sample"].values() if b["seconds"] > 0]
+        big = [b for b in blocks if b["units"] >= COST_MIN_BLOCK] or blocks
+        out[v] = statistics.median(b["tokens"] / b["seconds"] for b in big) if big else None
+    return out
+
+
+def steady_v5_hours(enc: dict) -> dict[str, float | None]:
+    tps = steady_throughput(enc)
+    timing = {v: rec["timing"]["v5sample"] for v, rec in enc["variants"].items()}
+    su, vu = enc["v5_sample"]["units_by_cell"], enc["v5_sample"]["v5_units_by_cell"]
+    out: dict[str, float | None] = {}
+    for v in timing:
+        if tps.get("a") is None or tps[v] is None:
+            out[v] = None
+            continue
+        total = 0.0
+        for cell, n_v5 in vu.items():
+            short = timing["a"].get(f"{cell}|short", {}).get("tokens", 0) / tps["a"]
+            long = timing[v].get(f"{cell}|long", {}).get("tokens", 0) / tps[v]
+            total += n_v5 / su[cell] * (short + long)
+        out[v] = total / 3600
+    return out
+
+
+def c2_cost(s: Summaries) -> str:
+    rows, lines, steady_all, changed = [], [], {}, False
+    for name in renc.ENCODERS:
+        e = s.get(f"encode_{name}")
+        if e is None:
+            continue
+        tps, steady = steady_throughput(e), steady_v5_hours(e)
+        steady_all[name] = steady
+        for v, rec in e["variants"].items():
+            t = rec["timing"]["v5sample"].values()
+            units, tokens, secs = sum(b["units"] for b in t), sum(b["tokens"] for b in t), sum(b["seconds"] for b in t)
+            first = next((b for blocks in rec["timing"].values() for b in blocks.values()), None)
+            rows.append([name, v, _int(units), _int(tokens), _f(secs, 1), f"{tokens / secs:,.0f}" if secs else "—",
+                         f"{first['tokens'] / first['seconds']:,.0f}" if first and first["seconds"] else "—",
+                         f"{tps[v]:,.0f}" if tps[v] is not None else "—",
+                         _f(e["v5_estimate"]["hours"].get(v), 2), _f(steady[v], 2)])
+        rule = ((s.get(f"cv_m3_{name}") or {}).get("long_texts") or {}).get("rule")
+        if rule:
+            cost = {v: steady.get(v) for v in ("b", "c")}
+            if any(c is None for c in cost.values()):
+                lines.append(f"{name}: ({rule['choice']}) recorded, steady cost unavailable")
+                continue
+            alt = rcv.choose_long_variant(rule["lower_bounds"], cost, rule["fits_memory"])
+            changed |= alt != rule["choice"]
+            lines.append(f"{name}: ({rule['choice']}) recorded, ({alt}) steady — "
+                         + ("unchanged" if alt == rule["choice"] else "**changes**"))
+    if not rows:
+        return _pending("encode_<encoder>")
+    text = (_table(["encoder", "variant", "v5-sample units encoded", "tokens", "seconds", "tokens/s overall",
+                    "tokens/s first timed block (labelled set)", "tokens/s median v5-sample block",
+                    "v5 hours recorded (selection input)", "v5 hours at median throughput"], rows)
+            + "\n\nLong-text choice with recorded vs steady costs: " + ("; ".join(lines) or "no rule") + ".")
+    sel = _selection(s)
+    if sel is None:
+        return text
+    if changed:
+        return text + " A long-text choice changes, so the selection must be re-run (`relevance_select.py`); it is not recomputed here."
+    cand = {c["label"]: c for c in sel["candidates"]}
+
+    def cost_of(label: str) -> float:
+        parts = label.split("|")
+        if parts[0] != "m3" or parts[1] not in steady_all:
+            return cand[label]["cost_hours"]
+        long = dict(p.split("=", 1) for p in parts if "=" in p)["long"]
+        hours = steady_all[parts[1]].get(long)
+        return cand[label]["cost_hours"] if hours is None else hours
+
+    pool = [sel["winner_by_precision"]] + sel["indistinguishable"]
+    alt_sel = min(pool, key=lambda lab: (cost_of(lab), cand[lab]["n_keyword_features"],
+                                         rs.PARALLEL_RANK[cand[lab]["variant"]]))
+    return (text + f" Selection with steady costs: `{alt_sel}` — "
+            + ("unchanged" if alt_sel == sel["selected"] else "**changes**") + ".")
+
+
+def c2_proposal(s: Summaries) -> str:
+    sel = _selection(s)
+    if sel is None:
+        return _pending("selection")
+    cols = [("selected", sel["selected"])]
+    if sel["winner_by_precision"] != sel["selected"]:
+        cols.append(("winner by precision", sel["winner_by_precision"]))
+    base, _, variant = sel["selected"].rpartition("|par=")
+    stem, _, kw = base.rpartition("|kw=")
+    if kw != "none":
+        cols.append(("selected, no keyword evidence", f"{stem}|kw=none|par={variant}"))
+    found = [(title, lab, _config_eval(s, lab)) for title, lab in cols]
+    found = [(t, lab, ev) for t, lab, ev in found if ev is not None]
+    if not found:
+        return _pending("cv_m*")
+
+    def vs_winner(lab: str) -> str:
+        if lab == sel["winner_by_precision"]:
+            return "winner"
+        ci = sel["indistinguishable_ci"].get(lab)
+        return f"indistinguishable {_ci(ci)}" if ci else "outside the pool"
+
+    metrics = [
+        ("configuration", lambda lab, cfg, e: f"`{lab}`"),
+        ("threshold (folds)", lambda lab, cfg, e: _range(e["thresholds_by_fold"].values(), 4)),
+        ("threshold (all 620, inner CV)",
+         lambda lab, cfg, e: _f((cfg.get("final_threshold_all_620") or {}).get(lab.rpartition("|par=")[2]), 4)),
+        ("precision @thr [95 % CI]", lambda lab, cfg, e: _vci(e["unweighted"], "precision_on")),
+        ("recall @thr [95 % CI]", lambda lab, cfg, e: _vci(e["unweighted"], "recall_on")),
+        ("macro-F1 @thr [95 % CI]", lambda lab, cfg, e: _vci(e["unweighted"], "macro_f1")),
+        ("Frame G precision / recall",
+         lambda lab, cfg, e: f"{_f(e['frame_G'].get('precision_on'))} / {_f(e['frame_G'].get('recall_on'))}"),
+        ("k/K; conf 3", lambda lab, cfg, e: f"{e['k_of_K'][0]}/{e['k_of_K'][1]}; "
+                                          f"{e['k_of_K_conf3'][0]}/{e['k_of_K_conf3'][1]}"),
+        ("recall sample: off-topic flagged",
+         lambda lab, cfg, e: f"{e['recall_sample_offtopic_flagged'][0]}/{e['recall_sample_offtopic_flagged'][1]}"),
+        ("Frame R recall [95 % CI]", lambda lab, cfg, e: _vci(e["frame_R"], "recall_on")),
+        ("Frame R false-positive share [95 % CI]", lambda lab, cfg, e: _vci(e["frame_R"], "fp_share")),
+        ("v5 sample above threshold", lambda lab, cfg, e: _f((e.get("v5_sample") or {}).get("share_mean"))),
+        ("Brier raw → Platt", lambda lab, cfg, e: f"{_f(e['calibration'].get('brier_raw'))} → "
+                                                f"{_f(e['calibration'].get('brier_platt'))}"),
+        ("v5 scoring hours", lambda lab, cfg, e: _f(cfg.get("v5_hours_estimate"), 2)),
+        ("keyword features", lambda lab, cfg, e: rcv.n_keyword_features(lab.rpartition("|par=")[0].rpartition("|kw=")[2])),
+        ("precision vs winner (95 % CI of difference)", lambda lab, cfg, e: vs_winner(lab)),
+    ]
+    rows = [[name] + [fn(lab, cfg, e) for _, lab, (cfg, e) in found] for name, fn in metrics]
+    return _table(["metric"] + [t for t, _, _ in found], rows)
+
+
 RENDERERS: dict[str, Callable[[Summaries], str]] = {
     "c1.labels": c1_labels, "c1.lang_layer_source": c1_lang_layer_source, "c1.frame_g": c1_frame_g,
     "c1.frame_r": c1_frame_r, "c1.fold_merge": c1_fold_merge, "c1.folds": c1_folds, "c1.model_config": c1_model_config, "c1.smoke": c1_smoke,
@@ -532,6 +857,10 @@ RENDERERS: dict[str, Callable[[Summaries], str]] = {
     "c2.results_accuracy": c2_results_accuracy, "c2.results_guards": c2_results_guards,
     "c2.v5_cells": c2_v5_cells, "c2.selection": c2_selection, "c2.lists": c2_lists,
     "c2.low_scores": c2_low_scores, "c2.calibration": c2_calibration, "c2.breakdowns": c2_breakdowns,
+    "c2.results_frames": c2_results_frames, "c2.confusion_calibration": c2_confusion_calibration,
+    "c2.reliability": c2_reliability, "c2.breakdowns_families": c2_breakdowns_families,
+    "c2.parallel_halves": c2_parallel_halves, "c2.ablation": c2_ablation, "c2.cost": c2_cost,
+    "c2.proposal": c2_proposal,
 }
 
 
