@@ -361,12 +361,12 @@ def diagnostics_summary(keyword_flag: bool = True) -> dict:
               grp("Frame G | government", "layer_judged", True, -0.017, [-0.124, 0.087]),
               grp("Frame R | mass", "layer_descriptive", True, 0.062, [-0.014, 0.144])]
     status = "not shown better" if keyword_flag else "better"
-    cell = lambda n, gate, share, p: {"v5_docs": n, "gate_share": gate, "share_above": share, "share_min": share - 0.02,  # noqa: E731
-                                      "share_max": share + 0.02, "v5_docs_above": share * n, "mean_p": p,
-                                      "v5_expected_on": p * n}
-    cells = {"blogger|kw": cell(16869, 1.0, 0.721, 0.512), "blogger|nokw": cell(27315, 0.0, 0.338, 0.212)}
-    lay = {"v5_docs": 44184, "gate_share": 16869 / 44184, "share_above": 0.484, "v5_docs_above": 21385.0,
-           "mean_p": 0.327, "v5_expected_on": 14448.0}
+    cell = lambda n, gate, share: {"v5_docs": n, "gate_share": gate, "share_above": share,  # noqa: E731
+                                   "share_above_ci": [share - 0.03, share + 0.03], "share_min": share - 0.02,
+                                   "share_max": share + 0.02, "v5_docs_above": share * n}
+    cells = {"blogger|kw": cell(16869, 1.0, 0.721), "blogger|nokw": cell(27315, 0.0, 0.338)}
+    lay = {"v5_docs": 44184, "gate_share": 16869 / 44184, "share_above": 0.484, "share_above_ci": [0.45, 0.52],
+           "v5_docs_above": 21385.0}
     return {"run_identity": {"git_commit": "869d25e" + "0" * 33, "git_dirty": False, "code_clean": False},
             "input_commit": "bc9b88a" + "0" * 33,
             "cross_checks": {"brier_platt": [0.1256, 0.1256], "ece_platt": [0.0252, 0.0252],
@@ -402,15 +402,71 @@ def g6_diagnostics() -> None:
     check(flag2 != "" and "**raised**" not in flag2.split("Layer flag")[0] and "| better |" in cal2,
           "отр. контроль: флаг не поднят → «not raised», статус better")
     gate = rr.RENDERERS["c2.v5_gate"](s)
-    check("| blogger | passed | 16,869 | 1.000 | 0.721 (0.701–0.741) | 12,163 |" in gate,
-          "выборка v5: ячейка, доля фильтра, доля выше порога с размахом, документы v5")
-    check("| **blogger** | all | 44,184 | 0.382 | 0.484 | 21,385 |" in gate and "| **all** | all |" in gate,
-          "выборка v5: строка слоя и итог")
+    check("| blogger | passed | 16,869 | 1.000 | 0.721 [0.691, 0.751] | 0.701–0.741 | 12,163 |" in gate,
+          "выборка v5: ячейка, доля фильтра, доля выше порога с CI и размахом, документы v5")
+    check("| **blogger** | all | 44,184 | 0.382 | 0.484 [0.450, 0.520] | — | 21,385 |" in gate
+          and "| **all** | all |" in gate, "выборка v5: строка слоя и итог с CI")
+    check("Σ" not in gate and "mean p" not in gate, "суммы и средние p_on_topic v0 не выводятся (решение владельца)")
     prop = rr.RENDERERS["c2.proposal"](s)
     check("0.400 [0.200, 0.600]" in _row(prop, "| Frame R precision") and _row(prop, "| Frame G precision") != "",
           "предложение: Frame R и Frame G precision с CI")
     ident = rr.RENDERERS["c2.identity"](s)
     check("| `diagnostics.json` | `869d25e` | no | **no** |" in ident, "идентичность: строка диагностики")
+
+
+def scoring_summaries(d: Path, *, smoke: bool) -> None:
+    """Сводки train / score / finalize / verify (для smoke - без проверки долей)."""
+    ident = {"git_commit": "fedcba9" + "0" * 33, "git_dirty": False, "code_clean": True}
+    out = d / "score_smoke" if smoke else d
+    out.mkdir(parents=True, exist_ok=True)
+    ret = {"docs": 1000, "gate_kept": 400, "gate_share": 0.4, "classifier_kept": 450, "classifier_share": 0.45,
+           "rejected_entering": 150, "rejected_entering_share": 0.25, "passed_dropping": 100, "passed_dropping_share": 0.25}
+    checks = [{"name": "rows", "ok": True, "detail": {"scored": 100, "v5": 100}}]
+    if not smoke:
+        checks.append({"name": "share_above:blogger", "ok": False, "detail": {"share": 0.5, "ci": [0.4, 0.45]}})
+    files = {
+        "final_model": {"run_identity": ident, "threshold_raw": 0.0505, "threshold_p_on_topic": 0.2111, "platt": [1.1, 0.2],
+                        "encoder": "e5-small", "revision": "614241f6" + "0" * 32, "long_variant": "b",
+                        "parallel_variant": "ru", "keyword_set": "self+parent", "model_sha256": "ab" * 32,
+                        "checks": {"threshold_vs_cv_summary": [0.0505, 0.0505, 0.0], "head_vs_sklearn_max_abs_diff": 1e-16,
+                                   "embeddings_vs_cv_cache_max_abs_diff": 0.0},
+                        "timing": {"load_s": 20.0, "encode_s": 40.0}, "memory": {"peak_working_set_mb": 1500.0},
+                        "sanity": {"docs": 620, "units": 645, "on_topic_docs": 233}},
+        "scoring_run": {"run_identity": ident, "stats": {"batches": 1, "computed": 1, "reused": 0, "docs": 100,
+                                                         "seconds_computing": 12.0},
+                        "seconds": 13.0, "seconds_per_doc": 0.12, "projected_hours_all_rows": 9.44, "v5_rows": 283093,
+                        "memory": {"run_window": {"peak_working_set_mb": 1800.0}}},
+        "scoring_finalize": {"run_identity": ident, "rows": 100, "in_training": 0},
+        "scoring": {"run_identity": ident, "checks": checks, "all_ok": smoke, "share_above": {"layers": {"blogger": 0.5},
+                                                                                           "total": 0.3},
+                    "retention": {"layers": {"blogger": ret}, "total": ret, "outside_words": {"blogger": ret},
+                                  "outside_words_total": ret, "words_range": [10, 280]},
+                    "threshold_p_on_topic": 0.2111, "scored_metadata": {"commit": "fedcba9" + "0" * 33}}}
+    for name, obj in files.items():
+        (out / f"{name}.json").write_text(json.dumps(obj), encoding="utf-8")
+
+
+def g8_scoring_blocks() -> None:
+    print("\n[G8] Ограничение v0, пробный прогон и итоги скоринга")
+    rr = _rr()
+    d = case_dir("g8")
+    s = rr.Summaries(d)
+    check(all("pending" in rr.RENDERERS[n](s) for n in ("c2.v0_limits", "c3.smoke", "c3.scoring")),
+          "нет сводок → pending")
+    (d / "diagnostics.json").write_text(json.dumps(diagnostics_summary()), encoding="utf-8")
+    lim = rr.RENDERERS["c2.v0_limits"](rr.Summaries(d))
+    check("+0.064 [+0.009, +0.123]" in lim and "0.400" in lim and "0.336" in lim and "must not be used as weights" in lim,
+          "ограничение v0: CITL Frame R с CI, средний p против наблюдаемой доли, запрет весов и сумм")
+    scoring_summaries(d, smoke=True)
+    sm = rr.RENDERERS["c3.smoke"](rr.Summaries(d))
+    check("0.0505" in sm and "9.44" in sm and "all checks passed" in sm, "пробный прогон: порог, прогноз часов, проверки")
+    check("pending" in rr.RENDERERS["c3.scoring"](rr.Summaries(d)), "основного прогона нет → pending")
+    scoring_summaries(d, smoke=False)
+    sc = _u(rr.RENDERERS["c3.scoring"](rr.Summaries(d)))
+    check("| share_above:blogger | **FAIL** |" in sc and "| blogger | 0.500 | [0.400, 0.450] | **no** |" in sc,
+          "итоги: провал проверки виден, доля слоя против CI эталона")
+    check("| blogger | 1,000 | 0.400 | 0.450 | 150 (0.250) | 100 (0.250) |" in sc and "outside" in sc,
+          "итоги: удержание против keyword-фильтра по слоям и вне диапазона слов")
 
 
 def d2_degenerate_checkpoint2() -> None:
@@ -476,6 +532,7 @@ def main(out_dir: Path | None = None) -> None:
             g5_checkpoint2()
             g6_diagnostics()
             g7_table_pipes()
+            g8_scoring_blocks()
             d1_degenerate()
             d2_degenerate_checkpoint2()
         print("\n" + "=" * 78)

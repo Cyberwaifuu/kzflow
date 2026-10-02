@@ -293,7 +293,8 @@ def r_oov(s: Summaries) -> str:
 def c2_identity(s: Summaries) -> str:
     rows = []
     for name in (["checkpoint1_summary", "oov_bilstm", "cv_m1"] + [f"encode_{e}" for e in renc.ENCODERS]
-                 + [f"cv_m3_{e}" for e in renc.ENCODERS] + ["cv_m2", "selection", "diagnostics"]):
+                 + [f"cv_m3_{e}" for e in renc.ENCODERS] + ["cv_m2", "selection", "diagnostics", "final_model",
+                                                            "scoring_run", "scoring_finalize", "scoring"]):
         sm = s.get(name)
         if sm is None:
             rows.append([f"`{name}.json`", "missing", "", ""])
@@ -907,23 +908,99 @@ def c2_v5_gate(s: Summaries) -> str:
         return _pending("diagnostics")
     g = d["v5_gate"]
 
-    def tail(r: dict) -> list:
-        return [_int(round(r["v5_docs_above"])), _f(r["mean_p"]), _int(round(r["v5_expected_on"]))]
+    def row(name: str, gate: str, r: dict, fold_range: str) -> list:
+        return [name, gate, _int(r["v5_docs"]), _f(r["gate_share"]), f"{_f(r['share_above'])} {_ci(r.get('share_above_ci'))}",
+                fold_range, _int(round(r["v5_docs_above"]))]
 
     rows = []
     for lay, tot in g["layers"].items():
         for c, r in g["cells"].items():
             if c.split("|")[0] == lay:
-                rows.append([lay, "passed" if c.endswith("|kw") else "rejected", _int(r["v5_docs"]), _f(r["gate_share"]),
-                             f"{_f(r['share_above'])} ({_range([r['share_min'], r['share_max']], 3)})"] + tail(r))
-        rows.append([f"**{lay}**", "all", _int(tot["v5_docs"]), _f(tot["gate_share"]), _f(tot["share_above"])] + tail(tot))
-    t = g["total"]
-    rows.append(["**all**", "all", _int(t["v5_docs"]), _f(t["gate_share"]), _f(t["share_above"])] + tail(t))
-    return (f"Selected configuration, parallel variant `{g['variant']}`: each fold model at its own threshold and "
-            f"Platt map, mean over the fold models; v5 documents exclude the labelled ones.\n\n"
+                rows.append(row(lay, "passed" if c.endswith("|kw") else "rejected", r,
+                                _range([r["share_min"], r["share_max"]], 3)))
+        rows.append(row(f"**{lay}**", "all", tot, "—"))
+    rows.append(row("**all**", "all", g["total"], "—"))
+    return (f"Selected configuration, parallel variant `{g['variant']}`: each fold model at its own threshold, mean over "
+            f"the fold models; v5 documents exclude the labelled ones. 95 % CI: documents of the sample resampled within "
+            f"each cell and one fold model drawn per replicate (sampling and model spread).\n\n"
             + _table(["layer", "keyword gate", "v5 documents", "share kept by the keyword gate",
-                      "share above threshold (fold range)", "v5 documents above threshold", "mean p_on_topic (Platt)",
-                      "expected on-topic v5 documents (Σ p)"], rows))
+                      "share above threshold [95 % CI]", "fold range", "v5 documents above threshold"], rows))
+
+
+def c2_v0_limits(s: Summaries) -> str:
+    d = s.get("diagnostics")
+    if d is None:
+        return _pending("diagnostics")
+    g = {x["name"]: x["selected"] for x in d["calibration_groups"]}
+    fr, rec = g["Frame R"], g["source recall"]
+    return (f"v0 `p_on_topic` over-estimates in the keyword-rejected region: Frame R CITL {_sf(fr['citl'])} "
+            f"{_sci(fr.get('citl_ci'))}, mean p {_f(fr['mean_p'])} vs observed on-topic {_f(fr['observed'])}; recall "
+            f"sample unweighted CITL {_sf(rec['citl'])} {_sci(rec.get('citl_ci'))}. v0 `p_on_topic` must not be used as "
+            f"weights for any series, and sums of v0 `p_on_topic` must not be reported as counts of on-topic documents.")
+
+
+SMOKE_DIR: str = "score_smoke"
+
+
+def _scoring_head(fm: dict, run: dict) -> str:
+    ri = fm["run_identity"]
+    ch = fm["checks"]
+    return (f"Model: `{fm['encoder']}` @ `{fm['revision'][:8]}`, long-text ({fm['long_variant']}), parallel "
+            f"`{fm['parallel_variant']}`, keyword set {fm['keyword_set']}; trained by `{ri['git_commit'][:7]}`, code clean: "
+            f"{'yes' if ri['code_clean'] else '**no**'}. Threshold {_f(fm['threshold_raw'], 4)} on the raw score = "
+            f"{_f(fm['threshold_p_on_topic'], 4)} on `p_on_topic`. Checks at training: threshold vs the cv summary "
+            f"{ch['threshold_vs_cv_summary'][0]} vs {ch['threshold_vs_cv_summary'][1]}; head vs sklearn max |diff| "
+            f"{ch['head_vs_sklearn_max_abs_diff']:.1e}; embeddings vs the CV-run cache max |diff| "
+            f"{'—' if ch['embeddings_vs_cv_cache_max_abs_diff'] is None else format(ch['embeddings_vs_cv_cache_max_abs_diff'], '.1e')}. "
+            f"Scoring: {_int(run['stats']['docs'])} documents in {run['stats']['batches']} batches "
+            f"({run['stats']['computed']} computed, {run['stats']['reused']} reused), {run['seconds']} s, peak working set "
+            f"{run['memory']['run_window']['peak_working_set_mb']:,.0f} MB.")
+
+
+def c3_smoke(s: Summaries) -> str:
+    names = ("final_model", "scoring_run", "scoring_finalize", "scoring")
+    got = {n: s.get(f"{SMOKE_DIR}/{n}") for n in names}
+    if any(v is None for v in got.values()):
+        return _pending(f"{SMOKE_DIR}/…")
+    fm, run, fin, ver = (got[n] for n in names)
+    failed = [c["name"] for c in ver["checks"] if not c["ok"]]
+    return (_scoring_head(fm, run) + f" Encoding and model time per document {run['seconds_per_doc']:.3f} s; projected "
+            f"for all {_int(run['v5_rows'])} v5 rows: {run['projected_hours_all_rows']} h. Finalize: {_int(fin['rows'])} rows. "
+            f"Verify (structure only, no share check on a subset): "
+            + ("all checks passed." if ver["all_ok"] and not failed else f"**failed: {', '.join(failed)}**."))
+
+
+def c3_scoring(s: Summaries) -> str:
+    names = ("final_model", "scoring_run", "scoring_finalize", "scoring")
+    got = {n: s.get(n) for n in names}
+    if any(v is None for v in got.values()):
+        return _pending("final_model, scoring_run, scoring_finalize, scoring")
+    fm, run, fin, ver = (got[n] for n in names)
+    md = ver.get("scored_metadata") or {}
+    checks = [[c["name"], "OK" if c["ok"] else "**FAIL**", json.dumps(c["detail"], ensure_ascii=False)]
+              for c in ver["checks"]]
+    shares = [[c["name"].split(":", 1)[1], _f(c["detail"]["share"]), _ci(c["detail"]["ci"]),
+               "yes" if c["ok"] else "**no**"] for c in ver["checks"] if c["name"].startswith("share_above:")]
+    rt = ver["retention"]
+
+    def ret_rows(block: dict, total: dict) -> list[list]:
+        def r(name, x):
+            return [name, _int(x["docs"]), _f(x["gate_share"]), _f(x["classifier_share"]),
+                    f"{_int(x['rejected_entering'])} ({_f(x['rejected_entering_share'])})",
+                    f"{_int(x['passed_dropping'])} ({_f(x['passed_dropping_share'])})"]
+        return [r(k, v) for k, v in block.items()] + [r("**all**", total)]
+
+    header = ["layer", "v5 documents (not in training)", "share kept by the keyword gate", "share above threshold",
+              "keyword-rejected entering (share of rejected)", "keyword-passed dropping out (share of passed)"]
+    lo, hi = rt["words_range"]
+    return (_scoring_head(fm, run) + f" Scored file: {_int(fin['rows'])} rows, written by `{str(md.get('commit'))[:7]}`. "
+            + ("**All checks passed.**" if ver["all_ok"] else "**Some checks failed.**") + "\n\n"
+            + _table(["check", "result", "detail"], checks)
+            + "\n\nShare above the threshold against the reference fixed before the run (§C2.13):\n\n"
+            + _table(["layer", "share above threshold, v5", "reference 95 % CI", "within"], shares)
+            + "\n\nRetention against the keyword gate:\n\n" + _table(header, ret_rows(rt["layers"], rt["total"]))
+            + f"\n\nDocuments outside {lo}–{hi} words (no labelled examples of that length; extrapolated):\n\n"
+            + _table(header, ret_rows(rt["outside_words"], rt["outside_words_total"])))
 
 
 RENDERERS: dict[str, Callable[[Summaries], str]] = {
@@ -938,6 +1015,7 @@ RENDERERS: dict[str, Callable[[Summaries], str]] = {
     "c2.reliability": c2_reliability, "c2.breakdowns_families": c2_breakdowns_families,
     "c2.parallel_halves": c2_parallel_halves, "c2.ablation": c2_ablation, "c2.cost": c2_cost,
     "c2.proposal": c2_proposal, "c2.calibration_regions": c2_calibration_regions, "c2.v5_gate": c2_v5_gate,
+    "c2.v0_limits": c2_v0_limits, "c3.smoke": c3_smoke, "c3.scoring": c3_scoring,
 }
 
 

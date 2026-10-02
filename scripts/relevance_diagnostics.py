@@ -17,9 +17,12 @@ v5 скорингі алдындағы диагностика (тек дайын
        ниже 0; иначе «not shown better». Флаг - если хоть в одном регионе не «лучше»;
      - слой: CITL выбранной конфигурации существенно ≠ 0 хотя бы в одном слое
        Frame G - флаг. Слои Frame R флаг не поднимают.
-  3. Фиксированная выборка v5 (модели фолдов, их пороги и Platt): доля выше порога
-     и средний p_on_topic по слой x keyword_pass, перевзвешенные к v5, рядом с долей
-     keyword-фильтра.
+  3. Фиксированная выборка v5 (модели фолдов и их пороги): доля выше порога по
+     слой x keyword_pass, перевзвешенная к v5, рядом с долей keyword-фильтра, с 95 %
+     CI: бутстрэп документов выборки внутри ячеек, в каждой реплике - модель
+     случайного фолда (разброс выборки и модели). Это эталон проверки скоринга v5,
+     зафиксированный до прогона. Суммы и средние p_on_topic v0 не считаются: v0 -
+     только для ранжирования (решение 2026-10-02).
 
 Входы (selection, cv и OOF выбранной модели) - из одного прогона с чистым кодом, и
 код, который их построил и которым они читаются, с тех пор не менялся (иначе
@@ -147,45 +150,49 @@ def verdicts(groups: list[dict]) -> dict:
 
 
 # 2. Выборка v5 против keyword-фильтра
-def v5_gate_table(sample: pd.DataFrame, res: rcv.CVResult, variant: str, info: dict) -> dict:
+def v5_gate_table(sample: pd.DataFrame, res: rcv.CVResult, variant: str, info: dict, *,
+                  B: int = rcv.BOOTSTRAP_B, seed: int = rcv.SEED) -> dict:
     cells = sample.drop_duplicates("doc_id_v3").set_index("doc_id_v3")["cell"]
     flags = rcv.sample_flags(sample, res, variant)
-    pcal = {}
-    for f in sorted(res.sample_scores):
-        ds = rcv.doc_scores(sample, res.sample_scores[f], variant)
-        pcal[f] = pd.Series(rcv.platt_apply(ds.to_numpy(), *res.platt[f][variant]), index=ds.index)
+    folds = sorted(flags)
     n_v5 = info["v5_docs_by_cell"]
-    rows = {}
+    rows, arrays = {}, {}
     for c in sorted(cells.unique()):
         idx = cells.index[cells == c]
-        share = {int(f): float(fl.reindex(idx).mean()) for f, fl in flags.items()}
-        mp = {int(f): float(s.reindex(idx).mean()) for f, s in pcal.items()}
-        s_mean, p_mean, n = float(np.mean(list(share.values()))), float(np.mean(list(mp.values()))), int(n_v5[c])
+        arrays[c] = np.vstack([flags[f].reindex(idx).to_numpy(dtype=float) for f in folds])
+        share = {int(f): float(a.mean()) for f, a in zip(folds, arrays[c])}
+        s_mean, n = float(np.mean(list(share.values()))), int(n_v5[c])
         rows[c] = {"sample_docs": int(len(idx)), "v5_docs": n, "gate_share": 1.0 if c.endswith("|kw") else 0.0,
                    "share_above_by_fold": share, "share_above": s_mean, "share_min": min(share.values()),
-                   "share_max": max(share.values()), "v5_docs_above": s_mean * n, "mean_p": p_mean,
-                   "v5_expected_on": p_mean * n}
+                   "share_max": max(share.values()), "v5_docs_above": s_mean * n}
+    rng = np.random.default_rng(seed)
+    boot = {c: np.empty(B) for c in rows}
+    for b in range(B):
+        f = int(rng.integers(len(folds)))
+        for c, a in arrays.items():
+            boot[c][b] = a[f, rng.integers(0, a.shape[1], a.shape[1])].mean()
+    for c in rows:
+        rows[c]["share_above_ci"] = rcv.ci(boot[c])
 
-    def combine(rs: list[dict]) -> dict:
-        n = sum(r["v5_docs"] for r in rs)
-        above = sum(r["v5_docs_above"] for r in rs)
-        return {"v5_docs": n, "v5_docs_above": above, "share_above": above / n,
-                "gate_share": sum(r["gate_share"] * r["v5_docs"] for r in rs) / n,
-                "mean_p": sum(r["v5_expected_on"] for r in rs) / n,
-                "v5_expected_on": sum(r["v5_expected_on"] for r in rs)}
+    def combine(names: list[str]) -> dict:
+        n = sum(rows[c]["v5_docs"] for c in names)
+        above = sum(rows[c]["v5_docs_above"] for c in names)
+        reps = sum(boot[c] * rows[c]["v5_docs"] for c in names) / n
+        return {"v5_docs": n, "v5_docs_above": above, "share_above": above / n, "share_above_ci": rcv.ci(reps),
+                "gate_share": sum(rows[c]["gate_share"] * rows[c]["v5_docs"] for c in names) / n}
 
-    layers = {lay: combine([r for c, r in rows.items() if c.split("|")[0] == lay])
+    layers = {lay: combine([c for c in rows if c.split("|")[0] == lay])
               for lay in sorted({c.split("|")[0] for c in rows})}
-    return {"variant": variant, "cells": rows, "layers": layers, "total": combine(list(rows.values()))}
+    return {"variant": variant, "B": B, "seed": seed, "cells": rows, "layers": layers, "total": combine(list(rows))}
 
 
 # 3. Происхождение входов
 def changed_code(since: str, until: str | None = None, repo: Path = rv.PROJECT_ROOT) -> list[str]:
     """
-    Отслеживаемые файлы scripts/, изменённые между коммитом since и until (None -
-    рабочее дерево), кроме NOT_INPUT_CODE. / since-тен бері өзгерген код.
+    Отслеживаемые файлы scripts/, изменённые или удалённые между коммитом since и
+    until (None - рабочее дерево), кроме NOT_INPUT_CODE. Добавленные файлы не
     """
-    args = ["git", "-C", str(repo), "-c", "core.quotepath=off", "diff", "--name-only", since]
+    args = ["git", "-C", str(repo), "-c", "core.quotepath=off", "diff", "--name-only", "--diff-filter=a", since]
     args += ([until] if until else []) + ["--", "scripts/"]
     out = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", check=True).stdout
     return sorted(set(out.splitlines()) - NOT_INPUT_CODE - {""})
@@ -241,7 +248,7 @@ def run(out: Path, summary_dir: Path = rv.SUMMARY_DIR, *, B: int = rcv.BOOTSTRAP
     if not dp.index.equals(dp_alt.index):
         raise ValueError("документы двух конфигураций не совпадают")
     groups = calibration_groups(dp, dp["score_cal"], dp_alt["score_cal"], frames, B=B, seed=seed)
-    gate = v5_gate_table(sample, res, variant, info)
+    gate = v5_gate_table(sample, res, variant, info, B=B, seed=seed)
     ev = cv["configs"][base]["variants"][variant]
     whole = calibration(dp["on_topic"], dp["score_cal"])
     cv_cells = ev["v5_sample"]["share_by_cell"]

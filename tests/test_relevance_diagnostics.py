@@ -167,10 +167,23 @@ def k4_v5_gate() -> None:
           and abs(blog["v5_docs_above"] - 1500) < 1e-9, "слой: (0.75·1000 + 0.25·3000)/4000, фильтр 1000/4000")
     t = g["total"]
     check(abs(t["share_above"] - 1600 / 4200) < 1e-12 and abs(t["gate_share"] - 1200 / 4200) < 1e-12, "итог по v5")
-    check(abs(c["blogger|kw"]["mean_p"] - 0.7) < 1e-9 and abs(c["government|kw"]["mean_p"] - 0.5) < 1e-9,
-          "средний p после Platt (a=1, b=0 — тождество) по ячейке")
     m = rd.v5_gate_table(sample, res, "mean", info)["cells"]["government|kw"]["share_above"]
     check(abs(m - 0.75) < 1e-12, f"отр. контроль: вариант mean берёт среднее половин и даёт другое ({m})")
+    check(all("mean_p" not in r and "v5_expected_on" not in r for r in [*c.values(), *g["layers"].values(), t]),
+          "суммы и средние p_on_topic v0 не считаются (решение владельца)")
+    inside = all(r["share_above_ci"][0] <= r["share_above"] <= r["share_above_ci"][1]
+                 for r in [*c.values(), *g["layers"].values(), t])
+    check(inside, "CI доли содержит точечную оценку в ячейках, слоях и итоге")
+    res_all = rcv.CVResult(np.zeros(0), {f: {v: 0.0 for v in ("mean", "ru", "unit")} for f in (0, 1)}, res.platt,
+                           sample_scores=res.sample_scores)
+    g0 = rd.v5_gate_table(sample, res_all, "ru", info)
+    check(all(r["share_above_ci"] == [1.0, 1.0] for r in g0["cells"].values()), "все выше порога → CI [1, 1]")
+    split = {0: [0.1] * 4 + [0.1] * 4 + [0.1, 0.1, 0.1], 1: [0.9] * 4 + [0.1] * 4 + [0.1, 0.1, 0.1]}
+    res_split = rcv.CVResult(np.zeros(0), res.thresholds, res.platt, sample_scores={f: np.asarray(s) for f, s in split.items()})
+    ci_split = rd.v5_gate_table(sample, res_split, "ru", info)["cells"]["blogger|kw"]["share_above_ci"]
+    per_doc = np.mean([np.asarray(s[:4]) >= 0.5 for s in split.values()], axis=0)
+    check(ci_split == [0.0, 1.0] and set(per_doc) == {0.5},
+          f"CI включает разброс моделей фолдов: [0, 1] ({ci_split}); бутстрэп только документов дал бы 0.5")
 
 
 def ident(commit: str = "abc1234", clean: bool = True) -> dict:
@@ -191,11 +204,16 @@ def k5_provenance() -> None:
     err = raises(rd.check_inputs, ok, changed=lambda c: ["scripts/relevance_cv.py"])
     check(err is not None and "relevance_cv.py" in err, "отр. контроль: код изменился с коммита прогона → отказ")
     check(rd.changed_code("bc9b88a", "bc9b88a") == [], "коммит с самим собой → пусто")
-    moved = rd.changed_code("1e8f5ee", "bc9b88a")
-    raw = subprocess.run(["git", "-C", str(PROJECT_ROOT), "diff", "--name-only", "1e8f5ee", "bc9b88a", "--", "scripts/"],
-                         capture_output=True, text=True, check=True).stdout.split()
-    check("scripts/relevance_cv.py" in moved and "scripts/relevance_report.py" not in moved
-          and "scripts/relevance_report.py" in raw, "relevance_cv.py в списке; генератор отчёта исключён, хотя git его видит")
+
+    def raw(a, b):
+        return subprocess.run(["git", "-C", str(PROJECT_ROOT), "diff", "--name-only", a, b, "--", "scripts/"],
+                              capture_output=True, text=True, check=True).stdout.split()
+    check("scripts/relevance_cv.py" in rd.changed_code("942a741", "bc9b88a"), "изменённый relevance_cv.py — в списке")
+    check(rd.changed_code("1e8f5ee", "942a741") == [] and "scripts/relevance_cv.py" in raw("1e8f5ee", "942a741"),
+          "добавленные файлы не считаются, хотя git их видит")
+    check("scripts/relevance_report.py" not in rd.changed_code("bc9b88a", "869d25e")
+          and "scripts/relevance_report.py" in raw("bc9b88a", "869d25e"),
+          "генератор отчёта исключён, хотя git видит его изменение")
     check(rd.oof_name("m3|e5-small|long=b|kw=self+parent") == "oof_m3_e5-small" and rd.oof_name("m1|kw=self") == "oof_m1",
           "имя OOF-файла по метке конфигурации")
     check(issubclass(rv.StaleArtifact, RuntimeError), "отказ — StaleArtifact")
