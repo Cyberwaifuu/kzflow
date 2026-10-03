@@ -23,6 +23,11 @@ v5 скорингі алдындағы диагностика (тек дайын
      случайного фолда (разброс выборки и модели). Это эталон проверки скоринга v5,
      зафиксированный до прогона. Суммы и средние p_on_topic v0 не считаются: v0 -
      только для ранжирования (решение 2026-10-02).
+  4. После скоринга v5 (--scoring-gap): почему доля выше порога в v5 отличается от
+     точечной оценки п. 3 - разложение по ячейкам на шаги порог (модели фолдов на
+     пороге финальной модели), модель (финальная модель на тех же документах
+     выборки) и выборка (вся v5). Скоринговый файл только читается и должен быть
+     тем, что проверил verify (check_scored). Пишет scoring_gap.json.
 
 Входы (selection, cv и OOF выбранной модели) - из одного прогона с чистым кодом, и
 код, который их построил и которым они читаются, с тех пор не менялся (иначе
@@ -32,6 +37,7 @@ StaleArtifact): ни один отслеживаемый файл scripts/ не 
 Пишет logs/relevance_v0/diagnostics.json.
 
   venv\\Scripts\\python scripts\\relevance_diagnostics.py
+  venv\\Scripts\\python scripts\\relevance_diagnostics.py --scoring-gap
 """
 from __future__ import annotations
 
@@ -49,6 +55,7 @@ import relevance_cv as rcv
 import relevance_v0 as rv
 
 OUT_PATH: Path = rv.SUMMARY_DIR / "diagnostics.json"
+GAP_PATH: Path = rv.SUMMARY_DIR / "scoring_gap.json"
 CALIBRATION_BINS: int = 10
 LAYERS: tuple[str, ...] = ("government", "blogger", "mass")
 REGIONS: tuple[str, ...] = ("source gold", "source recall", "Frame G", "Frame R")
@@ -277,6 +284,112 @@ def oof_name(base_label: str) -> str:
     return f"oof_{parts[0]}" + (f"_{parts[1]}" if parts[0] == "m3" else "")
 
 
+# 4. Разрыв после скоринга v5
+def scored_cells(doc_id, layer, keyword_pass, in_training, above, sample_docs) -> tuple[dict, pd.Series]:
+    df = pd.DataFrame({"doc": np.asarray(doc_id, dtype=object), "layer": np.asarray(layer, dtype=object),
+                       "kw": np.asarray(keyword_pass, dtype=bool), "train": np.asarray(in_training, dtype=bool),
+                       "above": np.asarray(above, dtype=bool)})
+    if df["doc"].duplicated().any():
+        raise ValueError(f"дубли doc_id в скоринговом файле: {int(df['doc'].duplicated().sum())}")
+    df = df.set_index("doc")
+    docs = pd.Index(list(sample_docs))
+    missing = docs.difference(df.index)
+    if len(missing):
+        raise ValueError(f"документов выборки нет в скоринговом файле: {len(missing)}")
+    if df.loc[docs, "train"].any():
+        raise ValueError(f"документы выборки в обучении: {int(df.loc[docs, 'train'].sum())}")
+    out = df[~df["train"]]
+    cells = pd.Series([rcv.cell_of(a, k) for a, k in zip(out["layer"], out["kw"])], index=out.index, dtype=object)
+    agg = out["above"].groupby(cells).agg(["size", "sum"])
+    population = {str(c): {"docs": int(r["size"]), "above": int(r["sum"])} for c, r in agg.iterrows()}
+    return population, pd.Series(df.loc[docs, "above"].to_numpy(dtype=bool), index=docs)
+
+
+def _steps(r: dict) -> dict:
+    r.update(step_threshold=r["common"] - r["own"], step_model=r["final"] - r["common"],
+             step_sample=r["v5"] - r["final"], step_total=r["v5"] - r["own"])
+    lo, hi = r["final_ci"]
+    r["v5_in_final_ci"] = bool(lo is not None and lo <= r["v5"] <= hi)
+    return r
+
+
+def scoring_gap(sample: pd.DataFrame, res: rcv.CVResult, variant: str, info: dict, final_above: pd.Series,
+                population: dict, threshold: float, *, B: int = rcv.BOOTSTRAP_B, seed: int = rcv.SEED) -> dict:
+    """
+    Доля выше порога по ячейкам слой x keyword_pass - от эталона §C2.13 к v5 в три шага:
+      (1) own    - модели фолдов, каждая на своём пороге, среднее по фолдам (эталон);
+      (2) common - те же модели на пороге финальной модели threshold (сырой балл);
+      (3) final  - финальная модель на тех же документах выборки (final_above);
+      (4) v5     - финальная модель на документах v5 вне обучения (population:
+                   ячейка -> docs, above).
+    Шаги: порог (2) - (1), модель (3) - (2), выборка (4) - (3); в сумме (4) - (1).
+    Слои и итог - ячейки с весами числа документов v5, как в эталоне. 95 % CI (3) -
+    бутстрэп документов выборки внутри ячейки. Флаги: (3) в размахе фолдов на общем
+    пороге; (4) в CI (3). Пустая выборка, документ выборки без флага, ячейка с другим
+    числом документов v5, чем в info, - ValueError. / Шектен жоғары үлес айырмасы.
+    """
+    cells = sample.drop_duplicates("doc_id_v3").set_index("doc_id_v3")["cell"]
+    if cells.empty:
+        raise ValueError("пустая выборка")
+    missing = cells.index.difference(final_above.index)
+    if len(missing):
+        raise ValueError(f"документы выборки без флага финальной модели: {len(missing)}")
+    n_v5 = info["v5_docs_by_cell"]
+    for c in sorted(cells.unique()):
+        p = population.get(c)
+        if p is None or int(p["docs"]) != int(n_v5[c]):
+            raise ValueError(f"ячейка {c}: документов v5 {None if p is None else p['docs']}, в эталоне {n_v5[c]}")
+    own_flags = rcv.sample_flags(sample, res, variant)
+    folds = sorted(own_flags)
+    common_flags = {f: rcv.doc_scores(sample, res.sample_scores[f], variant) >= threshold for f in folds}
+    rng = np.random.default_rng(seed)
+    rows, boot = {}, {}
+    for c in sorted(cells.unique()):
+        idx = cells.index[cells == c]
+        own = {int(f): float(own_flags[f].reindex(idx).mean()) for f in folds}
+        com = {int(f): float(common_flags[f].reindex(idx).mean()) for f in folds}
+        a = final_above.reindex(idx).to_numpy(dtype=float)
+        boot[c] = a[rng.integers(0, len(a), (B, len(a)))].mean(axis=1)
+        n, above = int(n_v5[c]), int(population[c]["above"])
+        r = {"sample_docs": int(len(idx)), "v5_docs": n, "own_by_fold": own, "common_by_fold": com,
+             "own": float(np.mean(list(own.values()))), "common": float(np.mean(list(com.values()))),
+             "common_min": min(com.values()), "common_max": max(com.values()), "final": float(a.mean()),
+             "final_ci": rcv.ci(boot[c]), "v5_above": above, "v5": above / n}
+        r["final_in_fold_range"] = bool(r["common_min"] <= r["final"] <= r["common_max"])
+        rows[c] = _steps(r)
+
+    def combine(names: list[str]) -> dict:
+        n = sum(rows[c]["v5_docs"] for c in names)
+        w = {c: rows[c]["v5_docs"] / n for c in names}
+        r = {"v5_docs": n, **{k: float(sum(rows[c][k] * w[c] for c in names)) for k in ("own", "common", "final")},
+             "final_ci": rcv.ci(sum(boot[c] * w[c] for c in names)), "v5_above": sum(rows[c]["v5_above"] for c in names)}
+        r["v5"] = r["v5_above"] / n
+        return _steps(r)
+
+    layers = {lay: combine([c for c in rows if c.split("|")[0] == lay]) for lay in sorted({c.split("|")[0] for c in rows})}
+    return {"variant": variant, "B": B, "seed": seed, "threshold_raw": float(threshold),
+            "fold_thresholds": {int(f): float(res.thresholds[f][variant]) for f in folds},
+            "cells": rows, "layers": layers, "total": combine(list(rows))}
+
+
+def check_scored(md: dict, ver: dict, *, selected: str, variant: str, v5_sha: str) -> None:
+    import relevance_score as rsc  # лениво: relevance_score сам импортирует этот модуль
+
+    vm = ver.get("scored_metadata") or {}
+    problems = [what for bad, what in (
+        (ver.get("all_ok") is not True, "verify не пройден"),
+        ((ver.get("run_identity") or {}).get("code_clean") is not True, "verify записан незакоммиченным кодом"),
+        (md.get("model_sha256") != vm.get("model_sha256"), "хэш модели не тот, что проверил verify"),
+        (md.get("commit") != vm.get("commit"), "коммит файла не тот, что проверил verify"),
+        (md.get("code_clean") is not True, "файл записан незакоммиченным кодом"),
+        (md.get("selected") != selected, f"конфигурация {md.get('selected')} ≠ {selected}"),
+        (md.get("calibration") != rsc.CALIBRATION_FLAG, f"калибровка {md.get('calibration')}"),
+        (md.get("parallel_variant") != variant, f"вариант parallel {md.get('parallel_variant')} ≠ {variant}"),
+        (md.get("v5_sha256") != v5_sha, "v5 изменился после скоринга")) if bad]
+    if problems:
+        raise rv.StaleArtifact("скоринговый файл: " + "; ".join(problems))
+
+
 def run(out: Path, summary_dir: Path = rv.SUMMARY_DIR, *, B: int = rcv.BOOTSTRAP_B, seed: int = rcv.SEED) -> dict:
     identity = rv.run_identity()
     sel = json.loads((summary_dir / "selection.json").read_text(encoding="utf-8"))
@@ -331,12 +444,78 @@ def run(out: Path, summary_dir: Path = rv.SUMMARY_DIR, *, B: int = rcv.BOOTSTRAP
     return summary
 
 
+def run_gap(out: Path = GAP_PATH, summary_dir: Path = rv.SUMMARY_DIR, scored_path: Path | None = None, *,
+            B: int = rcv.BOOTSTRAP_B, seed: int = rcv.SEED) -> dict:
+    """После скоринга v5: scoring_gap по OOF выбранной модели и скоринговому файлу; только чтение."""
+    import pyarrow.parquet as pq
+
+    import relevance_score as rsc  # лениво: relevance_score сам импортирует этот модуль
+
+    identity = rv.run_identity()
+    sel = json.loads((summary_dir / "selection.json").read_text(encoding="utf-8"))
+    base, _, variant = sel["selected"].rpartition("|par=")
+    oof_path = summary_dir / f"{oof_name(base)}.json"
+    cv_path = summary_dir / f"{oof_name(base).replace('oof_', 'cv_', 1)}.json"
+    oof = rcv.read_oof(oof_path)
+    cv = json.loads(cv_path.read_text(encoding="utf-8"))
+    commit = check_inputs({"selection.json": sel.get("run_identity"), oof_path.name: oof.get("run_identity"),
+                           cv_path.name: cv.get("run_identity")})
+    ver = json.loads((summary_dir / "scoring.json").read_text(encoding="utf-8"))
+    ref = json.loads((summary_dir / "diagnostics.json").read_text(encoding="utf-8"))["v5_gate"]
+    scored = Path(scored_path or rsc.SCORED_PATH)
+    md = json.loads((pq.read_schema(scored).metadata or {}).get(rsc.METADATA_KEY, b"{}"))
+    check_scored(md, ver, selected=sel["selected"], variant=variant, v5_sha=rsc.file_sha256(rv.V5_PATH))
+    units, _ = rcv.build_units()
+    sample, info = rcv.build_sample(units)
+    if oof["sample_unit_ids"] != sample["unit_id"].astype(str).tolist():
+        raise ValueError(f"{oof_path.name}: другая выборка v5")
+    t = pq.read_table(scored, columns=["doc_id", "actor_type", "keyword_pass", "language", "p_on_topic", "in_training"])
+    p = t.column("p_on_topic").to_numpy(zero_copy_only=False)
+    above = p.astype(np.float32) >= np.float32(md["threshold_p_on_topic"])  # правило verify
+    in_tr = np.asarray(t.column("in_training").to_pylist(), dtype=bool)
+    population, final_above = scored_cells(t.column("doc_id").to_pylist(), t.column("actor_type").to_pylist(),
+                                           t.column("keyword_pass").to_pylist(), in_tr, above,
+                                           sample["doc_id_v3"].drop_duplicates().tolist())
+    gap = scoring_gap(sample, oof["configs"][base]["result"], variant, info, final_above, population,
+                      float(md["threshold_raw"]), B=B, seed=seed)
+    sh = ver["share_above"]
+    lang = pd.Series(t.column("language").to_pylist())[~in_tr]
+    summary = {
+        "run_identity": identity, "input_commit": commit, "scoring_commit": md["commit"], "selected": sel["selected"],
+        "rule": scoring_gap.__doc__.split("\n\n")[0].strip(), **gap,
+        # Сверки с цифрами, посчитанными другим кодом: эталон диагностики и verify.
+        "cross_checks": {
+            "own_vs_reference_max_abs_diff": rcv._r(max(abs(gap["cells"][c]["own"] - ref["cells"][c]["share_above"])
+                                                        for c in gap["cells"])),
+            "v5_vs_verify_max_abs_diff": rcv._r(max([abs(gap["layers"][lay]["v5"] - s) for lay, s in sh["layers"].items()]
+                                                    + [abs(gap["total"]["v5"] - sh["total"])]))},
+        "sanity": {"scored_rows": t.num_rows, "in_training": int(in_tr.sum()), "not_in_training": int((~in_tr).sum()),
+                   "null_p_on_topic": t.column("p_on_topic").null_count,
+                   "population_docs_by_cell": {c: v["docs"] for c, v in population.items()},
+                   "population_docs_by_language": lang.value_counts().to_dict(),
+                   "sample_docs_by_cell": sample.drop_duplicates("doc_id_v3")["cell"].value_counts().to_dict(),
+                   "sample_docs_by_language": sample.drop_duplicates("doc_id_v3")["lang_v5"].value_counts().to_dict()},
+    }
+    summary["loaded_code"] = assert_no_new_loaded_code(commit)  # и модули, загруженные по ходу прогона
+    rv.write_summary(summary, out)
+    return summary
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Диагностика перед скорингом v5 (из OOF, без обучения)")
-    parser.add_argument("--out", type=Path, default=OUT_PATH)
+    parser.add_argument("--scoring-gap", action="store_true",
+                        help="после скоринга v5: разрыв доли выше порога против эталона (scoring_gap.json)")
+    parser.add_argument("--out", type=Path, default=None)
     args = parser.parse_args(argv)
     logger.remove()
     logger.add(sys.stderr, level="INFO", diagnose=False)
+    if args.scoring_gap:
+        out = args.out or GAP_PATH
+        t = run_gap(out)["total"]
+        logger.info("Разрыв итога {:+.4f}: порог {:+.4f}, модель {:+.4f}, выборка {:+.4f}; сводка {}",
+                    t["step_total"], t["step_threshold"], t["step_model"], t["step_sample"], out)
+        return 0
+    args.out = args.out or OUT_PATH
     s = run(args.out)
     v = s["verdicts"]
     logger.info("Флаг ключевых признаков: {}; флаг слоя: {}; сводка {}", v["keyword_flag"], v["layer_flag"], args.out)

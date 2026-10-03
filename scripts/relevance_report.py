@@ -294,7 +294,8 @@ def c2_identity(s: Summaries) -> str:
     rows = []
     for name in (["checkpoint1_summary", "oov_bilstm", "cv_m1"] + [f"encode_{e}" for e in renc.ENCODERS]
                  + [f"cv_m3_{e}" for e in renc.ENCODERS] + ["cv_m2", "selection", "diagnostics", "final_model",
-                                                            "scoring_run", "scoring_finalize", "scoring"]):
+                                                            "scoring_run", "scoring_finalize", "scoring",
+                                                            "scoring_gap"]):
         sm = s.get(name)
         if sm is None:
             rows.append([f"`{name}.json`", "missing", "", ""])
@@ -984,23 +985,82 @@ def c3_scoring(s: Summaries) -> str:
     rt = ver["retention"]
 
     def ret_rows(block: dict, total: dict) -> list[list]:
-        def r(name, x):
-            return [name, _int(x["docs"]), _f(x["gate_share"]), _f(x["classifier_share"]),
-                    f"{_int(x['rejected_entering'])} ({_f(x['rejected_entering_share'])})",
-                    f"{_int(x['passed_dropping'])} ({_f(x['passed_dropping_share'])})"]
-        return [r(k, v) for k, v in block.items()] + [r("**all**", total)]
+        def r(name, gate, docs, gate_share, above, entering="—", dropping="—"):
+            return [name, gate, _int(docs), _f(gate_share), _f(above / docs if docs else None), _int(above),
+                    entering, dropping]
 
-    header = ["layer", "v5 documents (not in training)", "share kept by the keyword gate", "share above threshold",
-              "keyword-rejected entering (share of rejected)", "keyword-passed dropping out (share of passed)"]
+        def ent(x):
+            return f"{_int(x['rejected_entering'])} ({_f(x['rejected_entering_share'])})"
+
+        def drop(x):
+            return f"{_int(x['passed_dropping'])} ({_f(x['passed_dropping_share'])})"
+
+        rows = []
+        for lay, x in block.items():
+            n_pass, n_rej = x["gate_kept"], x["docs"] - x["gate_kept"]
+            rows += [r(lay, "passed", n_pass, 1.0 if n_pass else None, n_pass - x["passed_dropping"], dropping=drop(x)),
+                     r(lay, "rejected", n_rej, 0.0 if n_rej else None, x["rejected_entering"], entering=ent(x)),
+                     r(f"**{lay}**", "all", x["docs"], x["gate_share"], x["classifier_kept"], ent(x), drop(x))]
+        return rows + [r("**all**", "all", total["docs"], total["gate_share"], total["classifier_kept"],
+                         ent(total), drop(total))]
+
+    header = ["layer", "keyword gate", "v5 documents (not in training)", "share kept by the keyword gate",
+              "share above threshold", "documents above threshold", "keyword-rejected entering (share of rejected)",
+              "keyword-passed dropping out (share of passed)"]
     lo, hi = rt["words_range"]
     return (_scoring_head(fm, run) + f" Scored file: {_int(fin['rows'])} rows, written by `{str(md.get('commit'))[:7]}`. "
             + ("**All checks passed.**" if ver["all_ok"] else "**Some checks failed.**") + "\n\n"
             + _table(["check", "result", "detail"], checks)
             + "\n\nShare above the threshold against the reference fixed before the run (§C2.13):\n\n"
             + _table(["layer", "share above threshold, v5", "reference 95 % CI", "within"], shares)
-            + "\n\nRetention against the keyword gate:\n\n" + _table(header, ret_rows(rt["layers"], rt["total"]))
-            + f"\n\nDocuments outside {lo}–{hi} words (no labelled examples of that length; extrapolated):\n\n"
-            + _table(header, ret_rows(rt["outside_words"], rt["outside_words_total"])))
+            + "\n\nRetention against the keyword gate, by layer × keyword_pass:\n\n"
+            + _table(header, ret_rows(rt["layers"], rt["total"]))
+            + f"\n\nDocuments outside {lo}–{hi} words, by layer × keyword_pass (no labelled examples of that length; "
+              f"extrapolated):\n\n" + _table(header, ret_rows(rt["outside_words"], rt["outside_words_total"])))
+
+
+def c3_gap(s: Summaries) -> str:
+    g = s.get("scoring_gap")
+    if g is None:
+        return _pending("scoring_gap")
+    thr = {int(f): t for f, t in g["fold_thresholds"].items()}
+    final_thr = g["threshold_raw"]
+
+    def row(name: str, gate: str, r: dict, fold_range: bool) -> list:
+        common = _f(r["common"]) + (f" ({_range([r['common_min'], r['common_max']], 3)})" if fold_range else "")
+        return [name, gate, _int(r["v5_docs"]), _f(r["own"]), common, f"{_f(r['final'])} {_ci(r['final_ci'])}",
+                _f(r["v5"]), _sf(r["step_threshold"]), _sf(r["step_model"]), _sf(r["step_sample"]), _sf(r["step_total"])]
+
+    rows = []
+    for lay, tot in g["layers"].items():
+        for c, r in g["cells"].items():
+            if c.split("|")[0] == lay:
+                rows.append(row(lay, "passed" if c.endswith("|kw") else "rejected", r, True))
+        rows.append(row(f"**{lay}**", "all", tot, False))
+    t = g["total"]
+    rows.append(row("**all**", "all", t, False))
+
+    def part(key: str, name: str) -> str:
+        share = f"{t[key] / t['step_total'] * 100:.0f} % of the gap" if t["step_total"] else "—"
+        return f"{name} {_sf(t[key])} ({share})"
+
+    cells, layers = list(g["cells"].values()), list(g["layers"].values())
+    ri, cc = g["run_identity"], g["cross_checks"]
+    return (f"Inputs: OOF of run `{g['input_commit'][:7]}`, scored file of `{g['scoring_commit'][:7]}`; written by "
+            f"`{ri['git_commit'][:7]}`, code clean: {'yes' if ri['code_clean'] else '**no**'}. Fold thresholds on the raw "
+            f"score (folds {', '.join(str(f) for f in sorted(thr))}): {', '.join(_f(thr[f], 4) for f in sorted(thr))}; the "
+            f"final model's threshold {_f(final_thr, 4)} is above {sum(v < final_thr for v in thr.values())} of {len(thr)}. "
+            f"Cross-checks: (1) against the §C2.13 reference max |diff| {cc['own_vs_reference_max_abs_diff']:.1e}; (4) "
+            f"against verify, layers and total, max |diff| {cc['v5_vs_verify_max_abs_diff']:.1e}.\n\n"
+            + _table(["layer", "keyword gate", "v5 documents", "(1) fold models, own thresholds",
+                      "(2) fold models, final threshold (fold range)", "(3) final model, sample [95 % CI]",
+                      "(4) final model, v5", "threshold (2)−(1)", "model (3)−(2)", "sample (4)−(3)", "total (4)−(1)"], rows)
+            + f"\n\nTotal gap {_sf(t['step_total'])}: {part('step_threshold', 'threshold')}, {part('step_model', 'model')}, "
+              f"{part('step_sample', 'sample')}. (3) within the fold range at the final threshold: "
+              f"{sum(r['final_in_fold_range'] for r in cells)} of {len(cells)} cells. (4) within the 95 % CI of (3): "
+              f"{sum(r['v5_in_final_ci'] for r in cells)} of {len(cells)} cells, "
+              f"{sum(r['v5_in_final_ci'] for r in layers)} of {len(layers)} layers, total: "
+              f"{'yes' if t['v5_in_final_ci'] else '**no**'}.")
 
 
 RENDERERS: dict[str, Callable[[Summaries], str]] = {
@@ -1015,7 +1075,7 @@ RENDERERS: dict[str, Callable[[Summaries], str]] = {
     "c2.reliability": c2_reliability, "c2.breakdowns_families": c2_breakdowns_families,
     "c2.parallel_halves": c2_parallel_halves, "c2.ablation": c2_ablation, "c2.cost": c2_cost,
     "c2.proposal": c2_proposal, "c2.calibration_regions": c2_calibration_regions, "c2.v5_gate": c2_v5_gate,
-    "c2.v0_limits": c2_v0_limits, "c3.smoke": c3_smoke, "c3.scoring": c3_scoring,
+    "c2.v0_limits": c2_v0_limits, "c3.smoke": c3_smoke, "c3.scoring": c3_scoring, "c3.gap": c3_gap,
 }
 
 

@@ -467,8 +467,69 @@ def g8_scoring_blocks() -> None:
     sc = _u(rr.RENDERERS["c3.scoring"](rr.Summaries(d)))
     check("| share_above:blogger | **FAIL** |" in sc and "| blogger | 0.500 | [0.400, 0.450] | **no** |" in sc,
           "итоги: провал проверки виден, доля слоя против CI эталона")
-    check("| blogger | 1,000 | 0.400 | 0.450 | 150 (0.250) | 100 (0.250) |" in sc and "outside" in sc,
-          "итоги: удержание против keyword-фильтра по слоям и вне диапазона слов")
+    check("| blogger | passed | 400 | 1.000 | 0.750 | 300 | — | 100 (0.250) |" in sc
+          and "| blogger | rejected | 600 | 0.000 | 0.250 | 150 | 150 (0.250) | — |" in sc
+          and "| **blogger** | all | 1,000 | 0.400 | 0.450 | 450 | 150 (0.250) | 100 (0.250) |" in sc,
+          "итоги: удержание по слой × keyword_pass — passed 300/400, rejected 150/600, слой 450/1000")
+    outside = sc.split("outside")[1] if "outside" in sc else ""
+    check("extrapolat" in outside and "| blogger | passed | 400 |" in outside,
+          "вне диапазона слов: та же разбивка, помечена как экстраполяция")
+    zero = {"docs": 0, "gate_kept": 0, "gate_share": None, "classifier_kept": 0, "classifier_share": None,
+            "rejected_entering": 0, "rejected_entering_share": None, "passed_dropping": 0, "passed_dropping_share": None}
+    ver = json.loads((d / "scoring.json").read_text(encoding="utf-8"))
+    ver["retention"]["outside_words"]["government"] = zero
+    (d / "scoring.json").write_text(json.dumps(ver), encoding="utf-8")
+    err = raises(rr.RENDERERS["c3.scoring"], rr.Summaries(d))
+    z = _u(rr.RENDERERS["c3.scoring"](rr.Summaries(d))) if err is None else ""
+    check(err is None and "| government | passed | 0 | — | — | 0 | — | 0 (—) |" in z,
+          f"пустая ячейка вне диапазона слов → «—», не падение ({err})")
+
+
+def gap_summary() -> dict:
+    """Сводка разрыва: две ячейки blogger, слой и итог заданы числами (рендер их не пересчитывает)."""
+    def cell(v5_docs, own, common, lo, hi, final, ci, v5, steps, in_range, in_ci):
+        return {"v5_docs": v5_docs, "own": own, "common": common, "common_min": lo, "common_max": hi, "final": final,
+                "final_ci": ci, "v5": v5, "step_threshold": steps[0], "step_model": steps[1], "step_sample": steps[2],
+                "step_total": steps[3], "final_in_fold_range": in_range, "v5_in_final_ci": in_ci}
+    agg = {"v5_docs": 4000, "own": 0.42, "common": 0.40, "final": 0.35, "final_ci": [0.30, 0.40], "v5": 0.36,
+           "step_threshold": -0.02, "step_model": -0.05, "step_sample": 0.01, "step_total": -0.06, "v5_in_final_ci": True}
+    return {"run_identity": {"git_commit": "1234abc" + "0" * 33, "git_dirty": False, "code_clean": True},
+            "input_commit": "bc9b88a" + "0" * 33, "scoring_commit": "ef3edac" + "0" * 33, "variant": "ru",
+            "threshold_raw": 0.0505, "fold_thresholds": {"0": 0.0268, "1": 0.107, "2": 0.0219},
+            "cells": {"blogger|kw": cell(1000, 0.80, 0.75, 0.70, 0.78, 0.72, [0.65, 0.79], 0.74,
+                                         (-0.05, -0.03, 0.02, -0.06), True, True),
+                      "blogger|nokw": cell(3000, 0.30, 0.28, 0.25, 0.30, 0.20, [0.15, 0.26], 0.22,
+                                           (-0.02, -0.08, 0.02, -0.08), False, True)},
+            "layers": {"blogger": agg}, "total": agg,
+            "cross_checks": {"own_vs_reference_max_abs_diff": 0.0, "v5_vs_verify_max_abs_diff": 4e-05}}
+
+
+def g9_scoring_gap() -> None:
+    print("\n[G9] Разрыв доли выше порога после скоринга")
+    rr = _rr()
+    d = case_dir("g9")
+    check("pending" in rr.RENDERERS["c3.gap"](rr.Summaries(d)), "нет сводки разрыва → pending")
+    (d / "scoring_gap.json").write_text(json.dumps(gap_summary()), encoding="utf-8")
+    gap = _u(rr.RENDERERS["c3.gap"](rr.Summaries(d)))
+    check("| blogger | passed | 1,000 | 0.800 | 0.750 (0.700–0.780) | 0.720 [0.650, 0.790] | 0.740 | -0.050 | -0.030 "
+          "| +0.020 | -0.060 |" in gap, "ячейка: (1)–(4), размах фолдов на общем пороге, шаги со знаком")
+    check("| **blogger** | all | 4,000 | 0.420 | 0.400 | 0.350 [0.300, 0.400] | 0.360 | -0.020 | -0.050 | +0.010 "
+          "| -0.060 |" in gap and "| **all** | all | 4,000 |" in gap, "слой и итог")
+    check("0.0268, 0.1070, 0.0219" in gap and "0.0505" in gap and "above 2 of 3" in gap,
+          "пороги фолдов и порог финальной модели: выше двух из трёх")
+    check("threshold -0.020 (33 % of the gap), model -0.050 (83 % of the gap), sample +0.010 (-17 % of the gap)" in gap,
+          "доли шагов в разрыве итога")
+    check("1 of 2 cells" in gap.split("fold range")[-1] and "2 of 2 cells, 1 of 1 layers, total: yes" in gap,
+          "счётчики: (3) в размахе фолдов, v5 в CI (3)")
+    check("`bc9b88a`" in gap and "`ef3edac`" in gap and "`1234abc`" in gap and "4.0e-05" in gap,
+          "коммиты входов, скоринга и сводки; сверки")
+    g = gap_summary()
+    g["cells"]["blogger|nokw"]["v5_in_final_ci"] = False
+    (d / "scoring_gap.json").write_text(json.dumps(g), encoding="utf-8")
+    check("1 of 2 cells, 1 of 1 layers" in _u(rr.RENDERERS["c3.gap"](rr.Summaries(d))),
+          "отр. контроль: снятый флаг ячейки уменьшает счётчик")
+    ident = rr.RENDERERS["c2.identity"](rr.Summaries(d))
+    check("| `scoring_gap.json` | `1234abc` | no | yes |" in ident, "идентичность: строка сводки разрыва")
 
 
 def d2_degenerate_checkpoint2() -> None:
@@ -535,6 +596,7 @@ def main(out_dir: Path | None = None) -> None:
             g6_diagnostics()
             g7_table_pipes()
             g8_scoring_blocks()
+            g9_scoring_gap()
             d1_degenerate()
             d2_degenerate_checkpoint2()
         print("\n" + "=" * 78)

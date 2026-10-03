@@ -273,9 +273,129 @@ def k6_loaded_code() -> None:
     check("scripts/relevance_diagnostics.py" in rd.loaded_code_files(), "процесс: загруженный модуль найден по sys.modules")
 
 
+THR3 = ("mean", "ru", "unit")
+
+
+def synth_gap() -> tuple[pd.DataFrame, rcv.CVResult, dict, pd.Series, dict]:
+    """Выборка K4; пороги фолдов 0.15 и 0.5, порог финальной модели 0.5 (в вызове)."""
+    sample, res, info = synth_sample()
+    res = rcv.CVResult(np.zeros(0), {0: {v: 0.15 for v in THR3}, 1: {v: 0.5 for v in THR3}}, res.platt,
+                       sample_scores=res.sample_scores)
+    final = pd.Series({"a0": True, "a1": True, "a2": False, "a3": False, "b0": False, "b1": False, "b2": False,
+                       "b3": False, "c1": True, "c2": False})
+    pop = {"blogger|kw": {"docs": 1000, "above": 600}, "blogger|nokw": {"docs": 3000, "above": 300},
+           "government|kw": {"docs": 200, "above": 100}}
+    return sample, res, info, final, pop
+
+
+def _near(a, b) -> bool:
+    return a is not None and abs(a - b) < 1e-12
+
+
+def k7_scoring_gap() -> None:
+    print("\n[K7] Разрыв после скоринга: порог, модель, выборка")
+    rd = _rd()
+    sample, res, info, final, pop = synth_gap()
+    g = rd.scoring_gap(sample, res, "ru", info, final, pop, 0.5, B=B_TEST, seed=1)
+    c = g["cells"]
+    # ru-баллы документов: фолд 0 - a 0.9 0.8 0.2 0.1, b 0.6 0.1 0.1 0.1, c1 0.2, c2 0.7;
+    # фолд 1 - a 0.9 x4, b 0.1 0.1 0.1 0.6, c1 0.8, c2 0.3.
+    exp = {"blogger|kw": (0.875, 0.75, 0.5, 0.6), "blogger|nokw": (0.25, 0.25, 0.0, 0.1),
+           "government|kw": (0.75, 0.5, 0.5, 0.5)}
+    got = {k: (c[k]["own"], c[k]["common"], c[k]["final"], c[k]["v5"]) for k in exp}
+    check(all(all(_near(x, y) for x, y in zip(got[k], exp[k])) for k in exp),
+          f"(1) свои пороги, (2) порог финальной, (3) финальная на выборке, (4) v5 — арифметика {got}")
+    steps = {k: (c[k]["step_threshold"], c[k]["step_model"], c[k]["step_sample"], c[k]["step_total"]) for k in exp}
+    exp_steps = {"blogger|kw": (-0.125, -0.25, 0.1, -0.275), "blogger|nokw": (0.0, -0.25, 0.1, -0.15),
+                 "government|kw": (-0.25, 0.0, 0.0, -0.25)}
+    check(all(all(_near(x, y) for x, y in zip(steps[k], exp_steps[k])) for k in exp),
+          f"шаги порог / модель / выборка / всего {steps}")
+    check(c["blogger|kw"]["common_by_fold"] == {0: 0.5, 1: 1.0} and c["blogger|kw"]["own_by_fold"] == {0: 0.75, 1: 1.0},
+          "доли по фолдам на своих порогах и на общем")
+    ref = rd.v5_gate_table(sample, res, "ru", info, B=B_TEST, seed=1)["cells"]
+    check(all(_near(c[k]["own"], ref[k]["share_above"]) for k in exp), "(1) — та же величина, что эталон v5_gate_table")
+    check(g["fold_thresholds"] == {0: 0.15, 1: 0.5} and g["threshold_raw"] == 0.5, "пороги фолдов и финальной модели записаны")
+    check([c[k]["final_in_fold_range"] for k in exp] == [True, False, True],
+          "(3) в размахе фолдов на общем пороге: [0.5, 1] — да, [0.25, 0.25] при 0 — нет, [0.5, 0.5] при 0.5 — да")
+    check(c["blogger|nokw"]["final_ci"] == [0.0, 0.0] and c["blogger|nokw"]["v5_in_final_ci"] is False,
+          "все флаги выборки ложны → CI [0, 0], v5 0.1 вне CI")
+    lay = g["layers"]["blogger"]
+    check(_near(lay["own"], 1625 / 4000) and _near(lay["common"], 1500 / 4000) and _near(lay["final"], 500 / 4000)
+          and _near(lay["v5"], 900 / 4000) and lay["v5_docs"] == 4000,
+          "слой: ячейки с весами v5 1000 и 3000")
+    t = g["total"]
+    check(_near(t["own"], 1775 / 4200) and _near(t["common"], 1600 / 4200) and _near(t["final"], 600 / 4200)
+          and _near(t["v5"], 1000 / 4200), "итог: веса v5 по трём ячейкам")
+    check(all(_near(r["step_threshold"] + r["step_model"] + r["step_sample"], r["step_total"])
+              and _near(r["step_total"], r["v5"] - r["own"]) for r in [*c.values(), *g["layers"].values(), t]),
+          "шаги в сумме дают (4) − (1) в ячейках, слоях и итоге")
+    check(all(r["final_ci"][0] <= r["final"] <= r["final_ci"][1] for r in [*c.values(), *g["layers"].values(), t]),
+          "CI (3) содержит точечную оценку")
+    same = {k: {"docs": v["docs"], "above": round(c[k]["final"] * v["docs"])} for k, v in pop.items()}
+    g2 = rd.scoring_gap(sample, res, "ru", info, final, same, 0.5, B=B_TEST, seed=1)
+    check(all(r["v5_in_final_ci"] for r in g2["cells"].values()), "отр. контроль: v5 = (3) → в CI во всех ячейках")
+    bad = [(final.drop("c2"), pop, info, "документ выборки без балла финальной модели"),
+           (final, {**pop, "blogger|kw": {"docs": 999, "above": 600}}, info, "другое число документов ячейки"),
+           (final, {k: v for k, v in pop.items() if k != "government|kw"}, info, "нет ячейки в совокупности")]
+    for f_, p_, i_, what in bad:
+        err = raises(rd.scoring_gap, sample, res, "ru", i_, f_, p_, 0.5, B=B_TEST, seed=1)
+        check(err is not None and "ValueError" in err, f"отр. контроль: {what} → отказ ({err})")
+
+    ids = ["a0", "a1", "x1", "x2", "x3", "b0"]
+    layer = ["blogger", "blogger", "blogger", "mass", "mass", "blogger"]
+    kw = [True, True, False, True, False, False]
+    in_tr = [False, False, True, False, False, False]
+    above = [True, False, True, True, False, True]
+    popu, fin = rd.scored_cells(ids, layer, kw, in_tr, above, ["a0", "a1", "b0"])
+    check(popu == {"blogger|kw": {"docs": 2, "above": 1}, "blogger|nokw": {"docs": 1, "above": 1},
+                   "mass|kw": {"docs": 1, "above": 1}, "mass|nokw": {"docs": 1, "above": 0}},
+          f"совокупность по ячейкам вне обучения (x1 в обучении не считается) {popu}")
+    check(fin.to_dict() == {"a0": True, "a1": False, "b0": True}, "флаги финальной модели на документах выборки")
+    for docs_, ids_, what in ((["a0", "x1"], ids, "документ выборки в обучении"),
+                              (["a0", "zz"], ids, "документа выборки нет в файле"),
+                              (["a0"], ids[:-1] + ["a0"], "дубль doc_id в файле")):
+        err = raises(rd.scored_cells, ids_, layer, kw, in_tr, above, docs_)
+        check(err is not None and "ValueError" in err, f"отр. контроль: {what} → отказ ({err})")
+
+
+def k8_scored_provenance() -> None:
+    print("\n[K8] Происхождение скорингового файла")
+    rd = _rd()
+    sel = "m3|e5-small|long=b|kw=self+parent|par=ru"
+    md = {"commit": "c" * 40, "code_clean": True, "model_sha256": "ab" * 32, "selected": sel,
+          "calibration": "v0_single_map_platt", "parallel_variant": "ru", "v5_sha256": "f0" * 32}
+    ver = {"all_ok": True, "run_identity": ident("d" * 40), "scored_metadata": {"commit": "c" * 40, "model_sha256": "ab" * 32}}
+    kw = {"selected": sel, "variant": "ru", "v5_sha": "f0" * 32}
+    check(raises(rd.check_scored, md, ver, **kw) is None, "согласованные метаданные и verify → проходит")
+    bad = [(md, {**ver, "all_ok": False}, kw, "verify не пройден"),
+           (md, {**ver, "run_identity": ident("d" * 40, clean=False)}, kw, "verify незакоммиченным кодом"),
+           ({**md, "model_sha256": "cd" * 32}, ver, kw, "другой хэш модели"),
+           ({**md, "commit": "e" * 40}, ver, kw, "другой коммит файла"),
+           ({**md, "code_clean": False}, ver, kw, "файл записан незакоммиченным кодом"),
+           ({**md, "selected": sel.replace("e5-small", "labse")}, ver, kw, "другая конфигурация"),
+           ({**md, "calibration": "per_region"}, ver, kw, "другой флаг калибровки"),
+           (md, ver, {**kw, "variant": "mean"}, "другой вариант parallel"),
+           (md, ver, {**kw, "v5_sha": "0f" * 32}, "другой v5")]
+    for m_, v_, k_, what in bad:
+        err = raises(rd.check_scored, m_, v_, **k_)
+        check(err is not None and "StaleArtifact" in err, f"отр. контроль: {what} → отказ ({err})")
+
+
 def d1_degenerate() -> None:
     print("\n[D1] Вырожденный ввод")
     rd = _rd()
+    sample, res, info, final, pop = synth_gap()
+    err = raises(rd.scoring_gap, sample.iloc[:0], rcv.CVResult(np.zeros(0), res.thresholds, res.platt,
+                                                               sample_scores={0: np.zeros(0), 1: np.zeros(0)}),
+                 "ru", info, final.iloc[:0], {}, 0.5, B=B_TEST, seed=1)
+    check(err is not None and "ValueError" in err, f"разрыв: пустая выборка → отказ ({err})")
+    one = sample[sample["doc_id_v3"] == "c2"].reset_index(drop=True)
+    res1 = rcv.CVResult(np.zeros(0), res.thresholds, res.platt, sample_scores={0: np.asarray([0.7]), 1: np.asarray([0.3])})
+    g1 = rd.scoring_gap(one, res1, "ru", {"v5_docs_by_cell": {"government|kw": 200}}, pd.Series({"c2": True}),
+                        {"government|kw": {"docs": 200, "above": 100}}, 0.5, B=B_TEST, seed=1)
+    r1 = g1["cells"]["government|kw"]
+    check(r1["final_ci"] == [1.0, 1.0] and r1["v5_in_final_ci"] is False and _near(r1["own"], 0.5),
+          f"разрыв: ячейка из одного документа — CI [1, 1], не падение ({r1['final_ci']})")
     docs, frames = synth_docs()
     gold_only = docs[docs["label_source"] == "gold"]
     p = p_cell_rate(gold_only)
@@ -309,6 +429,8 @@ def main(out_dir: Path | None = None) -> None:
             k4_v5_gate()
             k5_provenance()
             k6_loaded_code()
+            k7_scoring_gap()
+            k8_scored_provenance()
             d1_degenerate()
         print("\n" + "=" * 78)
         if FAILURES:
