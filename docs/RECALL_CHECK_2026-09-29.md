@@ -458,3 +458,94 @@ Intervals:
 - Against §B4 (54.4 %), the overall rise to 59.8 % comes from mass (51.5 -> 60.9 %) after @kapitalkz:17962 left the on-topic set. Government is unchanged at 58.7 %; blogger moves from 59.0 to 58.1 % with the three gold posts.
 
 **For Chapter 2:** keyword-gate recall is **60 %** (59.8 %; 95 % interval 36-81 %), and **60-62 %** depending on how confidence-2 labels are counted. By layer it is government 33-59 %, blogger 47-58 % and mass 61-91 %; the mass figure rests on 3 documents. The gate misses the 80 % the current design needs overall and in the government and blogger layers under both counting rules; mass reaches it only with confidence-2 labels counted off-topic (91 %).
+
+## Errata (2026-10-05)
+
+Appended after the fact audit of 2026-10-04 (`docs/FACT_AUDIT_2026-10-04.md`). The text above stays as committed; each item names the lines it corrects.
+
+**E1. "The original 19 channels" (lines 162 and 355).** v1 (`data/filtered/all_documents.parquet`) has **21** channels, among them @qazaqstantv (71 documents, from 2026-05-10) and @tv24kz_kaz (60, from 2026-05-14). 19 is the number of channels in the gold *sample* (`sampling_report.json` `channels.distinct_channels`). Both channels are in v1, but the gold sampler drew none of their documents. Line 162 should read "...and the 19 of v1's 21 channels that the gold sample reached".
+
+**E2. Why gold has no government document from the broadcasters (line 355).** Line 355 says the two channels had not yet been collected. They had been collected; the gold sampler caused the gap. Checked on 2026-10-05 against v1 with the committed sampler (`build_annotation_sample.py`, day basis `utc`, seed 42), reproduced in memory, with nothing written:
+- The `government_kz` target is round(0.25 x 75) = 19. `select_by_day_roundrobin` sorts the stratum's days and takes at most one document per day per pass, so the 19 picks end on day 19 of 48.
+- Days 1-19 (2026-02-27 ... 04-21, UTC) hold eligible documents of @samrukkazynaofficial only, 23 of them. Every other channel's first eligible day is later: @KZgovernment 04-24, @qazaqstantv 05-10, @aqorda_resmi 05-14, @tv24kz_kaz 05-14.
+- These start days follow from the wave-1 500-post limit. The oldest posts that wave 1 reached were 04-23, 05-09, 05-13 and 05-13, all marked TRUNCATED (`TRUNCATION_CHECK_2026-08-31.md:111-131`). The low-volume @samrukkazynaofficial reached back to 02-25.
+- The outcome does not depend on the seed: all 200 seeds tried give 19 of 19 from @samrukkazynaofficial. The reproduction with seed 42 equals the gold set: 500 of 500 doc_ids, and `government_kz` 19 of 19, on days 1-19.
+- The 261 eligible documents on days 20-48 have π = 0, as `CLASSIFIER_PRECHECK_2026-10-01.md` D6 records.
+
+Result: the hypothesis is **confirmed, with one correction**. Besides @qazaqstantv and @tv24kz_kaz, @KZgovernment and @aqorda_resmi also have no eligible document in those 19 days, for the same reason.
+
+<details><summary>Eligible v1 <code>government_kz</code> documents per channel x UTC day (old detector; 284 documents, 48 days)</summary>
+
+| # | day (UTC) | @samrukkazynaofficial | @KZgovernment | @qazaqstantv | @aqorda_resmi | @tv24kz_kaz |
+|---:|---|---:|---:|---:|---:|---:|
+| 1 | 2026-02-27 | 2 | - | - | - | - |
+| 2 | 2026-03-02 | 1 | - | - | - | - |
+| 3 | 2026-03-03 | 1 | - | - | - | - |
+| 4 | 2026-03-06 | 1 | - | - | - | - |
+| 5 | 2026-03-11 | 1 | - | - | - | - |
+| 6 | 2026-03-12 | 2 | - | - | - | - |
+| 7 | 2026-03-13 | 1 | - | - | - | - |
+| 8 | 2026-03-30 | 1 | - | - | - | - |
+| 9 | 2026-03-31 | 1 | - | - | - | - |
+| 10 | 2026-04-06 | 1 | - | - | - | - |
+| 11 | 2026-04-07 | 2 | - | - | - | - |
+| 12 | 2026-04-08 | 1 | - | - | - | - |
+| 13 | 2026-04-09 | 2 | - | - | - | - |
+| 14 | 2026-04-10 | 1 | - | - | - | - |
+| 15 | 2026-04-11 | 1 | - | - | - | - |
+| 16 | 2026-04-14 | 1 | - | - | - | - |
+| 17 | 2026-04-15 | 1 | - | - | - | - |
+| 18 | 2026-04-16 | 1 | - | - | - | - |
+| 19 | 2026-04-21 (last day reached) | 1 | - | - | - | - |
+| 20 | 2026-04-22 | 1 | - | - | - | - |
+| 21 | 2026-04-23 | 1 | - | - | - | - |
+| 22 | 2026-04-24 | 2 | 3 | - | - | - |
+| 23 | 2026-04-25 | - | 1 | - | - | - |
+| 24 | 2026-04-27 | 1 | 1 | - | - | - |
+| 25 | 2026-04-28 | - | 11 | - | - | - |
+| 26 | 2026-04-29 | 2 | 2 | - | - | - |
+| 27 | 2026-04-30 | 1 | - | - | - | - |
+| 28 | 2026-05-03 | 1 | 1 | - | - | - |
+| 29 | 2026-05-04 | 1 | 3 | - | - | - |
+| 30 | 2026-05-05 | 3 | 14 | - | - | - |
+| 31 | 2026-05-06 | 1 | 2 | - | - | - |
+| 32 | 2026-05-09 | 1 | - | - | - | - |
+| 33 | 2026-05-10 | - | 1 | 1 | - | - |
+| 34 | 2026-05-11 | - | 2 | 2 | - | - |
+| 35 | 2026-05-12 | 1 | 11 | 7 | - | - |
+| 36 | 2026-05-13 | - | 3 | 6 | - | - |
+| 37 | 2026-05-14 | 2 | 1 | 12 | 12 | 9 |
+| 38 | 2026-05-15 | - | 2 | 4 | 7 | 7 |
+| 39 | 2026-05-16 | - | 1 | - | - | 3 |
+| 40 | 2026-05-17 | - | 1 | 3 | - | 2 |
+| 41 | 2026-05-18 | 1 | 2 | 5 | 3 | 2 |
+| 42 | 2026-05-19 | 1 | 6 | 5 | 10 | 6 |
+| 43 | 2026-05-20 | - | 2 | 9 | 10 | 3 |
+| 44 | 2026-05-21 | - | - | 4 | 2 | 2 |
+| 45 | 2026-05-22 | - | 5 | 2 | 2 | 3 |
+| 46 | 2026-05-23 | - | 2 | 4 | 1 | 1 |
+| 47 | 2026-05-24 | - | - | 3 | - | - |
+| 48 | 2026-05-25 | - | 1 | 4 | 2 | 5 |
+| | **total** | 43 | 78 | 71 | 49 | 43 |
+
+</details>
+
+**E3. «ТЭЦ -> tariffs по правилу кодбука» (lines 32 and 73).** Neither codebook v1.0 (2026-05-30) nor v1.1 contains a rule that heat or ТЭЦ belongs to `tariffs`. Its §4 `tariffs` row reads «Тарифы ЖКХ, коммунальные услуги, мораторий, утилитарные платежи». The topic of @KZgovernment:22898 is the annotator's judgement, not an application of a written rule. The rule is to be written into the codebook before wave 2. The note stored in the recall parquet is left unchanged.
+
+**E4. Keyword-gate precision (line 461).** The repository's overall figure is 37.6 %: gold precision per layer (47/75, 85/150, 82/275), post-stratified by v4 kept documents per layer.
+- It is an approximate weighted estimate. Within a layer every gold document counts with the same weight N_h/n_h, while the exact gold inclusion probabilities are unequal: π_i = m_d/c_d ranges 165x in `mass_ru`, and `government_kz` has zeros (CLASSIFIER_PRECHECK D6).
+- The unweighted 214/500 = 42.8 % is the on-topic share of the gold sample, not an estimate of the gate's precision. No document in the repository cites it as precision (grep, 2026-10-05).
+- The repository's other weighted figure, 0.363 (Frame G, exact π; `RELEVANCE_CLASSIFIER_V0_2026-10-01.md` §C2.13), covers a different population: v1's eligible 10-280-word documents with π > 0.
+
+**E5. Detector of the §E scan (lines 372-396).** `FACT_AUDIT_2026-10-04.md` 9b names `66885f9`; the scan in fact used the detector of `7ca9cf8`. The 2026-09-29 detector correction is two commits, ten minutes apart, both on that day:
+- `66885f9` (2026-09-29 04:52 +05:00): the label `parallel` for posts, band 0.35-0.65, and the proper-noun rule. Comments kept a separate floor of 0.20 for `mixed`.
+- `7ca9cf8` (2026-09-29 05:02 +05:00): one band 0.35-0.65 for posts and comments (post -> `parallel`, comment -> `mixed`); the 0.20 floor removed.
+
+The scan ran from a separate script on 2026-10-01 at 04:07-04:11 (+05:00), with HEAD at `7bd83f9`. `scripts/filter_and_annotate.py` did not change between `7ca9cf8` and `7bd83f9`, and later commits (`5503119`, `2bccd3b`) did not change detection. v5 carries these labels: on all 15,269 scan candidates they equal the labels the scan used.
+
+**E6. What the scan says about the detector (line 392).**
+- The scan considers only documents labelled `kz` or `ru`, so every flag is `kz` or `ru` by construction. The 134 / 6 split describes the candidate set; it is not a finding about the detector.
+- What the scan does show: of the 20 flagged mass comments read at random, 19 switch codes inside a sentence (line 387), and each of them carries a monolingual label. The detector labels intra-sentence code-switching as monolingual.
+- What it does not show: the share of all code-switching that the detector misses. Documents the detector labels `mixed` were never scanned.
+- The finding holds for mass comments only. Among government and blogger posts the flags are mostly not switching: 0 of 7 and 2 of 13.
+- "A language cell cannot find them" stands, so the separate quota stands.
