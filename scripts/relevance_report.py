@@ -22,11 +22,17 @@ NUMBER_RE = re.compile(r"(?<![\w.])\d+(?:[.,]\d+)*%?")
 COST_MIN_BLOCK: int = 20
 ABLATION_VARIANT: str = "ru"
 FAMILY_ORDER: tuple[str, ...] = ("M1", *(f"M3 {e}" for e in renc.ENCODERS), "M2")
-# Что в прозе числом не считается: код, блоки, даты, хэши, ссылки, нумерация.
+# Блок errata - единственное место, где набранные числа разрешены: поправки цитируют
+# цифры других документов, которые ни одна сводка не рендерит. Блок явный и узкий:
+ERRATA_RE = re.compile(r"^## Errata \((?P<date>\d{4}-\d{2}-\d{2})\)[ \t]*\r?\n(?:[ \t]*\r?\n)*"
+                       r"<!-- errata (?P=date) -->(?P<body>.*?)<!-- /errata -->", re.S | re.M)
+ERRATA_MARK_RE = re.compile(r"<!-- /?errata\b[^>]*-->")
+CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
+_LETTER_RE = re.compile(r"[^\W\d_]")
+# Что в прозе числом не считается целиком: блоки кода, gen, errata.
+BLOCK_MASKS: tuple[re.Pattern, ...] = (re.compile(r"```.*?```", re.S), GEN_RE, ERRATA_RE)
+# Что не считается числом после маскировки `кода`: даты, хэши, ссылки, нумерация.
 MASKS: tuple[re.Pattern, ...] = (
-    re.compile(r"```.*?```", re.S),
-    GEN_RE,
-    re.compile(r"`[^`\n]*`"),
     re.compile(r"\b\d{4}-\d{2}-\d{2}\b"),
     re.compile(r"\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b"),
     re.compile(r"§[\w.\-–]+"),
@@ -1096,6 +1102,10 @@ def _check_closed(text: str) -> None:
     closed = len(GEN_RE.findall(text))
     if opened != closed:
         raise ValueError(f"блоков gen открыто {opened}, закрыто {closed}")
+    marks = len(ERRATA_MARK_RE.findall(text))
+    blocks = len(ERRATA_RE.findall(text))
+    if marks != 2 * blocks:
+        raise ValueError(f"меток errata {marks}, блоков errata под заголовком «## Errata (дата)» {blocks}")
 
 
 def render(text: str, s: Summaries) -> str:
@@ -1104,11 +1114,25 @@ def render(text: str, s: Summaries) -> str:
     return GEN_RE.sub(lambda m: f"<!-- gen:{m['name']} -->{_render_block(m['name'], s)}<!-- /gen -->", text)
 
 
+def _blank(s: str) -> str:
+    return re.sub(r"[^\n]", " ", s)
+
+
+def _mask_code_span(m: re.Match) -> str:
+    """В `коде` скрываются только слова с буквой (doc_id, пути, хэши, имена конфигураций);"""
+    return re.sub(r"\S+", lambda t: _blank(t.group(0)) if _LETTER_RE.search(t.group(0)) else t.group(0),
+                  m.group(0)).replace("`", " ")
+
+
 def typed_numbers(text: str) -> list[tuple[int, str, str]]:
-    """Числа в прозе вне блоков и масок: (номер строки, число, строка)."""
+    """Числа в прозе вне блоков (код, gen, errata) и масок: (номер строки, число, строка)."""
+    _check_closed(text)
     masked = text
+    for pattern in BLOCK_MASKS:
+        masked = pattern.sub(lambda m: _blank(m.group(0)), masked)
+    masked = CODE_SPAN_RE.sub(_mask_code_span, masked)
     for pattern in MASKS:
-        masked = pattern.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), masked)
+        masked = pattern.sub(lambda m: _blank(m.group(0)), masked)
     lines = text.splitlines()
     out = []
     for i, line in enumerate(masked.splitlines(), 1):

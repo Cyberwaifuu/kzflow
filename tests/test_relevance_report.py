@@ -84,7 +84,7 @@ def g2_typed_numbers() -> None:
     clean = ("# Report 2026-10-02, commit 2bccd3b\n\n"
              "See §C1.5 and checkpoint 2 (a checkpoint-1 draft); items 1–5 done, п. 7 too.\n\n"
              "1. first item\n2. second\n\n"
-             "Run `venv\\Scripts\\python scripts\\x.py --n 300` now.\n\n"
+             "Run `venv\\Scripts\\python scripts\\x.py --n-docs` now on `tgcomment_@qumash_kz:2739837`.\n\n"
              "```powershell\nfoo 123\n```\n\n"
              "Value <!-- gen:const.recall_target -->0.90<!-- /gen --> from code.\n"
              "M1, M3 e5-small, v5, Frame G, C1.5, R.6 are names.\n")
@@ -561,6 +561,66 @@ def g7_table_pipes() -> None:
     check(cells("| max |kz − ru| | b |") != 2, "отр. контроль: неэкранированный «|» в заголовке ломает число колонок")
 
 
+ERRATA_OK = ("## Errata (2026-10-05)\n\n<!-- errata 2026-10-05 -->\n"
+             "- Line 1304: the share was 0.428 (214/500), not 37.6 %; compare `0.363`.\n"
+             "<!-- /errata -->\n")
+IDENTIFIERS = "Intro: `tgcomment_@qumash_kz:2739837`, `m3|e5-small|long=b`, `logs/relevance_v0/cv_m2.json`.\n\n"
+
+
+def g10_errata(quiet: bool = False) -> list[str]:
+    """Блок errata и числа в `коде`; возвращает проваленные метки (для отр. контроля)."""
+    rr = _rr()
+    failed: list[str] = []
+
+    def rec(ok: bool, label: str) -> None:
+        if not ok:
+            failed.append(label)
+        if not quiet:
+            check(ok, label)
+
+    def tokens(text: str):
+        try:
+            return [t for _, t, _ in rr.typed_numbers(text)]
+        except Exception as exc:  # noqa: BLE001
+            return f"{type(exc).__name__}: {exc}"
+
+    got = tokens(IDENTIFIERS + ERRATA_OK)
+    rec(got == [], f"числа в блоке errata и слова с буквами в `коде` — не ошибка ({got})")
+    got = tokens(IDENTIFIERS + ERRATA_OK + "\nAfter the block 0.5 of documents.\n")
+    rec(got == ["0.5"], f"число после закрывающей метки ловится ({got})")
+    got = tokens(IDENTIFIERS + "Precision was `0.428` (`214/500`; `37.6 %`).\n")
+    rec(got == ["0.428", "214", "500", "37.6"], f"число в `коде` вне errata ловится ({got})")
+    for name, text in (
+        ("метка errata без заголовка «## Errata (дата)»", "Text\n<!-- errata 2026-10-05 -->\n0.5\n<!-- /errata -->\n"),
+        ("незакрытый блок errata", "## Errata (2026-10-05)\n<!-- errata 2026-10-05 -->\n0.5\n"),
+        ("дата метки ≠ дате заголовка", "## Errata (2026-10-05)\n<!-- errata 2026-10-04 -->\n0.5\n<!-- /errata -->\n"),
+        ("лишняя закрывающая метка", ERRATA_OK + "0.7\n<!-- /errata -->\n"),
+    ):
+        rec(isinstance(tokens(text), str), f"{name} → ошибка")
+    d = case_dir("g10")
+    rec(rr.check(IDENTIFIERS + ERRATA_OK, rr.Summaries(d)) == [], "check: отчёт с блоком errata — чист")
+    return failed
+
+
+def g10_negative() -> None:
+    print("\n[G10-N] Отрицательный контроль: ослабленное исключение проваливает G10")
+    rr = _rr()
+    original = rr._mask_code_span
+    try:
+        rr._mask_code_span = lambda m: rr._blank(m.group(0))      # `код` скрыт целиком, как раньше
+        failed = g10_errata(quiet=True)
+    finally:
+        rr._mask_code_span = original
+    check(any("в `коде` вне errata" in f for f in failed), f"`код` скрыт целиком: G10 ловит ({failed})")
+    original_re = rr.ERRATA_RE
+    try:
+        rr.ERRATA_RE = re.compile(r"<!-- errata [^>]*-->(?P<body>.*?)<!-- /errata -->", re.S)
+        failed = g10_errata(quiet=True)
+    finally:
+        rr.ERRATA_RE = original_re
+    check(any("без заголовка" in f for f in failed), f"блок errata без требования заголовка: G10 ловит ({failed})")
+
+
 def d1_degenerate() -> None:
     print("\n[D1] Вырожденный ввод")
     rr = _rr()
@@ -597,6 +657,9 @@ def main(out_dir: Path | None = None) -> None:
             g7_table_pipes()
             g8_scoring_blocks()
             g9_scoring_gap()
+            print("\n[G10] Блок errata и числа в `коде`")
+            g10_errata()
+            g10_negative()
             d1_degenerate()
             d2_degenerate_checkpoint2()
         print("\n" + "=" * 78)
