@@ -65,6 +65,10 @@ UNTRACKED: dict[str, Requirement] = {
     "v5": _file("data/filtered/all_documents_v5.parquet",
                 "venv\\Scripts\\python scripts\\filter_and_annotate.py "
                 "--output data/filtered/all_documents_v5.parquet"),
+    # Скоринг v0 (~ 2.5 ч): блок команд - docs/RELEVANCE_CLASSIFIER_V0_2026-10-01.md §C3.
+    "v5_scored": _file("data/filtered/all_documents_v5_scored.parquet",
+                       "venv\\Scripts\\python scripts\\relevance_score.py train, затем score, "
+                       "finalize, verify (блок команд §C3 RELEVANCE_CLASSIFIER_V0)"),
     "hf:labse-tokenizer": _hf(*_LABSE, _TOKENIZER_FILES, _st_download(*_LABSE)),
     "hf:e5-base-tokenizer": _hf(*_E5_BASE, _TOKENIZER_FILES, _st_download(*_E5_BASE)),
     "hf:e5-small-tokenizer": _hf(*_E5_SMALL, _TOKENIZER_FILES, _st_download(*_E5_SMALL)),
