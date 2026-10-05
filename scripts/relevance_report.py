@@ -29,8 +29,20 @@ ERRATA_RE = re.compile(r"^## Errata \((?P<date>\d{4}-\d{2}-\d{2})\)[ \t]*\r?\n(?
 ERRATA_MARK_RE = re.compile(r"<!-- /?errata\b[^>]*-->")
 CODE_SPAN_RE = re.compile(r"`[^`\n]*`")
 _LETTER_RE = re.compile(r"[^\W\d_]")
-# Что в прозе числом не считается целиком: блоки кода, gen, errata.
-BLOCK_MASKS: tuple[re.Pattern, ...] = (re.compile(r"```.*?```", re.S), GEN_RE, ERRATA_RE)
+FENCE_RE = re.compile(r"```(?P<lang>[\w+-]*)[^\n]*\n(?P<body>.*?)```", re.S)
+CODE_LANGS: frozenset[str] = frozenset({"powershell", "ps1", "pwsh", "bash", "sh", "shell", "python", "py", "cmd", "bat"})
+_COMMENT_START_RE = re.compile(r"(?:^|(?<=\s))#")
+# Что в прозе числом не считается целиком: gen и errata (блоки кода - FENCE_RE).
+BLOCK_MASKS: tuple[re.Pattern, ...] = (GEN_RE, ERRATA_RE)
+# Оценки времени шагов §C2.0, набранные до прогонов 2026-10-02; рендерятся блоком
+# c2.run_times рядом со временем, записанным в сводках. Иске дейінгі уақыт бағалары.
+PLANNED_RUN_TIMES: tuple[tuple[str, str, str], ...] = (
+    ("1", "checkpoint-1 summary and OOV", "about 6 min"),
+    ("2", "M1 cross-validation", "about 3 min"),
+    ("3", "M3: encode, then cross-validate", "about 1 h in total"),
+    ("4", "M2: BiLSTM cross-validation", "about 1–3 h"),
+    ("5", "selection", "about 1 min"),
+)
 # Что не считается числом после маскировки `кода`: даты, хэши, ссылки, нумерация.
 MASKS: tuple[re.Pattern, ...] = (
     re.compile(r"\b\d{4}-\d{2}-\d{2}\b"),
@@ -296,6 +308,33 @@ def r_oov(s: Summaries) -> str:
 
 
 # Checkpoint 2
+def _duration(seconds: float) -> str:
+    return f"{seconds / 60:.1f} min" if seconds < 3600 else f"{seconds / 3600:.2f} h"
+
+
+def c2_run_times(s: Summaries) -> str:
+    """Шаги §C2.0: оценка до прогона (PLANNED_RUN_TIMES) и время, записанное в сводках:"""
+    def configs(name: str) -> float | None:
+        sm = s.get(name)
+        return None if sm is None else sum(float(c.get("seconds", 0)) for c in sm.get("configs", {}).values())
+
+    def encode(enc: str) -> float | None:
+        sm = s.get(f"encode_{enc}")
+        return None if sm is None else sum(float(v.get("seconds", 0)) for v in sm.get("variants", {}).values())
+
+    m2 = s.get("cv_m2")
+    parts3 = [encode(e) for e in renc.ENCODERS] + [configs(f"cv_m3_{e}") for e in renc.ENCODERS]
+    recorded = {
+        "1": "not recorded in the summaries",
+        "2": _pending("cv_m1") if configs("cv_m1") is None else _duration(configs("cv_m1")),
+        "3": "pending: encode or cv summaries missing" if None in parts3 else _duration(sum(parts3)),
+        "4": _pending("cv_m2") if m2 is None else _duration(float(m2.get("seconds_total", 0))),
+        "5": "not recorded in the summaries",
+    }
+    return _table(["step", "command", "planned before the run", "run time recorded in the summaries"],
+                  [[step, what, planned, recorded[step]] for step, what, planned in PLANNED_RUN_TIMES])
+
+
 def c2_identity(s: Summaries) -> str:
     rows = []
     for name in (["checkpoint1_summary", "oov_bilstm", "cv_m1"] + [f"encode_{e}" for e in renc.ENCODERS]
@@ -1072,7 +1111,7 @@ def c3_gap(s: Summaries) -> str:
 RENDERERS: dict[str, Callable[[Summaries], str]] = {
     "c1.labels": c1_labels, "c1.lang_layer_source": c1_lang_layer_source, "c1.frame_g": c1_frame_g,
     "c1.frame_r": c1_frame_r, "c1.fold_merge": c1_fold_merge, "c1.folds": c1_folds, "c1.model_config": c1_model_config, "c1.smoke": c1_smoke,
-    "r.oov": r_oov, "c2.identity": c2_identity, "c2.keyword_evidence": c2_keyword_evidence,
+    "r.oov": r_oov, "c2.identity": c2_identity, "c2.run_times": c2_run_times, "c2.keyword_evidence": c2_keyword_evidence,
     "c2.encoders": c2_encoders, "c2.long_texts": c2_long_texts, "c2.sample": c2_sample,
     "c2.results_accuracy": c2_results_accuracy, "c2.results_guards": c2_results_guards,
     "c2.v5_cells": c2_v5_cells, "c2.selection": c2_selection, "c2.lists": c2_lists,
@@ -1124,10 +1163,24 @@ def _mask_code_span(m: re.Match) -> str:
                   m.group(0)).replace("`", " ")
 
 
+def _mask_fenced(m: re.Match) -> str:
+    """Блок кода: с языком команд видны только комментарии после «#», остальное скрыто;"""
+    if m["lang"].lower() not in CODE_LANGS:
+        return _blank(m.group(0))
+    out = []
+    for i, line in enumerate(m.group(0).split("\n")):
+        start = _COMMENT_START_RE.search(line) if 0 < i else None
+        if start is None or line.lstrip().startswith("```"):
+            out.append(_blank(line))
+        else:
+            out.append(_blank(line[:start.end()]) + line[start.end():])
+    return "\n".join(out)
+
+
 def typed_numbers(text: str) -> list[tuple[int, str, str]]:
-    """Числа в прозе вне блоков (код, gen, errata) и масок: (номер строки, число, строка)."""
+    """Числа в прозе вне блоков (gen, errata), в комментариях блоков кода и вне масок."""
     _check_closed(text)
-    masked = text
+    masked = FENCE_RE.sub(lambda m: _mask_fenced(m), text)
     for pattern in BLOCK_MASKS:
         masked = pattern.sub(lambda m: _blank(m.group(0)), masked)
     masked = CODE_SPAN_RE.sub(_mask_code_span, masked)

@@ -621,6 +621,48 @@ def g10_negative() -> None:
     check(any("без заголовка" in f for f in failed), f"блок errata без требования заголовка: G10 ловит ({failed})")
 
 
+FENCED = ("```powershell\n# 1. Prepare the summary (about 6 min)\nvenv\\Scripts\\python x.py --n 300\n"
+          "if ($LASTEXITCODE -ne 0) { break }\ncmd --top 3  # takes 5 min\n```\n\n"
+          "```\nOutput: 42 rows, 0.5 share\n```\n\n```text\n# 7 is program output here\n```\n")
+
+
+def g11_fenced(quiet: bool = False) -> list[str]:
+    """Комментарии в блоках кода; возвращает проваленные метки (для отр. контроля)."""
+    rr = _rr()
+    failed: list[str] = []
+
+    def rec(ok: bool, label: str) -> None:
+        if not ok:
+            failed.append(label)
+        if not quiet:
+            check(ok, label)
+
+    got = [t for _, t, _ in rr.typed_numbers(FENCED)]
+    rec(got == ["6", "5"], f"в блоке powershell ловятся числа комментариев (6, 5); команды, номер шага, вывод "
+                          f"программы и блок text — нет ({got})")
+    return failed
+
+
+def g11_render_and_negative() -> None:
+    rr = _rr()
+    d = case_dir("g11")
+    (d / "cv_m1.json").write_text(json.dumps({"configs": {"a": {"seconds": 30.0}, "b": {"seconds": 31.0}}}),
+                                  encoding="utf-8")
+    (d / "cv_m2.json").write_text(json.dumps({"seconds_total": 4156.1}), encoding="utf-8")
+    table = rr.c2_run_times(rr.Summaries(d))
+    rows = {r.split("|")[1].strip(): r for r in table.splitlines()[2:]}
+    check("about 6 min" in rows["1"] and "not recorded" in rows["1"] and "1.0 min" in rows["2"]
+          and "pending" in rows["3"] and "1.15 h" in rows["4"],
+          "c2.run_times: план из кода; M1 61 с → 1.0 min; M3 без сводок → pending; M2 4156.1 с → 1.15 h")
+    original = rr._mask_fenced
+    try:
+        rr._mask_fenced = lambda m: rr._blank(m.group(0))         # блок кода скрыт целиком, как раньше
+        failed = g11_fenced(quiet=True)
+    finally:
+        rr._mask_fenced = original
+    check(bool(failed), f"отр. контроль: блок кода скрыт целиком — оценка в комментарии не ловится ({len(failed)})")
+
+
 def d1_degenerate() -> None:
     print("\n[D1] Вырожденный ввод")
     rr = _rr()
@@ -660,6 +702,9 @@ def main(out_dir: Path | None = None) -> None:
             print("\n[G10] Блок errata и числа в `коде`")
             g10_errata()
             g10_negative()
+            print("\n[G11] Блоки кода: проверяется проза комментариев, не команды и не вывод")
+            g11_fenced()
+            g11_render_and_negative()
             d1_degenerate()
             d2_degenerate_checkpoint2()
         print("\n" + "=" * 78)

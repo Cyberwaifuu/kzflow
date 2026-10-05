@@ -230,22 +230,33 @@ Sample: 3,000 v5 documents (3,066 units, 371,651 tokens). Tokenizer's own `<unk>
 Before running: close other programs, plug in, disable sleep, pause Windows Update. Run from the project root, one block at a time. Each script writes a summary with `run_identity`.
 
 ```powershell
-# 1. Checkpoint-1 summary and OOV with run identity (deterministic; about 6 min)
+# 1. Checkpoint-1 summary and OOV with run identity (deterministic)
 venv\Scripts\python scripts\relevance_v0.py prepare
 venv\Scripts\python scripts\relevance_bilstm.py oov
 
-# 2. M1 cross-validation (about 3 min)
+# 2. M1 cross-validation
 venv\Scripts\python scripts\relevance_cv.py cv --model m1
 
-# 3. M3: encode the labelled units and the fixed v5 sample with variants a, b, c, then cross-validate (about 1 h in total)
+# 3. M3: encode the labelled units and the fixed v5 sample with variants a, b, c, then cross-validate
 foreach ($e in 'e5-small', 'e5-base', 'labse') { venv\Scripts\python scripts\relevance_encoders.py encode --encoder $e; venv\Scripts\python scripts\relevance_cv.py cv --model m3 --encoder $e }
 
-# 4. M2: BiLSTM cross-validation (about 1-3 h). After an interruption run the same command: finished folds are read from logs\relevance_v0\cv_m2_parts\
+# 4. M2: BiLSTM cross-validation. After an interruption run the same command: finished folds are read from logs\relevance_v0\cv_m2_parts\
 venv\Scripts\python scripts\relevance_bilstm.py cv
 
-# 5. Selection by the fixed rule (about 1 min)
+# 5. Selection by the fixed rule
 venv\Scripts\python scripts\relevance_select.py
 ```
+
+Run time per step, planned before the run and recorded in the summaries:
+<!-- gen:c2.run_times -->
+| step | command | planned before the run | run time recorded in the summaries |
+|---|---|---|---|
+| 1 | checkpoint-1 summary and OOV | about 6 min | not recorded in the summaries |
+| 2 | M1 cross-validation | about 3 min | 1.5 min |
+| 3 | M3: encode, then cross-validate | about 1 h in total | 35.0 min |
+| 4 | M2: BiLSTM cross-validation | about 1-3 h | 1.15 h |
+| 5 | selection | about 1 min | not recorded in the summaries |
+<!-- /gen -->
 
 The author ran all five blocks on 2026-10-02 without a stop; console log `logs/run_checkpoint2.txt`.
 
