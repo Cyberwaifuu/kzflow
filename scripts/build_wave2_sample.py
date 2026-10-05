@@ -4,12 +4,15 @@
 
   venv\\Scripts\\python scripts\\build_wave2_sample.py design
   venv\\Scripts\\python scripts\\build_wave2_sample.py draw
+  venv\\Scripts\\python scripts\\build_wave2_sample.py seal
 """
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
+import os
 import sys
 import zlib
 from collections import Counter, defaultdict
@@ -73,6 +76,14 @@ WAVE2_DIR: Path = PROJECT_ROOT / "data" / "annotation" / "wave2"
 SAMPLE_PATH: Path = WAVE2_DIR / "wave2_sample.parquet"
 SAMPLING_REPORT_PATH: Path = WAVE2_DIR / "wave2_sampling_report.json"
 REREVIEW_PATH: Path = WAVE2_DIR / "wave2_rereview_list.csv"
+# Слепота разметки (решение 2026-10-05): членство в каппе (и позже - в
+# проверке дрейфа) не попадает в git в читаемом виде до конца разметки. Полный ключ,
+SEALED_DIRNAME = "sealed"
+FULL_SAMPLE_NAME = "wave2_sample_full.parquet"
+FULL_REPORT_NAME = "wave2_sampling_report_full.json"
+KAPPA_SEALED_NAME = "wave2_kappa.json"
+PREREG_PATH: Path = WAVE2_DIR / "wave2_preregistration.json"
+COMMIT_SCHEME = "sha256(utf-8(nonce_hex + '\\n' + '\\n'.join(lines))); kappa lines = sorted doc_id"
 DRAW_SEED = 20261006           # выбор внутри страт (свой поток на страту)
 KAPPA_SEED = 20261007          # подвыборка каппы
 ORDER_SEED = 20261008          # порядок разметки
@@ -873,6 +884,114 @@ def draw_report(d: Design, units: pd.DataFrame, checks: list[dict], seeds: dict,
     }
 
 
+# Ключ выборки в git: только то, что нужно для воспроизводимости оценок и порядка.
+PUBLIC_SAMPLE_SCHEMA = pa.schema([
+    ("doc_id", pa.string()), ("stratum", pa.string()), ("N_h", pa.int64()), ("n_h", pa.int64()),
+    ("pi", pa.float64()), ("weight", pa.float64()), ("order", pa.int64()),
+])
+PUBLIC_KAPPA_KEYS: frozenset[str] = frozenset({"n", "selection", "spread_one_per_block", "membership"})
+
+
+def commitment(nonce: str, lines: list[str]) -> str:
+    """SHA-256 соли и строк (COMMIT_SCHEME). / Тұз бен жолдардың SHA-256."""
+    return hashlib.sha256((nonce + "\n" + "\n".join(lines)).encode("utf-8")).hexdigest()
+
+
+def public_report(full: dict, kappa_sha: str) -> dict:
+    """Отчёт для git: блок каппы - только размер, правило отбора и ссылка на хэш."""
+    out = {k: v for k, v in full.items() if k != "kappa"}
+    spread = next((c["ok"] for c in full.get("checks", []) if c["check"] == "kappa_spread_one_per_block"), None)
+    out["kappa"] = {"n": full["kappa"]["n"],
+                    "selection": "simple random sample of the wave-2 sample (KAPPA_SEED in code)",
+                    "spread_one_per_block": spread,
+                    "membership": f"sealed; SHA-256 {kappa_sha} in {PREREG_PATH.name}"}
+    return out
+
+
+def public_leaks(out_dir: Path) -> list[str]:
+    """
+    Что из закрытого видно в файлах для git: колонки ключа сверх публичных, лишние
+    поля блока каппы, membership-поля где-либо в отчёте. Пусто - утечек нет.
+    """
+    problems = []
+    key = out_dir / SAMPLE_PATH.name
+    if key.exists():
+        names = pq.read_schema(key).names
+        if names != PUBLIC_SAMPLE_SCHEMA.names:
+            problems.append(f"{key.name}: колонки {names} ≠ {PUBLIC_SAMPLE_SCHEMA.names}")
+    rep = out_dir / SAMPLING_REPORT_PATH.name
+    if rep.exists():
+        report = json.loads(rep.read_text(encoding="utf-8"))
+        extra = set(report.get("kappa", {})) - PUBLIC_KAPPA_KEYS
+        if extra:
+            problems.append(f"{rep.name}: в блоке kappa лишние поля {sorted(extra)}")
+
+        def keys(o):
+            if isinstance(o, dict):
+                for k, v in o.items():
+                    yield k
+                    yield from keys(v)
+            elif isinstance(o, list):
+                for v in o:
+                    yield from keys(v)
+        for word in sorted(set(keys(report)) & {"kappa_pi", "by_decile_of_sequence", "kappa_members", "drift"}):
+            problems.append(f"{rep.name}: есть поле «{word}»")
+    return problems
+
+
+def seal_outputs(full_key: pd.DataFrame, full_report: dict, out_dir: Path, nonce: str | None = None) -> dict:
+    """
+    Из полного ключа и отчёта: запечатанный список каппы (sealed/), ключ и отчёт для
+    git, pre-registration с SHA-256. Pre-registration пишется один раз и только
+    """
+    sealed = out_dir / SEALED_DIRNAME
+    prereg_path = out_dir / PREREG_PATH.name
+    prereg = json.loads(prereg_path.read_text(encoding="utf-8")) if prereg_path.exists() else {}
+    if "kappa" in prereg:
+        raise SystemExit(f"{prereg_path.name}: каппа уже зарегистрирована, повторно не регистрируется")
+    kappa_ids = sorted(full_key.loc[full_key["kappa"].astype(bool), "doc_id"].tolist())
+    nonce = nonce or os.urandom(32).hex()
+    sha = commitment(nonce, kappa_ids)
+    sealed.mkdir(parents=True, exist_ok=True)
+    (sealed / KAPPA_SEALED_NAME).write_text(json.dumps(
+        {"nonce": nonce, "scheme": COMMIT_SCHEME, "doc_ids": kappa_ids,
+         "kappa_pi": dict(zip(full_key.loc[full_key["kappa"].astype(bool), "doc_id"],
+                              full_key.loc[full_key["kappa"].astype(bool), "kappa_pi"]))},
+        ensure_ascii=False, indent=2, default=fa._json_default), encoding="utf-8")
+    write_parquet_checked(full_key, out_dir / SAMPLE_PATH.name, PUBLIC_SAMPLE_SCHEMA)
+    (out_dir / SAMPLING_REPORT_PATH.name).write_text(json.dumps(
+        public_report(full_report, sha), ensure_ascii=False, indent=2, default=fa._json_default), encoding="utf-8")
+    ident = full_report.get("run_identity", {})
+    prereg["kappa"] = {"sha256": sha, "n": len(kappa_ids), "scheme": COMMIT_SCHEME,
+                       "sealed_file": f"{SEALED_DIRNAME}/{KAPPA_SEALED_NAME}",
+                       "fixed_by": {"draw_commit": ident.get("git_commit"), "kappa_seed": full_report.get("seeds", {}).get("kappa")}}
+    prereg_path.write_text(json.dumps(prereg, ensure_ascii=False, indent=2), encoding="utf-8")
+    stored = json.loads((sealed / KAPPA_SEALED_NAME).read_text(encoding="utf-8"))
+    if commitment(stored["nonce"], stored["doc_ids"]) != sha:
+        raise RuntimeError("хэш запечатанного списка каппы не сходится")
+    leaks = public_leaks(out_dir)
+    if leaks:
+        raise RuntimeError(f"утечка закрытого в файлы для git: {leaks}")
+    return prereg
+
+
+def run_seal(out_dir: Path) -> int:
+    """Запечатать уже извлечённую выборку: полный ключ и отчёт - в sealed/. / Мөрлеу."""
+    sealed = out_dir / SEALED_DIRNAME
+    full_key = pd.read_parquet(sealed / FULL_SAMPLE_NAME)
+    full_report = json.loads((sealed / FULL_REPORT_NAME).read_text(encoding="utf-8"))
+    public = out_dir / SAMPLE_PATH.name
+    if public.exists():
+        old = pd.read_parquet(public)
+        cols = PUBLIC_SAMPLE_SCHEMA.names
+        if not old[cols].equals(full_key[cols]):
+            raise SystemExit(f"{public.name} не совпадает с полным ключом по публичным колонкам — не перезаписывается")
+    prereg = seal_outputs(full_key, full_report, out_dir)
+    logger.success("Запечатано: каппа {} документов, SHA-256 {}…; файлы для git без членства", prereg["kappa"]["n"],
+                   prereg["kappa"]["sha256"][:12])
+    return 0
+
+
 def run_draw(scored: Path, out_dir: Path, smoke: bool) -> int:
     """Извлечь выборку, проверить, записать ключ выборки, отчёт и список на пересмотр."""
     identity = rv.run_identity()
@@ -882,8 +1001,11 @@ def run_draw(scored: Path, out_dir: Path, smoke: bool) -> int:
         raise SystemExit("--smoke пишет только во временный каталог (--out-dir), не в data/annotation/wave2")
     if not smoke and not identity["code_clean"]:
         raise SystemExit(f"код не закоммичен: {identity['dirty_paths'] + identity['untracked_paths']}")
+    sealed = out_dir / SEALED_DIRNAME
     paths = {k: out_dir / p.name for k, p in
-             (("sample", SAMPLE_PATH), ("report", SAMPLING_REPORT_PATH), ("rereview", REREVIEW_PATH))}
+             (("sample", SAMPLE_PATH), ("report", SAMPLING_REPORT_PATH), ("rereview", REREVIEW_PATH),
+              ("prereg", PREREG_PATH))}
+    paths.update(full_sample=sealed / FULL_SAMPLE_NAME, full_report=sealed / FULL_REPORT_NAME)
     existing = [str(p) for p in paths.values() if p.exists()]
     if existing:
         raise SystemExit(f"файлы уже есть, выборка не перезаписывается: {existing}")
@@ -902,13 +1024,14 @@ def run_draw(scored: Path, out_dir: Path, smoke: bool) -> int:
             logger.error("Проверка не пройдена: {} {}", c["check"], c["detail"])
         return 1
     report = draw_report(d, units, checks, seeds, identity, smoke)
-    out_dir.mkdir(parents=True, exist_ok=True)
-    write_parquet_checked(units, paths["sample"], SAMPLE_SCHEMA)
+    sealed.mkdir(parents=True, exist_ok=True)
+    write_parquet_checked(units, paths["full_sample"], SAMPLE_SCHEMA)
     pd.DataFrame(report["rereview"]).to_csv(paths["rereview"], index=False, encoding="utf-8")
-    tmp = paths["report"].with_suffix(".tmp")
-    tmp.write_text(json.dumps(report, ensure_ascii=False, indent=2, default=fa._json_default), encoding="utf-8")
-    tmp.replace(paths["report"])
-    logger.success("Выборка {} документов → {}; проверок {} пройдено", len(units), out_dir, len(checks))
+    paths["full_report"].write_text(json.dumps(report, ensure_ascii=False, indent=2, default=fa._json_default),
+                                    encoding="utf-8")
+    seal_outputs(units, report, out_dir)
+    logger.success("Выборка {} документов → {}; проверок {} пройдено; каппа запечатана", len(units), out_dir,
+                   len(checks))
     return 0
 
 
@@ -921,6 +1044,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     w = sub.add_parser("draw", help="извлечь выборку (контрольная точка B); только чистый код, без перезаписи")
     w.add_argument("--scored", type=Path, default=SCORED_PATH)
     w.add_argument("--out-dir", type=Path, default=WAVE2_DIR)
+    s = sub.add_parser("seal", help="запечатать извлечённую выборку: полный ключ и отчёт, в sealed/")
+    s.add_argument("--out-dir", type=Path, default=WAVE2_DIR)
     w.add_argument("--smoke", action="store_true",
                    help="пробный прогон: другие seed, незакоммиченный код разрешён, только во временный --out-dir")
     return p.parse_args(argv)
@@ -939,6 +1064,8 @@ def main(argv: list[str] | None = None) -> int:
                        report["total"]["n"], report["total"]["labelling_hours"])
     elif args.command == "draw":
         return run_draw(args.scored, args.out_dir, args.smoke)
+    elif args.command == "seal":
+        return run_seal(args.out_dir)
     return 0
 
 

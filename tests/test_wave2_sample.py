@@ -398,6 +398,45 @@ def s9_write_and_refusals() -> None:
         w2.rv.run_identity = original
 
 
+def s10_seal() -> None:
+    import hashlib
+    import json as _json
+    import tempfile
+    frame, n_by, capped = synth_frame()
+    units = assemble(frame, n_by, capped)
+    full_report = {"kappa": {"n": 4, "pi_min": 0.1, "pi_max": 0.2, "by_decile_of_sequence": [1, 1, 2],
+                             "by_layer": {"mass": 4}},
+                   "checks": [{"check": "kappa_spread_one_per_block", "ok": True}],
+                   "run_identity": {"git_commit": "abc1234"}, "seeds": {"kappa": 7}}
+    tmp = Path(tempfile.mkdtemp(prefix="wave2_seal_"))
+    nonce = "ab" * 32
+    prereg = w2.seal_outputs(units, full_report, tmp, nonce=nonce)
+    key = w2.pq.read_table(tmp / w2.SAMPLE_PATH.name).to_pandas()
+    check(list(key.columns) == ["doc_id", "stratum", "N_h", "n_h", "pi", "weight", "order"] and len(key) == len(units)
+          and sorted(key["order"]) == list(range(len(units))),
+          f"ключ для git: только doc_id, stratum, N_h, n_h, pi, weight, order; {len(key)} строк; порядок — перестановка")
+    rep = _json.loads((tmp / w2.SAMPLING_REPORT_PATH.name).read_text(encoding="utf-8"))
+    check(set(rep["kappa"]) <= {"n", "selection", "spread_one_per_block", "membership"} and w2.public_leaks(tmp) == [],
+          f"отчёт для git: блок каппы {sorted(rep['kappa'])}, утечек нет")
+    ids = sorted(units.loc[units["kappa"], "doc_id"])
+    own = hashlib.sha256((nonce + "\n" + "\n".join(ids)).encode("utf-8")).hexdigest()
+    check(prereg["kappa"]["sha256"] == own and prereg["kappa"]["n"] == 4,
+          "хэш в pre-registration = свой пересчёт (соль + отсортированные doc_id)")
+    check(raises_any(w2.seal_outputs, units, full_report, tmp), "повторная регистрация каппы → отказ")
+    # Отрицательные контроли: каждая утечка или подмена видна.
+    leak = Path(tempfile.mkdtemp(prefix="wave2_leak_"))
+    w2.pq.write_table(w2.pa.Table.from_pandas(units, preserve_index=False), leak / w2.SAMPLE_PATH.name)
+    (leak / w2.SAMPLING_REPORT_PATH.name).write_text(_json.dumps(full_report), encoding="utf-8")
+    found = w2.public_leaks(leak)
+    check(any("колонки" in f for f in found) and any("лишние поля" in f for f in found)
+          and any("by_decile_of_sequence" in f for f in found),
+          f"отр. контроль: полный ключ и полный отчёт в каталоге для git → утечки видны ({len(found)})")
+    stored = _json.loads((tmp / w2.SEALED_DIRNAME / w2.KAPPA_SEALED_NAME).read_text(encoding="utf-8"))
+    swapped = sorted(stored["doc_ids"][1:] + [key["doc_id"][~key["doc_id"].isin(ids)].iloc[0]])
+    check(w2.commitment(stored["nonce"], swapped) != prereg["kappa"]["sha256"],
+          "отр. контроль: подменённый список каппы не сходится с хэшем")
+
+
 def raises_any(fn, *args) -> bool:
     try:
         fn(*args)
@@ -547,6 +586,8 @@ def main() -> None:
     s8_verify()
     print("\n[S9] запись и отказы draw")
     s9_write_and_refusals()
+    print("\n[S10] запечатывание каппы: файлы для git без членства, хэш списка")
+    s10_seal()
     d1_degenerate()
     print("\n[v5_scored] данные не из git")
     has = ud.requires("v5_scored", "tests/test_wave2_sample.py", R1_GROUPS, check)

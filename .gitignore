@@ -35,3 +35,9 @@ data/annotation/backups/
 # Артефакты моделей (веса, коэффициенты, словари): воспроизводятся обучением;
 # конфигурация и хэши - в отчёте docs/RELEVANCE_CLASSIFIER_V0_*.md.
 models/
+
+# Волна 2: запечатанные до конца разметки списки (каппа, проверка дрейфа) и ключ выборки;
+# в git только SHA-256 (data/annotation/wave2/wave2_preregistration.json).
+data/annotation/wave2/sealed/
+# Волна 2: файл разметки, его резервы и журнал событий - не в git до конца разметки.
+data/annotation/wave2/labelling/
