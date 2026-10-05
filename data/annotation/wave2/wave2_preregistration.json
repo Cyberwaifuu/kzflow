@@ -8,5 +8,16 @@
       "draw_commit": "2d6e0b098af241f45cadab3f9af56ccfecb9e603",
       "kappa_seed": 20261007
     }
+  },
+  "drift": {
+    "sha256": "c89b3f2fc5eb5b19b9809448ab0ce195af55faf0b02e20d61e0648cf4c152160",
+    "n": 20,
+    "scheme": "sha256(utf-8(nonce_hex + '\\n' + '\\n'.join(lines))); drift lines = '<gold uuid>\\t<position>' sorted by position",
+    "sealed_file": "sealed/wave2_drift.json",
+    "rule": "docs/WAVE2_DECISIONS_2026-10-05.md",
+    "seeds": {
+      "selection": 20261009,
+      "positions": 20261010
+    }
   }
 }
