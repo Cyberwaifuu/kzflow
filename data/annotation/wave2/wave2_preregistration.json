@@ -1,0 +1,12 @@
+{
+  "kappa": {
+    "sha256": "d2b11a6307dc0888b2f9a31eb722bac620be6ce700258a3988b9d5860550f986",
+    "n": 100,
+    "scheme": "sha256(utf-8(nonce_hex + '\\n' + '\\n'.join(lines))); kappa lines = sorted doc_id",
+    "sealed_file": "sealed/wave2_kappa.json",
+    "fixed_by": {
+      "draw_commit": "2d6e0b098af241f45cadab3f9af56ccfecb9e603",
+      "kappa_seed": 20261007
+    }
+  }
+}

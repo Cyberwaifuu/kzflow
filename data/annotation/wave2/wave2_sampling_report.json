@@ -1,0 +1,1151 @@
+{
+  "smoke": false,
+  "seeds": {
+    "draw": 20261006,
+    "kappa": 20261007,
+    "order": 20261008,
+    "monte_carlo": 20261005
+  },
+  "run_identity": {
+    "git_commit": "2d6e0b098af241f45cadab3f9af56ccfecb9e603",
+    "git_dirty": false,
+    "dirty_paths": [],
+    "untracked_paths": [
+      "docs/WAVE2_DECISIONS_2026-10-05.md"
+    ],
+    "code_clean": true
+  },
+  "scored": {
+    "path": "data\\filtered\\all_documents_v5_scored.parquet",
+    "commit": "ef3edacee383c9c0da22ab223981e1390bda1173",
+    "v5_sha256": "a726e96db679d48752be8e8f5d3ca2fd93b4ce1501e825e31bfa9a2111048d26",
+    "threshold_p_on_topic": 0.23866606289266912
+  },
+  "band_cuts": [
+    0.040699,
+    0.1034,
+    0.238666,
+    0.460083
+  ],
+  "counts": {
+    "v5_rows": 283093,
+    "in_training": 620,
+    "near_duplicate_pairs": 91,
+    "near_duplicate_docs": 59,
+    "frame": 282414,
+    "cs_flagged_mass_comments_v5": 467,
+    "cs_flagged_excluded": 2
+  },
+  "strata": [
+    {
+      "stratum": "blogger|*|*|*|ch@baidildinovoil",
+      "N_h": 413,
+      "n_base": 3,
+      "n_h": 3,
+      "realised": 3,
+      "pi_nominal": 0.007263922518159807,
+      "pi_min": 0.007263922518159807,
+      "pi_max": 0.007263922518159807
+    },
+    {
+      "stratum": "blogger|*|*|*|ch@financeview",
+      "N_h": 101,
+      "n_base": 3,
+      "n_h": 3,
+      "realised": 3,
+      "pi_nominal": 0.0297029702970297,
+      "pi_min": 0.0297029702970297,
+      "pi_max": 0.0297029702970297
+    },
+    {
+      "stratum": "blogger|*|above|*|short",
+      "N_h": 147,
+      "n_base": 8,
+      "n_h": 8,
+      "realised": 8,
+      "pi_nominal": 0.05442176870748299,
+      "pi_min": 0.05442176870748299,
+      "pi_max": 0.05442176870748299
+    },
+    {
+      "stratum": "blogger|*|below|*|short",
+      "N_h": 525,
+      "n_base": 8,
+      "n_h": 8,
+      "realised": 8,
+      "pi_nominal": 0.015238095238095238,
+      "pi_min": 0.015238095238095238,
+      "pi_max": 0.015238095238095238
+    },
+    {
+      "stratum": "blogger|pass|B0|kz|normal",
+      "N_h": 176,
+      "n_base": 7,
+      "n_h": 7,
+      "realised": 7,
+      "pi_nominal": 0.03977272727272727,
+      "pi_min": 0.03977272727272727,
+      "pi_max": 0.03977272727272727
+    },
+    {
+      "stratum": "blogger|pass|B0|other|normal",
+      "N_h": 686,
+      "n_base": 13,
+      "n_h": 13,
+      "realised": 13,
+      "pi_nominal": 0.018950437317784258,
+      "pi_min": 0.018950437317784258,
+      "pi_max": 0.018950437317784258
+    },
+    {
+      "stratum": "blogger|pass|B1|kz|normal",
+      "N_h": 217,
+      "n_base": 7,
+      "n_h": 7,
+      "realised": 7,
+      "pi_nominal": 0.03225806451612903,
+      "pi_min": 0.03225806451612903,
+      "pi_max": 0.03225806451612903
+    },
+    {
+      "stratum": "blogger|pass|B1|other|normal",
+      "N_h": 900,
+      "n_base": 13,
+      "n_h": 13,
+      "realised": 13,
+      "pi_nominal": 0.014444444444444444,
+      "pi_min": 0.014444444444444444,
+      "pi_max": 0.014444444444444444
+    },
+    {
+      "stratum": "blogger|pass|B2|kz|normal",
+      "N_h": 348,
+      "n_base": 9,
+      "n_h": 9,
+      "realised": 9,
+      "pi_nominal": 0.02586206896551724,
+      "pi_min": 0.02586206896551724,
+      "pi_max": 0.02586206896551724
+    },
+    {
+      "stratum": "blogger|pass|B2|other|normal",
+      "N_h": 1481,
+      "n_base": 16,
+      "n_h": 16,
+      "realised": 16,
+      "pi_nominal": 0.010803511141120865,
+      "pi_min": 0.010803511141120865,
+      "pi_max": 0.010803511141120865
+    },
+    {
+      "stratum": "blogger|pass|B3|kz|normal",
+      "N_h": 429,
+      "n_base": 9,
+      "n_h": 9,
+      "realised": 9,
+      "pi_nominal": 0.02097902097902098,
+      "pi_min": 0.02097902097902098,
+      "pi_max": 0.02097902097902098
+    },
+    {
+      "stratum": "blogger|pass|B3|other|normal",
+      "N_h": 1843,
+      "n_base": 16,
+      "n_h": 16,
+      "realised": 16,
+      "pi_nominal": 0.008681497558328812,
+      "pi_min": 0.008681497558328812,
+      "pi_max": 0.008681497558328812
+    },
+    {
+      "stratum": "blogger|pass|B4|kz|normal",
+      "N_h": 1381,
+      "n_base": 10,
+      "n_h": 10,
+      "realised": 10,
+      "pi_nominal": 0.00724112961622013,
+      "pi_min": 0.00724112961622013,
+      "pi_max": 0.00724112961622013
+    },
+    {
+      "stratum": "blogger|pass|B4|other|normal",
+      "N_h": 6492,
+      "n_base": 20,
+      "n_h": 20,
+      "realised": 20,
+      "pi_nominal": 0.0030807147258163892,
+      "pi_min": 0.0030807147258163892,
+      "pi_max": 0.0030807147258163892
+    },
+    {
+      "stratum": "blogger|pass|above|*|long",
+      "N_h": 1792,
+      "n_base": 15,
+      "n_h": 15,
+      "realised": 15,
+      "pi_nominal": 0.008370535714285714,
+      "pi_min": 0.008370535714285714,
+      "pi_max": 0.008370535714285714
+    },
+    {
+      "stratum": "blogger|pass|below|*|long",
+      "N_h": 841,
+      "n_base": 10,
+      "n_h": 10,
+      "realised": 10,
+      "pi_nominal": 0.011890606420927468,
+      "pi_min": 0.011890606420927468,
+      "pi_max": 0.011890606420927468
+    },
+    {
+      "stratum": "blogger|rej|B0|kz|normal",
+      "N_h": 1485,
+      "n_base": 9,
+      "n_h": 9,
+      "realised": 9,
+      "pi_nominal": 0.006060606060606061,
+      "pi_min": 0.006060606060606061,
+      "pi_max": 0.006060606060606061
+    },
+    {
+      "stratum": "blogger|rej|B0|other|normal",
+      "N_h": 6131,
+      "n_base": 16,
+      "n_h": 16,
+      "realised": 16,
+      "pi_nominal": 0.0026096884684390803,
+      "pi_min": 0.0026096884684390803,
+      "pi_max": 0.0026096884684390803
+    },
+    {
+      "stratum": "blogger|rej|B1|kz|normal",
+      "N_h": 921,
+      "n_base": 10,
+      "n_h": 10,
+      "realised": 10,
+      "pi_nominal": 0.010857763300760043,
+      "pi_min": 0.010857763300760043,
+      "pi_max": 0.010857763300760043
+    },
+    {
+      "stratum": "blogger|rej|B1|other|normal",
+      "N_h": 4081,
+      "n_base": 20,
+      "n_h": 20,
+      "realised": 20,
+      "pi_nominal": 0.00490075961774075,
+      "pi_min": 0.00490075961774075,
+      "pi_max": 0.00490075961774075
+    },
+    {
+      "stratum": "blogger|rej|B2|kz|normal",
+      "N_h": 859,
+      "n_base": 12,
+      "n_h": 12,
+      "realised": 12,
+      "pi_nominal": 0.013969732246798603,
+      "pi_min": 0.013969732246798603,
+      "pi_max": 0.013969732246798603
+    },
+    {
+      "stratum": "blogger|rej|B2|other|normal",
+      "N_h": 4167,
+      "n_base": 23,
+      "n_h": 23,
+      "realised": 23,
+      "pi_nominal": 0.005519558435325174,
+      "pi_min": 0.005519558435325174,
+      "pi_max": 0.005519558435325174
+    },
+    {
+      "stratum": "blogger|rej|B3|kz|normal",
+      "N_h": 619,
+      "n_base": 12,
+      "n_h": 12,
+      "realised": 12,
+      "pi_nominal": 0.01938610662358643,
+      "pi_min": 0.01938610662358643,
+      "pi_max": 0.01938610662358643
+    },
+    {
+      "stratum": "blogger|rej|B3|other|normal",
+      "N_h": 3098,
+      "n_base": 23,
+      "n_h": 23,
+      "realised": 23,
+      "pi_nominal": 0.007424144609425436,
+      "pi_min": 0.007424144609425436,
+      "pi_max": 0.007424144609425436
+    },
+    {
+      "stratum": "blogger|rej|B4|kz|normal",
+      "N_h": 695,
+      "n_base": 12,
+      "n_h": 12,
+      "realised": 12,
+      "pi_nominal": 0.017266187050359712,
+      "pi_min": 0.017266187050359712,
+      "pi_max": 0.017266187050359712
+    },
+    {
+      "stratum": "blogger|rej|B4|other|normal",
+      "N_h": 3264,
+      "n_base": 23,
+      "n_h": 23,
+      "realised": 23,
+      "pi_nominal": 0.0070465686274509805,
+      "pi_min": 0.0070465686274509805,
+      "pi_max": 0.0070465686274509805
+    },
+    {
+      "stratum": "blogger|rej|above|*|long",
+      "N_h": 402,
+      "n_base": 10,
+      "n_h": 10,
+      "realised": 10,
+      "pi_nominal": 0.024875621890547265,
+      "pi_min": 0.024875621890547265,
+      "pi_max": 0.024875621890547265
+    },
+    {
+      "stratum": "blogger|rej|below|*|long",
+      "N_h": 670,
+      "n_base": 10,
+      "n_h": 10,
+      "realised": 10,
+      "pi_nominal": 0.014925373134328358,
+      "pi_min": 0.014925373134328358,
+      "pi_max": 0.014925373134328358
+    },
+    {
+      "stratum": "government|*|above|*|short",
+      "N_h": 136,
+      "n_base": 8,
+      "n_h": 8,
+      "realised": 8,
+      "pi_nominal": 0.058823529411764705,
+      "pi_min": 0.058823529411764705,
+      "pi_max": 0.058823529411764705
+    },
+    {
+      "stratum": "government|*|below|*|short",
+      "N_h": 415,
+      "n_base": 8,
+      "n_h": 8,
+      "realised": 8,
+      "pi_nominal": 0.01927710843373494,
+      "pi_min": 0.01927710843373494,
+      "pi_max": 0.01927710843373494
+    },
+    {
+      "stratum": "government|pass|B0|kz|normal",
+      "N_h": 337,
+      "n_base": 11,
+      "n_h": 11,
+      "realised": 11,
+      "pi_nominal": 0.032640949554896145,
+      "pi_min": 0.032640949554896145,
+      "pi_max": 0.032640949554896145
+    },
+    {
+      "stratum": "government|pass|B0|other|normal",
+      "N_h": 129,
+      "n_base": 4,
+      "n_h": 4,
+      "realised": 4,
+      "pi_nominal": 0.031007751937984496,
+      "pi_min": 0.031007751937984496,
+      "pi_max": 0.031007751937984496
+    },
+    {
+      "stratum": "government|pass|B1|kz|normal",
+      "N_h": 375,
+      "n_base": 11,
+      "n_h": 11,
+      "realised": 11,
+      "pi_nominal": 0.029333333333333333,
+      "pi_min": 0.029333333333333333,
+      "pi_max": 0.029333333333333333
+    },
+    {
+      "stratum": "government|pass|B1|other|normal",
+      "N_h": 152,
+      "n_base": 4,
+      "n_h": 4,
+      "realised": 4,
+      "pi_nominal": 0.02631578947368421,
+      "pi_min": 0.02631578947368421,
+      "pi_max": 0.02631578947368421
+    },
+    {
+      "stratum": "government|pass|B2|kz|normal",
+      "N_h": 558,
+      "n_base": 14,
+      "n_h": 14,
+      "realised": 14,
+      "pi_nominal": 0.025089605734767026,
+      "pi_min": 0.025089605734767026,
+      "pi_max": 0.025089605734767026
+    },
+    {
+      "stratum": "government|pass|B2|other|normal",
+      "N_h": 230,
+      "n_base": 6,
+      "n_h": 6,
+      "realised": 6,
+      "pi_nominal": 0.02608695652173913,
+      "pi_min": 0.02608695652173913,
+      "pi_max": 0.02608695652173913
+    },
+    {
+      "stratum": "government|pass|B3|kz|normal",
+      "N_h": 651,
+      "n_base": 14,
+      "n_h": 14,
+      "realised": 14,
+      "pi_nominal": 0.021505376344086023,
+      "pi_min": 0.021505376344086023,
+      "pi_max": 0.021505376344086023
+    },
+    {
+      "stratum": "government|pass|B3|other|normal",
+      "N_h": 309,
+      "n_base": 6,
+      "n_h": 6,
+      "realised": 6,
+      "pi_nominal": 0.019417475728155338,
+      "pi_min": 0.019417475728155338,
+      "pi_max": 0.019417475728155338
+    },
+    {
+      "stratum": "government|pass|B4|kz|normal",
+      "N_h": 1892,
+      "n_base": 18,
+      "n_h": 18,
+      "realised": 18,
+      "pi_nominal": 0.009513742071881607,
+      "pi_min": 0.009513742071881607,
+      "pi_max": 0.009513742071881607
+    },
+    {
+      "stratum": "government|pass|B4|other|normal",
+      "N_h": 1226,
+      "n_base": 12,
+      "n_h": 12,
+      "realised": 12,
+      "pi_nominal": 0.009787928221859706,
+      "pi_min": 0.009787928221859706,
+      "pi_max": 0.009787928221859706
+    },
+    {
+      "stratum": "government|pass|above|*|long",
+      "N_h": 933,
+      "n_base": 12,
+      "n_h": 12,
+      "realised": 12,
+      "pi_nominal": 0.012861736334405145,
+      "pi_min": 0.012861736334405145,
+      "pi_max": 0.012861736334405145
+    },
+    {
+      "stratum": "government|pass|below|*|long",
+      "N_h": 76,
+      "n_base": 8,
+      "n_h": 8,
+      "realised": 8,
+      "pi_nominal": 0.10526315789473684,
+      "pi_min": 0.10526315789473684,
+      "pi_max": 0.10526315789473684
+    },
+    {
+      "stratum": "government|rej|B0|kz|normal",
+      "N_h": 4494,
+      "n_base": 15,
+      "n_h": 15,
+      "realised": 15,
+      "pi_nominal": 0.0033377837116154874,
+      "pi_min": 0.0033377837116154874,
+      "pi_max": 0.0033377837116154874
+    },
+    {
+      "stratum": "government|rej|B0|other|normal",
+      "N_h": 3023,
+      "n_base": 10,
+      "n_h": 10,
+      "realised": 10,
+      "pi_nominal": 0.0033079722130334105,
+      "pi_min": 0.0033079722130334105,
+      "pi_max": 0.0033079722130334105
+    },
+    {
+      "stratum": "government|rej|B1|kz|normal",
+      "N_h": 2215,
+      "n_base": 17,
+      "n_h": 17,
+      "realised": 17,
+      "pi_nominal": 0.007674943566591422,
+      "pi_min": 0.007674943566591422,
+      "pi_max": 0.007674943566591422
+    },
+    {
+      "stratum": "government|rej|B1|other|normal",
+      "N_h": 1684,
+      "n_base": 13,
+      "n_h": 13,
+      "realised": 13,
+      "pi_nominal": 0.007719714964370546,
+      "pi_min": 0.007719714964370546,
+      "pi_max": 0.007719714964370546
+    },
+    {
+      "stratum": "government|rej|B2|kz|normal",
+      "N_h": 2012,
+      "n_base": 21,
+      "n_h": 21,
+      "realised": 21,
+      "pi_nominal": 0.010437375745526839,
+      "pi_min": 0.010437375745526839,
+      "pi_max": 0.010437375745526839
+    },
+    {
+      "stratum": "government|rej|B2|other|normal",
+      "N_h": 1391,
+      "n_base": 14,
+      "n_h": 14,
+      "realised": 14,
+      "pi_nominal": 0.010064701653486701,
+      "pi_min": 0.010064701653486701,
+      "pi_max": 0.010064701653486701
+    },
+    {
+      "stratum": "government|rej|B3|kz|normal",
+      "N_h": 1357,
+      "n_base": 18,
+      "n_h": 18,
+      "realised": 18,
+      "pi_nominal": 0.013264554163596167,
+      "pi_min": 0.013264554163596167,
+      "pi_max": 0.013264554163596167
+    },
+    {
+      "stratum": "government|rej|B3|other|normal",
+      "N_h": 852,
+      "n_base": 12,
+      "n_h": 12,
+      "realised": 12,
+      "pi_nominal": 0.014084507042253521,
+      "pi_min": 0.014084507042253521,
+      "pi_max": 0.014084507042253521
+    },
+    {
+      "stratum": "government|rej|B4|kz|normal",
+      "N_h": 1220,
+      "n_base": 17,
+      "n_h": 17,
+      "realised": 17,
+      "pi_nominal": 0.013934426229508197,
+      "pi_min": 0.013934426229508197,
+      "pi_max": 0.013934426229508197
+    },
+    {
+      "stratum": "government|rej|B4|other|normal",
+      "N_h": 874,
+      "n_base": 13,
+      "n_h": 13,
+      "realised": 13,
+      "pi_nominal": 0.014874141876430207,
+      "pi_min": 0.014874141876430207,
+      "pi_max": 0.014874141876430207
+    },
+    {
+      "stratum": "government|rej|above|*|long",
+      "N_h": 182,
+      "n_base": 8,
+      "n_h": 8,
+      "realised": 8,
+      "pi_nominal": 0.04395604395604396,
+      "pi_min": 0.04395604395604396,
+      "pi_max": 0.04395604395604396
+    },
+    {
+      "stratum": "government|rej|below|*|long",
+      "N_h": 127,
+      "n_base": 8,
+      "n_h": 8,
+      "realised": 8,
+      "pi_nominal": 0.06299212598425197,
+      "pi_min": 0.06299212598425197,
+      "pi_max": 0.06299212598425197
+    },
+    {
+      "stratum": "mass|*|*|*|cs_detector",
+      "N_h": 1576,
+      "n_base": 40,
+      "n_h": 40,
+      "realised": 40,
+      "pi_nominal": 0.025380710659898477,
+      "pi_min": 0.025380710659898477,
+      "pi_max": 0.025380710659898477
+    },
+    {
+      "stratum": "mass|*|*|*|cs_scan",
+      "N_h": 465,
+      "n_base": 60,
+      "n_h": 60,
+      "realised": 60,
+      "pi_nominal": 0.12903225806451613,
+      "pi_min": 0.026664666666655408,
+      "pi_max": 0.16069272300472867
+    },
+    {
+      "stratum": "mass|*|*|*|long",
+      "N_h": 137,
+      "n_base": 8,
+      "n_h": 8,
+      "realised": 8,
+      "pi_nominal": 0.058394160583941604,
+      "pi_min": 0.058394160583941604,
+      "pi_max": 0.058394160583941604
+    },
+    {
+      "stratum": "mass|pass|B0|kz|normal",
+      "N_h": 394,
+      "n_base": 12,
+      "n_h": 12,
+      "realised": 12,
+      "pi_nominal": 0.030456852791878174,
+      "pi_min": 0.030456852791878174,
+      "pi_max": 0.030456852791878174
+    },
+    {
+      "stratum": "mass|pass|B0|kz|short",
+      "N_h": 1631,
+      "n_base": 9,
+      "n_h": 9,
+      "realised": 9,
+      "pi_nominal": 0.005518087063151441,
+      "pi_min": 0.005518087063151441,
+      "pi_max": 0.005518087063151441
+    },
+    {
+      "stratum": "mass|pass|B0|other|normal",
+      "N_h": 10050,
+      "n_base": 23,
+      "n_h": 23,
+      "realised": 23,
+      "pi_nominal": 0.0022885572139303484,
+      "pi_min": 0.0022885572139303484,
+      "pi_max": 0.0022885572139303484
+    },
+    {
+      "stratum": "mass|pass|B0|other|short",
+      "N_h": 11801,
+      "n_base": 16,
+      "n_h": 16,
+      "realised": 16,
+      "pi_nominal": 0.0013558173036183373,
+      "pi_min": 0.0013558173036183373,
+      "pi_max": 0.0013558173036183373
+    },
+    {
+      "stratum": "mass|pass|B1-2|kz|short",
+      "N_h": 1917,
+      "n_base": 10,
+      "n_h": 10,
+      "realised": 10,
+      "pi_nominal": 0.005216484089723527,
+      "pi_min": 0.005216484089723527,
+      "pi_max": 0.005216484089723527
+    },
+    {
+      "stratum": "mass|pass|B1-2|other|short",
+      "N_h": 7164,
+      "n_base": 20,
+      "n_h": 20,
+      "realised": 20,
+      "pi_nominal": 0.0027917364600781687,
+      "pi_min": 0.0027917364600781687,
+      "pi_max": 0.0027917364600781687
+    },
+    {
+      "stratum": "mass|pass|B1|kz|normal",
+      "N_h": 423,
+      "n_base": 12,
+      "n_h": 12,
+      "realised": 12,
+      "pi_nominal": 0.028368794326241134,
+      "pi_min": 0.028368794326241134,
+      "pi_max": 0.028368794326241134
+    },
+    {
+      "stratum": "mass|pass|B1|other|normal",
+      "N_h": 5275,
+      "n_base": 23,
+      "n_h": 23,
+      "realised": 23,
+      "pi_nominal": 0.004360189573459716,
+      "pi_min": 0.004360189573459716,
+      "pi_max": 0.004360189573459716
+    },
+    {
+      "stratum": "mass|pass|B2|kz|normal",
+      "N_h": 538,
+      "n_base": 17,
+      "n_h": 17,
+      "realised": 17,
+      "pi_nominal": 0.031598513011152414,
+      "pi_min": 0.031598513011152414,
+      "pi_max": 0.031598513011152414
+    },
+    {
+      "stratum": "mass|pass|B2|other|normal",
+      "N_h": 5211,
+      "n_base": 33,
+      "n_h": 33,
+      "realised": 33,
+      "pi_nominal": 0.0063327576280944155,
+      "pi_min": 0.0063327576280944155,
+      "pi_max": 0.0063327576280944155
+    },
+    {
+      "stratum": "mass|pass|B3|kz|normal",
+      "N_h": 481,
+      "n_base": 14,
+      "n_h": 14,
+      "realised": 14,
+      "pi_nominal": 0.029106029106029108,
+      "pi_min": 0.029106029106029108,
+      "pi_max": 0.029106029106029108
+    },
+    {
+      "stratum": "mass|pass|B3|other|normal",
+      "N_h": 4225,
+      "n_base": 26,
+      "n_h": 26,
+      "realised": 26,
+      "pi_nominal": 0.006153846153846154,
+      "pi_min": 0.006153846153846154,
+      "pi_max": 0.006153846153846154
+    },
+    {
+      "stratum": "mass|pass|B4|kz|normal",
+      "N_h": 1037,
+      "n_base": 12,
+      "n_h": 12,
+      "realised": 12,
+      "pi_nominal": 0.011571841851494697,
+      "pi_min": 0.011571841851494697,
+      "pi_max": 0.011571841851494697
+    },
+    {
+      "stratum": "mass|pass|B4|other|normal",
+      "N_h": 6713,
+      "n_base": 23,
+      "n_h": 23,
+      "realised": 23,
+      "pi_nominal": 0.0034261879934455535,
+      "pi_min": 0.0034261879934455535,
+      "pi_max": 0.0034261879934455535
+    },
+    {
+      "stratum": "mass|pass|above|kz|short",
+      "N_h": 1279,
+      "n_base": 7,
+      "n_h": 7,
+      "realised": 7,
+      "pi_nominal": 0.00547302580140735,
+      "pi_min": 0.00547302580140735,
+      "pi_max": 0.00547302580140735
+    },
+    {
+      "stratum": "mass|pass|above|other|short",
+      "N_h": 4552,
+      "n_base": 13,
+      "n_h": 13,
+      "realised": 13,
+      "pi_nominal": 0.0028558875219683658,
+      "pi_min": 0.0028558875219683658,
+      "pi_max": 0.0028558875219683658
+    },
+    {
+      "stratum": "mass|rej|B0|kz|normal",
+      "N_h": 1346,
+      "n_base": 17,
+      "n_h": 18,
+      "realised": 18,
+      "pi_nominal": 0.01337295690936107,
+      "pi_min": 0.01337295690936107,
+      "pi_max": 0.01337295690936107
+    },
+    {
+      "stratum": "mass|rej|B0|kz|short",
+      "N_h": 8518,
+      "n_base": 14,
+      "n_h": 21,
+      "realised": 21,
+      "pi_nominal": 0.0024653674571495656,
+      "pi_min": 0.0024653674571495656,
+      "pi_max": 0.0024653674571495656
+    },
+    {
+      "stratum": "mass|rej|B0|other|normal",
+      "N_h": 40093,
+      "n_base": 33,
+      "n_h": 67,
+      "realised": 67,
+      "pi_nominal": 0.0016711146584191753,
+      "pi_min": 0.0016711146584191753,
+      "pi_max": 0.0016711146584191753
+    },
+    {
+      "stratum": "mass|rej|B0|other|short",
+      "N_h": 46825,
+      "n_base": 26,
+      "n_h": 66,
+      "realised": 66,
+      "pi_nominal": 0.001409503470368393,
+      "pi_min": 0.001409503470368393,
+      "pi_max": 0.001409503470368393
+    },
+    {
+      "stratum": "mass|rej|B1-2|kz|short",
+      "N_h": 4455,
+      "n_base": 10,
+      "n_h": 18,
+      "realised": 18,
+      "pi_nominal": 0.00404040404040404,
+      "pi_min": 0.00404040404040404,
+      "pi_max": 0.00404040404040404
+    },
+    {
+      "stratum": "mass|rej|B1-2|other|short",
+      "N_h": 15134,
+      "n_base": 20,
+      "n_h": 47,
+      "realised": 47,
+      "pi_nominal": 0.003105590062111801,
+      "pi_min": 0.003105590062111801,
+      "pi_max": 0.003105590062111801
+    },
+    {
+      "stratum": "mass|rej|B1|kz|normal",
+      "N_h": 1010,
+      "n_base": 12,
+      "n_h": 14,
+      "realised": 14,
+      "pi_nominal": 0.013861386138613862,
+      "pi_min": 0.013861386138613862,
+      "pi_max": 0.013861386138613862
+    },
+    {
+      "stratum": "mass|rej|B1|other|normal",
+      "N_h": 10511,
+      "n_base": 23,
+      "n_h": 41,
+      "realised": 41,
+      "pi_nominal": 0.0039006754828275142,
+      "pi_min": 0.0039006754828275142,
+      "pi_max": 0.0039006754828275142
+    },
+    {
+      "stratum": "mass|rej|B2|kz|normal",
+      "N_h": 870,
+      "n_base": 15,
+      "n_h": 16,
+      "realised": 16,
+      "pi_nominal": 0.01839080459770115,
+      "pi_min": 0.01839080459770115,
+      "pi_max": 0.01839080459770115
+    },
+    {
+      "stratum": "mass|rej|B2|other|normal",
+      "N_h": 6658,
+      "n_base": 30,
+      "n_h": 42,
+      "realised": 42,
+      "pi_nominal": 0.0063082006608591165,
+      "pi_min": 0.0063082006608591165,
+      "pi_max": 0.0063082006608591165
+    },
+    {
+      "stratum": "mass|rej|B3|kz|normal",
+      "N_h": 494,
+      "n_base": 15,
+      "n_h": 15,
+      "realised": 15,
+      "pi_nominal": 0.030364372469635626,
+      "pi_min": 0.030364372469635626,
+      "pi_max": 0.030364372469635626
+    },
+    {
+      "stratum": "mass|rej|B3|other|normal",
+      "N_h": 3399,
+      "n_base": 30,
+      "n_h": 30,
+      "realised": 30,
+      "pi_nominal": 0.0088261253309797,
+      "pi_min": 0.0088261253309797,
+      "pi_max": 0.0088261253309797
+    },
+    {
+      "stratum": "mass|rej|B4|kz|normal",
+      "N_h": 406,
+      "n_base": 12,
+      "n_h": 12,
+      "realised": 12,
+      "pi_nominal": 0.029556650246305417,
+      "pi_min": 0.029556650246305417,
+      "pi_max": 0.029556650246305417
+    },
+    {
+      "stratum": "mass|rej|B4|other|normal",
+      "N_h": 2035,
+      "n_base": 23,
+      "n_h": 23,
+      "realised": 23,
+      "pi_nominal": 0.011302211302211302,
+      "pi_min": 0.011302211302211302,
+      "pi_max": 0.011302211302211302
+    },
+    {
+      "stratum": "mass|rej|above|kz|short",
+      "N_h": 1308,
+      "n_base": 9,
+      "n_h": 9,
+      "realised": 9,
+      "pi_nominal": 0.006880733944954129,
+      "pi_min": 0.006880733944954129,
+      "pi_max": 0.006880733944954129
+    },
+    {
+      "stratum": "mass|rej|above|other|short",
+      "N_h": 3469,
+      "n_base": 16,
+      "n_h": 16,
+      "realised": 16,
+      "pi_nominal": 0.004612280196021909,
+      "pi_min": 0.004612280196021909,
+      "pi_max": 0.004612280196021909
+    }
+  ],
+  "pi": {
+    "frame_min": 0.0013558173036183373,
+    "frame_max": 0.16069272300472867,
+    "sample_min": 0.0013558173036183373,
+    "sample_max": 0.16069272300472867
+  },
+  "capped": {
+    "mass|*|*|*|cs_detector": {
+      "capped": false,
+      "n_h": 40,
+      "N_h": 1576,
+      "top1_docs": 70,
+      "top1_share": 0.0444,
+      "n_h_x_top1_share": 1.78,
+      "rule": "n_h × top1 share ≥ 2",
+      "by_rule": false,
+      "realised_top_account_docs": 3
+    },
+    "mass|*|*|*|cs_scan": {
+      "capped": true,
+      "n_h": 60,
+      "N_h": 465,
+      "top1_docs": 75,
+      "top1_share": 0.1613,
+      "n_h_x_top1_share": 9.68,
+      "rule": "n_h × top1 share ≥ 2",
+      "by_rule": true,
+      "realised_top_account_docs": 2
+    }
+  },
+  "monte_carlo": {
+    "mass|*|*|*|cs_scan": {
+      "runs": 20000,
+      "seed": 20261005,
+      "pi_min": 0.026664666666655408,
+      "pi_max": 0.16069272300472867,
+      "se_max": 0.0006828626788152948
+    }
+  },
+  "rereview": [
+    {
+      "doc_id_v3": "tgcomment_@atamekenbusiness_qaz:298749",
+      "gold_doc_id": "7a128709-1e88-4b20-bc7f-88396523078b",
+      "reason": "QR payments across banks; possibly mislabelled off_topic"
+    },
+    {
+      "doc_id_v3": "tgcomment_@tengenomika:26574",
+      "gold_doc_id": "3d4b9a7e-1211-4fd7-8fd1-cf4944c83eed",
+      "reason": "evaluation of state programmes by the Accounts Committee; possibly mislabelled off_topic"
+    }
+  ],
+  "sanity": {
+    "rows": 1482,
+    "by_layer": {
+      "mass": 833,
+      "blogger": 347,
+      "government": 302
+    },
+    "by_layer_language": {
+      "blogger|kz": 105,
+      "blogger|mixed": 1,
+      "blogger|ru": 241,
+      "government|kz": 172,
+      "government|mixed": 2,
+      "government|other": 10,
+      "government|parallel": 33,
+      "government|ru": 85,
+      "mass|kz": 269,
+      "mass|mixed": 40,
+      "mass|other": 1,
+      "mass|ru": 523
+    },
+    "by_layer_keyword_pass_band": {
+      "blogger|False|B0": 33,
+      "blogger|False|B1": 38,
+      "blogger|False|B2": 39,
+      "blogger|False|B3": 44,
+      "blogger|False|B4": 47,
+      "blogger|True|B0": 23,
+      "blogger|True|B1": 22,
+      "blogger|True|B2": 30,
+      "blogger|True|B3": 29,
+      "blogger|True|B4": 42,
+      "government|False|B0": 33,
+      "government|False|B1": 34,
+      "government|False|B2": 39,
+      "government|False|B3": 32,
+      "government|False|B4": 43,
+      "government|True|B0": 16,
+      "government|True|B1": 17,
+      "government|True|B2": 25,
+      "government|True|B3": 20,
+      "government|True|B4": 43,
+      "mass|False|B0": 210,
+      "mass|False|B1": 106,
+      "mass|False|B2": 104,
+      "mass|False|B3": 70,
+      "mass|False|B4": 47,
+      "mass|True|B0": 70,
+      "mass|True|B1": 61,
+      "mass|True|B2": 63,
+      "mass|True|B3": 51,
+      "mass|True|B4": 51
+    },
+    "by_length": {
+      "normal": 1060,
+      "short": 331,
+      "long": 91
+    },
+    "nulls": {
+      "doc_id": 0,
+      "pi": 0,
+      "language": 0,
+      "word_count": 0
+    }
+  },
+  "september_channels_realised": {
+    "@Zanamiviehali": 69,
+    "@baidildinovoil": 3,
+    "@bessimptomno": 53,
+    "@financeview": 4,
+    "@orda_kz": 40,
+    "@qarzhylyq_sauat": 18,
+    "@ulysmedia": 70,
+    "@ulysmediatg": 49
+  },
+  "government_kz_by_channel_realised": {
+    "@qazaqstantv": 75,
+    "@tv24kz_kaz": 57,
+    "@aqorda_resmi": 23,
+    "@KZgovernment": 13,
+    "@tv24kz_rus": 2,
+    "@nationalbankkz": 1,
+    "@samrukkazynaofficial": 1
+  },
+  "checks": [
+    {
+      "check": "rows",
+      "ok": true,
+      "detail": {
+        "rows": 1482,
+        "planned": 1482
+      }
+    },
+    {
+      "check": "doc_id_unique",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "in_frame",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "labelled_and_near_duplicates_excluded",
+      "ok": true,
+      "detail": {
+        "excluded_ids": 679
+      }
+    },
+    {
+      "check": "n_h_per_stratum",
+      "ok": true,
+      "detail": {}
+    },
+    {
+      "check": "frame_pi_positive",
+      "ok": true,
+      "detail": {
+        "min": 0.0013558173036183373,
+        "max": 0.16069272300472867
+      }
+    },
+    {
+      "check": "sample_pi_from_frame",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "cap:mass|*|*|*|cs_scan",
+      "ok": true,
+      "detail": {
+        "max_docs_one_account": 2
+      }
+    },
+    {
+      "check": "kappa_size",
+      "ok": true,
+      "detail": {
+        "kappa": 100
+      }
+    },
+    {
+      "check": "kappa_pi",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "rereview_not_in_sample",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "order_is_permutation",
+      "ok": true,
+      "detail": null
+    },
+    {
+      "check": "kappa_spread_one_per_block",
+      "ok": true,
+      "detail": null
+    }
+  ],
+  "kappa": {
+    "n": 100,
+    "selection": "simple random sample of the wave-2 sample (KAPPA_SEED in code)",
+    "spread_one_per_block": true,
+    "membership": "sealed; SHA-256 d2b11a6307dc0888b2f9a31eb722bac620be6ce700258a3988b9d5860550f986 in wave2_preregistration.json"
+  }
+}
