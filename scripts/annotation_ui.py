@@ -74,6 +74,34 @@ except Exception:  # noqa: BLE001 - любой сбой импорта = про�
 # Подписи кнопок тональности (используются и для hot-keys по тексту кнопки).
 SENT_LABELS = {1: "⊕ Позитив (+1)", 0: "○ Нейтрал (0)", -1: "⊖ Негатив (−1)"}
 SAVE_LABEL = "Сохранить и далее →"
+CONF_LABELS = {1: "1 — low", 2: "2 — med", 3: "3 — high"}
+
+# Слепой режим (волна 2)
+# Файл разметки волны 2 (scripts/wave2_labelling.py): doc_id - нейтральный id позиции,
+# источника в файле нет. Толқын 2 белгілеу файлы: дереккөз жоқ.
+BLIND_REQUIRED_COLS: list[str] = ["doc_id", "text", "date", "word_count", "is_comment",
+                                  *H.LABEL_COLS, *H.WAVE2_LABEL_COLS]
+CS_LABELS = {"yes": "Да — есть code-switching", "no": "Нет code-switching"}
+
+
+def is_blind_frame(df) -> bool:
+    """Файл разметки волны 2: нет канала, есть все поля слепого режима."""
+    return "channel_or_portal" not in df.columns and all(c in df.columns for c in BLIND_REQUIRED_COLS)
+
+
+def events_path(input_path: Path) -> Path:
+    """Журнал событий рядом с файлом разметки. / Оқиғалар журналы."""
+    return input_path.with_name(input_path.stem + ".events.jsonl")
+
+
+def log_event(event: str, **data) -> None:
+    """Событие слепой сессии в журнал (время - для оценки времени на поле). / Оқиға."""
+    if not st.session_state.get("blind"):
+        return
+    item = str(st.session_state.df.iloc[current_abs_pos()]["doc_id"])
+    rec = {"t": round(time.time(), 3), "item": item, "event": event, **data}
+    with open(events_path(st.session_state.input_path), "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
 
 def display_path(path: Path) -> str:
@@ -179,9 +207,13 @@ def init_session(input_path: Path, order_file: Optional[Path] = None) -> None:
     except Exception as exc:  # noqa: BLE001 - показать словами, а не трассировкой
         st.error(f"Не удалось прочитать `{input_path}`: {type(exc).__name__}: {exc}")
         st.stop()
+    blind = is_blind_frame(df)
     missing = [c for c in REQUIRED_COLS if c not in df.columns]
-    if missing:
+    if missing and not blind:
         st.error(f"`{input_path.name}` — не выборка для разметки: нет колонок {missing}.")
+        st.stop()
+    if blind and order_file is not None:
+        st.error("Слепой файл волны 2 размечается в своём порядке — режим списка к нему не применяется.")
         st.stop()
     list_order, list_meta = None, {}
     if order_file is not None:
@@ -193,6 +225,7 @@ def init_session(input_path: Path, order_file: Optional[Path] = None) -> None:
     st.session_state.input_path = input_path
     st.session_state.order_file = order_file
     st.session_state.df = df
+    st.session_state.blind = blind
     st.session_state.list_mode = list_order is not None
     st.session_state.list_meta = list_meta
     if list_order is not None:
@@ -230,11 +263,12 @@ def current_abs_pos() -> int:
 
 # Загрузка значений строки в «модель» виджетов
 MODEL_KEYS: tuple[str, ...] = ("w_sentiment", "w_topics", "w_confidence", "w_notes",
-                               "w_actor_ok", "w_actor_fix")
+                               "w_actor_ok", "w_actor_fix", "w_cs")
 
 
 def model_from_row(row) -> dict:
     """Значения формы, соответствующие сохранённым меткам документа."""
+    cs = row.get("label_codeswitching") if hasattr(row, "get") else None
     model = {
         "w_sentiment": H.to_int_or_none(row["label_sentiment"]),
         "w_topics": H.parse_topics(row["label_topic"]),
@@ -242,9 +276,10 @@ def model_from_row(row) -> dict:
         "w_notes": "" if H.is_missing(row["notes"]) else str(row["notes"]),
         "w_actor_ok": None,
         "w_actor_fix": None,
+        "w_cs": None if H.is_missing(cs) else str(cs),
     }
     confirmed = row["label_actor_confirmed"]
-    if not H.is_missing(confirmed):
+    if "actor_type" in row.index and not H.is_missing(confirmed):
         confirmed = str(confirmed)
         if confirmed == H.normalize_assigned_actor(row["actor_type"]):
             model["w_actor_ok"] = "Да"
@@ -277,6 +312,12 @@ def form_differs_from_row(row) -> bool:
 def _set_choice(state_key: str, value) -> None:
     """on_click-колбэк одиночного выбора. Колбэк выполняется до тела скрипта,"""
     st.session_state[state_key] = value
+    log_event("set", field=state_key, value=value)
+
+
+def _topics_changed() -> None:
+    """on_change мульти-выбора тем - только запись в журнал слепой сессии."""
+    log_event("set", field="w_topics", value=list(st.session_state.get("w_topics") or []))
 
 
 # Навигация / Навигация
@@ -288,7 +329,15 @@ def advance() -> None:
 
 def go_back() -> None:
     if st.session_state.ptr > 0:
+        log_event("back")
         st.session_state.ptr -= 1
+
+
+def current_is_comment() -> bool:
+    """Слепой режим: текущий документ - комментарий (поле code-switching)."""
+    if not st.session_state.get("blind"):
+        return False
+    return bool(st.session_state.df.iloc[current_abs_pos()]["is_comment"])
 
 
 def validate() -> list[str]:
@@ -301,10 +350,15 @@ def validate() -> list[str]:
         problems.append("выберите хотя бы одну ТЕМУ")
     if st.session_state.w_confidence is None:
         problems.append("выберите УВЕРЕННОСТЬ (1 / 2 / 3)")
-    if st.session_state.w_actor_ok is None:
-        problems.append("ответьте, верен ли ACTOR-TYPE")
-    if st.session_state.w_actor_ok == "Нет" and not st.session_state.w_actor_fix:
-        problems.append("укажите правильный actor (gov / blogger / mass)")
+    if st.session_state.get("blind"):
+        # Слепой режим: actor-type не спрашивается (слой - из метаданных).
+        if current_is_comment() and st.session_state.get("w_cs") is None:
+            problems.append("ответьте, есть ли CODE-SWITCHING (да / нет)")
+    else:
+        if st.session_state.w_actor_ok is None:
+            problems.append("ответьте, верен ли ACTOR-TYPE")
+        if st.session_state.w_actor_ok == "Нет" and not st.session_state.w_actor_fix:
+            problems.append("укажите правильный actor (gov / blogger / mass)")
     # off_topic - не экономика: единственная тема и тональность Нейтрал(0),
     # чтобы downstream исключал её по теме, а живая статистика тона не плыла.
     if "off_topic" in topics:
@@ -358,19 +412,22 @@ def save_and_next() -> None:
     abs_pos = current_abs_pos()
     df = st.session_state.df
     row = df.iloc[abs_pos]
-
-    assigned_confirm = H.normalize_assigned_actor(row["actor_type"])
-    if st.session_state.w_actor_ok == "Да":
-        confirmed = assigned_confirm
-    else:
-        confirmed = st.session_state.w_actor_fix
+    blind = bool(st.session_state.get("blind"))
 
     notes = (st.session_state.w_notes or "").strip()
-    # Конфликт-обнаружение: разметчик сменил actor -> автопометка в notes.
-    if confirmed != assigned_confirm:
-        tag = f"[actor изменён: {row['actor_type']}→{confirmed}]"
-        if tag not in notes:
-            notes = (notes + " " + tag).strip()
+    if blind:
+        confirmed = None                      # слепой режим: actor-type не спрашивается
+    else:
+        assigned_confirm = H.normalize_assigned_actor(row["actor_type"])
+        if st.session_state.w_actor_ok == "Да":
+            confirmed = assigned_confirm
+        else:
+            confirmed = st.session_state.w_actor_fix
+        # Конфликт-обнаружение: разметчик сменил actor -> автопометка в notes.
+        if confirmed != assigned_confirm:
+            tag = f"[actor изменён: {row['actor_type']}→{confirmed}]"
+            if tag not in notes:
+                notes = (notes + " " + tag).strip()
 
     ensure_backup()
     now_iso = datetime.now().isoformat(timespec="seconds")
@@ -381,11 +438,14 @@ def save_and_next() -> None:
     df.at[abs_pos, "labeled_by"] = st.session_state.annotator
     df.at[abs_pos, "labeled_at"] = now_iso
     df.at[abs_pos, "notes"] = notes
+    if blind:
+        df.at[abs_pos, "label_codeswitching"] = st.session_state.get("w_cs") if current_is_comment() else None
     # Слияние + запись + принятие результата; при отказе записи
     # остаёмся на документе и не делаем вид, что сохранились.
     if not save_frame(df):
         return
 
+    log_event("save")
     _record_session_progress(row["doc_id"])
     if st.session_state.list_mode:
         mark_reviewed(row["doc_id"], "saved")
@@ -431,6 +491,7 @@ def skip_doc() -> None:
     if "[ПРОПУЩЕН" not in notes:
         notes = (notes + f" [ПРОПУЩЕН {now_iso}]").strip()
     df.at[abs_pos, "notes"] = notes
+    log_event("skip")
     # См. save_and_next. «Пропуск» не ставит label_sentiment, поэтому если этот
     if not save_frame(df):
         return
@@ -550,15 +611,24 @@ def render_sidebar() -> None:
                       on_click=set_filter, args=("unlabeled",))
             st.button("Только confidence = 1", use_container_width=True,
                       on_click=set_filter, args=("low_conf",))
-            strata = sorted(df["stratum_id"].astype(str).unique().tolist())
-            st.selectbox("По стратуму", ["—"] + strata, key="stratum_select")
-            st.button("Показать стратум", use_container_width=True,
-                      on_click=set_filter_from_stratum)
+            if not st.session_state.get("blind"):
+                # В слепом файле страты нет: фильтр выдал бы состав выборки.
+                strata = sorted(df["stratum_id"].astype(str).unique().tolist())
+                st.selectbox("По стратуму", ["—"] + strata, key="stratum_select")
+                st.button("Показать стратум", use_container_width=True,
+                          on_click=set_filter_from_stratum)
 
         st.divider()
         st.text_input("Разметчик (labeled_by)", key="annotator")
 
         st.divider()
+        if st.session_state.get("blind"):
+            st.subheader("Горячие клавиши")
+            st.checkbox("Включить", value=True, key="use_hotkeys_blind",
+                        help="1/2/3 — тональность +1/0/−1; 4/5/6 — уверенность 1/2/3; "
+                             "y/n — code-switching да/нет; Enter — сохранить. "
+                             "В поле ввода (темы, примечания) клавиши не срабатывают.")
+            return
         st.subheader("Hot-keys (β)")
         if _SHORTCUTS_AVAILABLE:
             st.checkbox(
@@ -615,6 +685,8 @@ def render_document() -> None:
         load_row_into_model(df.iloc[abs_pos])
         st.session_state.loaded_pos = abs_pos
         st.session_state.doc_start_time = time.time()
+        log_event("shown")
+    blind = bool(st.session_state.get("blind"))
 
     row = df.iloc[abs_pos]
     labeled = H.count_labeled(df)
@@ -644,16 +716,25 @@ def render_document() -> None:
 
     # --- Левая колонка: метаданные + текст ---
     with left:
-        lang = str(row["language"])
-        st.markdown(
-            f"**doc_id:** `{row['doc_id']}`  \n"
-            f"**Источник / канал:** `{row['channel_or_portal']}`  \n"
-            f"**Дата:** {str(row['date'])[:10]}  \n"
-            f"**Длина:** {int(row['word_count'])} слов / {int(row['char_length'])} симв.  \n"
-            f"**Actor-type (присвоено):** `{row['actor_type']}`  \n"
-            f"**Язык (авто):** `{lang}` — *автоопределение, может ошибаться*  \n"
-            f"**Стратум:** `{row['stratum_id']}`"
-        )
+        if blind:
+            # Только нейтральный id, дата (как её записал сборщик) и длина.
+            date = "" if H.is_missing(row["date"]) else str(row["date"])
+            st.markdown(
+                f"**Документ:** `{row['doc_id']}`  \n"
+                + (f"**Дата:** {date}  \n" if date else "")
+                + f"**Длина:** {int(row['word_count'])} слов"
+            )
+        else:
+            lang = str(row["language"])
+            st.markdown(
+                f"**doc_id:** `{row['doc_id']}`  \n"
+                f"**Источник / канал:** `{row['channel_or_portal']}`  \n"
+                f"**Дата:** {str(row['date'])[:10]}  \n"
+                f"**Длина:** {int(row['word_count'])} слов / {int(row['char_length'])} симв.  \n"
+                f"**Actor-type (присвоено):** `{row['actor_type']}`  \n"
+                f"**Язык (авто):** `{lang}` — *автоопределение, может ошибаться*  \n"
+                f"**Стратум:** `{row['stratum_id']}`"
+            )
         st.markdown("**ТЕКСТ:**")
         # Прокручиваемый контейнер фиксированной высоты - длинные тексты (до
         # ~280 слов) не обрезаются, а пролистываются.
@@ -677,26 +758,32 @@ def render_document() -> None:
             options=H.TOPICS,
             key="w_topics",
             format_func=lambda t: H.TOPIC_LABELS_RU.get(t, t),
+            on_change=_topics_changed,
         )
 
         # Уверенность - кнопки (обязательно).
         st.markdown("**УВЕРЕННОСТЬ** (обязательно)")
-        choice_buttons("w_confidence", [1, 2, 3],
-                       {1: "1 — low", 2: "2 — med", 3: "3 — high"})
+        choice_buttons("w_confidence", [1, 2, 3], CONF_LABELS)
 
-        # ACTOR-TYPE верный? - кнопки Да/Нет; при «Нет» - выбор правильного.
-        assigned_confirm = H.normalize_assigned_actor(row["actor_type"])
-        st.markdown(
-            f"**ACTOR-TYPE верный?** (присвоено: `{row['actor_type']}` → `{assigned_confirm}`)"
-        )
-        choice_buttons("w_actor_ok", ["Да", "Нет"], {"Да": "✓ Да", "Нет": "✗ Нет"})
-        if st.session_state.w_actor_ok == "Нет":
-            st.caption("Правильный actor:")
-            choice_buttons("w_actor_fix", H.ACTOR_CONFIRM_OPTIONS,
-                           {"gov": "gov", "blogger": "blogger", "mass": "mass"})
+        if blind:
+            # Слепой режим: actor-type не спрашивается; у комментария - code-switching.
+            if bool(row["is_comment"]):
+                st.markdown("**ЕСТЬ CODE-SWITCHING?** (обязательно для комментария)")
+                choice_buttons("w_cs", ["yes", "no"], CS_LABELS)
         else:
-            # «Да»/нет ответа -> правильный actor совпадает с присвоенным.
-            st.session_state.w_actor_fix = None
+            # ACTOR-TYPE верный? - кнопки Да/Нет; при «Нет» - выбор правильного.
+            assigned_confirm = H.normalize_assigned_actor(row["actor_type"])
+            st.markdown(
+                f"**ACTOR-TYPE верный?** (присвоено: `{row['actor_type']}` → `{assigned_confirm}`)"
+            )
+            choice_buttons("w_actor_ok", ["Да", "Нет"], {"Да": "✓ Да", "Нет": "✗ Нет"})
+            if st.session_state.w_actor_ok == "Нет":
+                st.caption("Правильный actor:")
+                choice_buttons("w_actor_fix", H.ACTOR_CONFIRM_OPTIONS,
+                               {"gov": "gov", "blogger": "blogger", "mass": "mass"})
+            else:
+                # «Да»/нет ответа -> правильный actor совпадает с присвоенным.
+                st.session_state.w_actor_fix = None
 
         # Примечания - keyed textarea. Принимает кириллицу и казахские буквы.
         st.text_area(
@@ -719,6 +806,11 @@ def render_document() -> None:
                   on_click=unchanged_and_next)
     else:
         b3.button("Пропустить", key="nav_skip", use_container_width=True, on_click=skip_doc)
+
+    if blind:
+        if st.session_state.get("use_hotkeys_blind", True):
+            st.iframe(H.hotkeys_js(H.BLIND_HOTKEYS), width=1, height=1)
+        return
 
     # Опциональные hot-keys: связываем клавиши с кнопками по тексту.
     if st.session_state.get("use_hotkeys") and _SHORTCUTS_AVAILABLE:

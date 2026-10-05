@@ -81,6 +81,41 @@ LABEL_ARROW_TYPES: dict[str, pa.DataType] = {
     "notes": pa.large_string(),
 }
 
+# Волна 2: поля разметки сверх схемы золотого набора (есть только в файлах волны 2).
+WAVE2_LABEL_COLS: list[str] = ["label_codeswitching"]
+WAVE2_ARROW_TYPES: dict[str, pa.DataType] = {"label_codeswitching": pa.large_string()}
+
+# Горячие клавиши слепого режима: клавиша -> ключ кнопки интерфейса (st-key-<ключ>).
+# Соқыр режимнің пернелері: перне -> батырма кілті.
+BLIND_HOTKEYS: dict[str, str] = {
+    "1": "btn_w_sentiment_1", "2": "btn_w_sentiment_0", "3": "btn_w_sentiment_-1",
+    "4": "btn_w_confidence_1", "5": "btn_w_confidence_2", "6": "btn_w_confidence_3",
+    "y": "btn_w_cs_yes", "n": "btn_w_cs_no", "enter": "nav_save",
+}
+
+
+def hotkeys_js(mapping: dict[str, str]) -> str:
+    return (
+        "<script>\n(function () {\n"
+        "  const doc = window.parent.document;\n"
+        f"  const map = {json.dumps(mapping)};\n"
+        "  const handler = function (e) {\n"
+        "    const t = e.target, tag = ((t && t.tagName) || '').toLowerCase();\n"
+        "    if (tag === 'input' || tag === 'textarea' || tag === 'select' || (t && t.isContentEditable)) return;\n"
+        "    if (e.ctrlKey || e.altKey || e.metaKey) return;\n"
+        "    const key = map[(e.key || '').toLowerCase()];\n"
+        "    if (!key) return;\n"
+        "    const box = doc.querySelector('.st-key-' + CSS.escape(key));\n"
+        "    const btn = box && box.querySelector('button');\n"
+        "    if (btn) { e.preventDefault(); btn.click(); }\n"
+        "  };\n"
+        "  if (doc.__w2HotkeyHandler) doc.removeEventListener('keydown', doc.__w2HotkeyHandler);\n"
+        "  doc.__w2HotkeyHandler = handler;\n"
+        "  doc.addEventListener('keydown', handler);\n"
+        "})();\n</script>"
+    )
+
+
 DEFAULT_ANNOTATOR: str = "sabina"
 
 
@@ -173,7 +208,7 @@ def load_dataframe(path: Path) -> pd.DataFrame:
     """Читает выборку один раз. Поля разметки приводим к object - единый тип,"""
     df = pd.read_parquet(path)
     df = df.reset_index(drop=True)
-    for col in LABEL_COLS:
+    for col in LABEL_COLS + WAVE2_LABEL_COLS:
         if col in df.columns:
             df[col] = df[col].astype(object)
     return df
@@ -208,6 +243,8 @@ def _pinned_schema(out: pd.DataFrame, path: Path) -> "pa.Schema | None":
             fields.append(prev.field(name).with_nullable(True))
         elif name in LABEL_ARROW_TYPES:
             fields.append(pa.field(name, LABEL_ARROW_TYPES[name], nullable=True))
+        elif name in WAVE2_ARROW_TYPES:
+            fields.append(pa.field(name, WAVE2_ARROW_TYPES[name], nullable=True))
         else:
             fields.append(inferred.field(name).with_nullable(True))
     return pa.schema(fields)
@@ -274,7 +311,7 @@ def merge_labels_from_disk(df: pd.DataFrame, path: Path) -> tuple[pd.DataFrame, 
             f"{n_disk_labeled}) — запись отменена, чтобы не уничтожить её разметку"
         )
 
-    cols = [c for c in LABEL_COLS if c in df.columns and c in disk.columns]
+    cols = [c for c in LABEL_COLS + WAVE2_LABEL_COLS if c in df.columns and c in disk.columns]
     if not cols:
         stats["reason"] = "нет общих колонок разметки"
         return df, stats

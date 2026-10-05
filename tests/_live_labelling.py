@@ -12,6 +12,13 @@ LIVE_LABELLING: tuple[str, ...] = (
     # Режим списка (--order-file): прогресс перепроверки пишет живая сессия.
     "data/annotation/recheck/*.progress.json",                        # прогресс списка
     "data/annotation/recheck/.*.progress.json.*.tmp",                 # его temp до os.replace
+    # Волна 2 (слепой файл, scripts/wave2_labelling.py): файл, temp, резервы, журнал событий.
+    "data/annotation/wave2/labelling/*.parquet",                      # файл разметки (atomic_save)
+    "data/annotation/wave2/labelling/.*.tmp",                         # его temp до os.replace
+    "data/annotation/wave2/labelling/*.parquet.unreadable_*",         # копия нечитаемого при слиянии
+    "data/annotation/wave2/labelling/backups/*_before_session_*.parquet",  # резерв сессии
+    "data/annotation/wave2/labelling/*.events.jsonl",                 # журнал событий сессии
+    "data/annotation/wave2/cs_glossary.csv",                          # глоссарий code-switching (вручную)
 )
 
 
