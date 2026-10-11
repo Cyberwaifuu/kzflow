@@ -28,7 +28,6 @@ from utils import atomic_write_json
 
 EXPORT_FORMAT = cp.EXPORT_FORMAT
 EXPORT_FORMAT_VERSION = cp.EXPORT_FORMAT_VERSION
-KNOWN_TOOL_VERSIONS: frozenset[str] = frozenset({cp.TOOL_VERSION})
 EXPORT_HEAD_RE = re.compile(r'\{"export_sha256":"([0-9a-f]{64})","payload":')
 DEFAULT_PACKAGE: Path = bws.WAVE2_DIR / bws.SEALED_DIRNAME / cp.PACKAGE_DIRNAME / cp.KAPPA_HTML_NAME
 OUTPUT_PATH: Path = bws.WAVE2_DIR / "kappa_coder2.parquet"
@@ -49,9 +48,10 @@ class ExportError(ValueError):
 
 @dataclass(frozen=True)
 class Package:
-    """Документы пересланного пакета и его хэш (SHA-256 блока документов)."""
+    """Документы пересланного пакета, его хэш (SHA-256 блока документов) и версия инструмента."""
     items: list[dict]
     sha256: str
+    tool_version: str
 
 
 def parse_export(text: str, verify_checksum: bool = True) -> dict:
@@ -74,11 +74,13 @@ def parse_export(text: str, verify_checksum: bool = True) -> dict:
 
 
 def load_package(path: Path) -> Package:
-    """Документы и хэш из пересланного HTML (тот же блок, что хэширует сам HTML)."""
+    """Документы, хэш и версия из пересланного HTML (тот же блок, что хэширует сам HTML)."""
     if not path.is_file():
         raise SystemExit(f"{path}: нет файла пакета")
-    block = cp.extract_block(path.read_text(encoding="utf-8"), "items")
-    return Package(items=json.loads(block), sha256=cp.block_sha256(block))
+    page = path.read_text(encoding="utf-8")
+    block = cp.extract_block(page, "items")
+    config = json.loads(cp.extract_block(page, "config"))
+    return Package(items=json.loads(block), sha256=cp.block_sha256(block), tool_version=config.get("tool_version"))
 
 
 def parse_time(value) -> datetime | None:
@@ -108,8 +110,9 @@ def v_header(payload: dict, package: Package) -> list[str]:
     out = []
     if payload.get("format") != EXPORT_FORMAT or payload.get("format_version") != EXPORT_FORMAT_VERSION:
         out.append(f"формат payload: {payload.get('format')!r} v{payload.get('format_version')!r}")
-    if payload.get("tool_version") not in KNOWN_TOOL_VERSIONS:
-        out.append(f"версия инструмента {payload.get('tool_version')!r} неизвестна: {sorted(KNOWN_TOOL_VERSIONS)}")
+    if payload.get("tool_version") != package.tool_version:
+        out.append(f"версия инструмента {payload.get('tool_version')!r} ≠ версии пересланного пакета "
+                   f"{package.tool_version!r}")
     if payload.get("package_kind") != "kappa" or payload.get("package_id") != cp.PACKAGE_IDS["kappa"]:
         out.append(f"вид пакета {payload.get('package_kind')!r}: импортируется только каппа")
     if payload.get("package_sha256") != package.sha256:

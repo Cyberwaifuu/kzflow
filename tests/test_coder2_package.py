@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import ast
+import csv
+import io
 import hashlib
 import json
 import re
@@ -282,6 +284,81 @@ def p11_guidelines() -> None:
           f"заголовков ## = {n_h2}; версия 1.2; кодировка utf-8")
 
 
+GLOSSARY_CSV = ("word,decision,reason,first_item\n"
+                'через,считается,"есть арқылы, обиходное",W2-0123\n'
+                "бюджет,не считается,заимствование,W2-0456\n")
+
+
+def p12_glossary() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "cs_glossary.csv"
+        path.write_bytes(GLOSSARY_CSV.encode("utf-8"))
+        snap = cp.glossary_snapshot(path)
+        check(snap.rows == [{"word": "через", "decision": "считается", "reason": "есть арқылы, обиходное"},
+                            {"word": "бюджет", "decision": "не считается", "reason": "заимствование"}],
+              "снимок: три колонки, порядок файла, запятая в причине цела")
+        parsed = list(csv.reader(io.StringIO(snap.text)))
+        check(parsed == [["word", "decision", "reason"], ["через", "считается", "есть арқылы, обиходное"],
+                         ["бюджет", "не считается", "заимствование"]] and chr(13) not in snap.text
+              and snap.sha256 == hashlib.sha256(snap.text.encode("utf-8")).hexdigest()
+              and snap.source_sha256 == hashlib.sha256(GLOSSARY_CSV.encode("utf-8")).hexdigest() and snap.n == 2,
+              "канонический текст (csv, LF) без first_item; хэш = sha256 текста; хэш исходника и число строк")
+        path.write_bytes(GLOSSARY_CSV.replace("W2-0123", "W2-0999").encode("utf-8"))
+        same = cp.glossary_snapshot(path).sha256 == snap.sha256
+        path.write_bytes(GLOSSARY_CSV.replace("заимствование", "заимствование (газета)").encode("utf-8"))
+        changed = cp.glossary_snapshot(path).sha256 != snap.sha256
+        check(same and changed, "first_item на хэш снимка не влияет, правка причины — влияет")
+        html = cp.render_html("kappa", cp.package_items(pass2_like(2)), glossary=snap.rows)
+        check(json.loads(cp.extract_block(html, "glossary")) == snap.rows
+              and "W2-0123" not in html and "W2-0456" not in html and "first_item" not in html,
+              "в HTML — блок glossary = снимку; W2-id из first_item и имя колонки в файл не попадают")
+        path.write_bytes(b"word,decision,reason,first_item\n")
+        empty = cp.glossary_snapshot(path)
+        html = cp.render_html("kappa", cp.package_items(pass2_like(2)), glossary=empty.rows)
+        check(empty.rows == [] and empty.n == 0 and cp.extract_block(html, "glossary") == "[]",
+              "только шапка → пустой снимок, блок []")
+        path.write_bytes("word,decision|через,считается|".replace("|", chr(10)).encode("utf-8"))
+        check(raises(lambda: cp.glossary_snapshot(path), ValueError), "нет колонки reason → ValueError")
+        check(raises(lambda: cp.glossary_snapshot(Path(tmp) / "нет.csv"), ValueError), "нет файла → ValueError")
+    html = cp.render_html("kappa", cp.package_items(pass2_like(2)))
+    check(cp.extract_block(html, "glossary") == "null", "без снимка блок glossary = null")
+
+
+def p13_replace() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / "pkg"
+        path = folder / "a.html"
+        cp.write_once("<html>1</html>", path)
+        refused = raises(lambda: cp.write_once("<html>2</html>", path), SystemExit)
+        status = cp.write_once("<html>2</html>", path, replace=True)
+        check(refused and status == "replaced" and path.read_text(encoding="utf-8") == "<html>2</html>",
+              "другой файл: без --replace отказ, с ним — замена")
+        stale = folder / "annotation_guidelines_v1.2.pdf"
+        stale.write_bytes(b"%PDF old")
+        keep = {"a.html", "annotation_guidelines_v1.2.1.pdf"}
+        refused = raises(lambda: cp.prepare_folder(folder, keep, replace=False), SystemExit) and stale.exists()
+        removed = cp.prepare_folder(folder, keep, replace=True)
+        check(refused and removed == ["annotation_guidelines_v1.2.pdf"] and not stale.exists() and path.exists(),
+              "устаревший PDF: без --replace отказ (файл цел), с ним — удалён; HTML не тронут")
+        foreign = folder / "notes.txt"
+        foreign.write_bytes(b"x")
+        check(raises(lambda: cp.prepare_folder(folder, keep, replace=True), SystemExit) and foreign.exists(),
+              "чужой файл в папке пакета → отказ даже с --replace, файл цел")
+        check(cp.prepare_folder(Path(tmp) / "нет_папки", keep, replace=False) == [], "нет папки → нечего удалять")
+
+
+def p14_codebook() -> None:
+    md = (PROJECT_ROOT / "docs" / "annotation_guidelines.md").read_text(encoding="utf-8")
+    check(cp.codebook_version(md) == "1.2.1" and cp.guidelines_pdf_name("1.2.1") == "annotation_guidelines_v1.2.1.pdf",
+          f"версия кодбука {cp.codebook_version(md)!r}; имя PDF по версии")
+    sec8 = md[md.index("## 8."):md.index("## 9.")]
+    app_a = md[md.index("## Приложение А"):md.index("## Приложение Б")]
+    check("v1.2.1" in sec8 and "историческ" in sec8 and "v1.2.1" in app_a and "4–5" in app_a
+          and "| 2026-10-11 | 1.2.1 |" in md, "редакционные примечания v1.2.1 к §8 и Приложению А, строка журнала")
+    check(raises(lambda: cp.codebook_version("# без версии"), ValueError), "нет строки «Версия» → ValueError")
+    check(cp.tool_config("kappa")["codebook_version"] == "1.2.1", "версия кодбука — в конфигурации HTML")
+
+
 def d1_degenerate() -> None:
     check(raises(lambda: cp.render_html("kappa", []), ValueError), "пустой пакет → ValueError")
     bad = pass2_like(3)
@@ -298,9 +375,23 @@ def d1_degenerate() -> None:
     labelling, items = synth_wave2()
     check(raises(lambda: cp.kappa_rows(labelling, items, ["нет-такого"]), ValueError),
           "документ каппы не найден в файле разметки → ValueError")
+    outside = Path(tempfile.gettempdir()) / "pkg" / "a.html"
+    inside = PROJECT_ROOT / "data" / "annotation" / "a.html"
+    check(cp.shown_path(outside) == str(outside.resolve()) and cp.shown_path(inside) == "data/annotation/a.html",
+          "путь для вывода: вне проекта (--out-dir в другом месте) — полный, внутри — от корня")
 
 
 def n1_negative() -> None:
+    cols = cp.GLOSSARY_COLUMNS
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "cs_glossary.csv"
+        path.write_bytes(GLOSSARY_CSV.encode("utf-8"))
+        try:
+            cp.GLOSSARY_COLUMNS = cols + ("first_item",)
+            html = cp.render_html("kappa", cp.package_items(pass2_like(2)), glossary=cp.glossary_snapshot(path).rows)
+        finally:
+            cp.GLOSSARY_COLUMNS = cols
+    check("W2-0123" in html, "отр. контроль: first_item в колонках снимка — W2-id утекает в HTML (P12 ловит)")
     keys = cp.ITEM_KEYS
     try:
         cp.ITEM_KEYS = keys + ("notes",)
@@ -350,7 +441,9 @@ def main() -> None:
                       ("P5 правило калибровки", p5_calibration), ("P6 «СМИ»", p6_smi),
                       ("P7 примеры кодбука", p7_examples), ("P8 калибровочный HTML", p8_calibration_html),
                       ("P9 запись один раз", p9_write_once), ("P10 запечатанный список", p10_commitment),
-                      ("P11 HTML кодбука", p11_guidelines), ("D1 вырожденный ввод", d1_degenerate),
+                      ("P11 HTML кодбука", p11_guidelines), ("P12 снимок глоссария", p12_glossary),
+                      ("P13 пересборка по --replace", p13_replace), ("P14 кодбук v1.2.1", p14_codebook),
+                      ("D1 вырожденный ввод", d1_degenerate),
                       ("N1 отрицательный контроль", n1_negative)):
         print(f"\n[{title}]")
         fn()

@@ -3,17 +3,20 @@
 HTML T-01...T-10 и HTML кодбука для PDF.
 Екінші белгілеушінің пакеті: каппа, калибрлеу, кодбук.
   venv\\Scripts\\python scripts\\coder2_package.py guidelines --out <файл.html>
-  venv\\Scripts\\python scripts\\coder2_package.py kappa --guidelines-pdf <файл.pdf>
-  venv\\Scripts\\python scripts\\coder2_package.py calibration --guidelines-pdf <файл.pdf>
+  venv\\Scripts\\python scripts\\coder2_package.py kappa --guidelines-pdf <PDF> [--replace]
+  venv\\Scripts\\python scripts\\coder2_package.py calibration --guidelines-pdf <PDF> [--replace]
 """
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
 import html as html_lib
+import io
 import json
 import re
 import sys
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
@@ -31,7 +34,9 @@ from utils import atomic_write_json
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE_PATH: Path = Path(__file__).resolve().parent / "coder2_tool.html"
 GUIDELINES_MD: Path = PROJECT_ROOT / "docs" / "annotation_guidelines.md"
-TOOL_VERSION = "coder2-tool 1.0"
+GLOSSARY_PATH: Path = bws.WAVE2_DIR / "cs_glossary.csv"
+GLOSSARY_COLUMNS: tuple[str, ...] = ("word", "decision", "reason")
+TOOL_VERSION = "coder2-tool 1.1"
 EXPORT_FORMAT = "sp-coder-labels"
 EXPORT_FORMAT_VERSION = 1
 KINDS: tuple[str, ...] = ("kappa", "calibration")
@@ -46,7 +51,7 @@ PASS2_CODER = "coder2"
 CALIB_DIRNAME = "coder2_calibration"
 CALIB_HTML_NAME = "T_calibration_tool.html"
 CALIB_MANIFEST_NAME = "coder2_calibration_manifest.json"
-GUIDELINES_PDF_NAME = "annotation_guidelines_v1.2.pdf"
+OWNED_FILE_RE = re.compile(r"^(?:[^/\\]+\.html|annotation_guidelines_v[0-9.]+\.pdf)$")
 CALIB_FORMAT = "T-{:02d}"
 CALIB_SEED = 20261011
 CALIB_N_ON = 5
@@ -68,7 +73,7 @@ R2_PATTERN = re.compile(r"опечат|ошиб|исправьте|неправ�
 R2_WITHOUT_SMI = re.compile(r"опечат|ошиб|исправьте|неправильн|неверн|перепута|қате|журналист|редакц|админ|"
                             r"typo|mistake|error", re.I)
 
-# Примеры кодбука для калибровки: текст дословно из docs/annotation_guidelines.md (v1.2).
+# Примеры кодбука для калибровки: текст дословно из docs/annotation_guidelines.md (с v1.2).
 # В пуле калибровки нет +1 и нет on-topic документов government, поэтому они даны здесь.
 CODEBOOK_EXAMPLES: tuple[dict, ...] = (
     {"id": "EX-1", "text": 'Министр: "Новый закон даст 2000 рабочих мест"',
@@ -96,6 +101,53 @@ CODEBOOK_EXAMPLES: tuple[dict, ...] = (
 )
 
 
+# Кодбук и глоссарий
+def codebook_version(md_text: str | None = None) -> str:
+    """Версия кодбука из строки «**Версия:** X» docs/annotation_guidelines.md."""
+    text = GUIDELINES_MD.read_text(encoding="utf-8") if md_text is None else md_text
+    m = re.search(r"^\*\*Версия:\*\*\s*([0-9][0-9.]*[0-9])\s*$", text, flags=re.MULTILINE)
+    if not m:
+        raise ValueError("в кодбуке нет строки «**Версия:** X»")
+    return m.group(1)
+
+
+def guidelines_pdf_name(version: str) -> str:
+    return f"annotation_guidelines_v{version}.pdf"
+
+
+@dataclass(frozen=True)
+class GlossarySnapshot:
+    """Снимок глоссария: строки (GLOSSARY_COLUMNS), канонический CSV, его SHA-256."""
+    rows: list[dict]
+    text: str
+    sha256: str
+    source_sha256: str
+    n: int
+
+
+def glossary_snapshot(path: Path = GLOSSARY_PATH) -> GlossarySnapshot:
+    """
+    Замороженный снимок cs_glossary.csv: только GLOSSARY_COLUMNS, порядок файла, без
+    пустых строк. Хэш - по каноническому CSV (UTF-8, LF), поэтому first_item и
+    """
+    if not path.is_file():
+        raise ValueError(f"{path}: нет файла глоссария")
+    raw = path.read_bytes()
+    reader = csv.DictReader(io.StringIO(raw.decode("utf-8-sig"), newline=""))
+    missing = [c for c in GLOSSARY_COLUMNS if c not in (reader.fieldnames or [])]
+    if missing:
+        raise ValueError(f"{path.name}: нет колонок {missing}")
+    rows = [{c: (r.get(c) or "").strip() for c in GLOSSARY_COLUMNS} for r in reader]
+    rows = [r for r in rows if any(r.values())]
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(GLOSSARY_COLUMNS)
+    writer.writerows([[r[c] for c in GLOSSARY_COLUMNS] for r in rows])
+    text = out.getvalue()
+    return GlossarySnapshot(rows=rows, text=text, sha256=hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                            source_sha256=hashlib.sha256(raw).hexdigest(), n=len(rows))
+
+
 # Конфигурация и блоки данных
 def hotkey_actions(mapping: dict[str, str]) -> dict[str, list]:
     """BLIND_HOTKEYS (клавиша -> ключ кнопки) -> клавиша -> [поле, значение]."""
@@ -118,6 +170,7 @@ def tool_config(kind: str) -> dict:
     if kind not in KINDS:
         raise ValueError(f"вид пакета {kind!r}: допустимо {KINDS}")
     return {"kind": kind, "tool_version": TOOL_VERSION, "package_id": PACKAGE_IDS[kind], "title": TITLES[kind],
+            "codebook_version": codebook_version(),
             "export_format": EXPORT_FORMAT, "export_format_version": EXPORT_FORMAT_VERSION,
             "topics": list(H.TOPICS), "topic_labels": dict(H.TOPIC_LABELS_RU),
             "sentiment_order": list(SENT_LABELS), "sentiment_labels": {str(k): v for k, v in SENT_LABELS.items()},
@@ -160,8 +213,11 @@ def package_items(rows: pd.DataFrame) -> list[dict]:
     return out
 
 
-def render_html(kind: str, items: list[dict], answers: dict | None = None) -> str:
-    """Самодостаточный HTML инструмента: шаблон + конфигурация + документы (+ ответы)."""
+def render_html(kind: str, items: list[dict], answers: dict | None = None, glossary: list[dict] | None = None) -> str:
+    """
+    Самодостаточный HTML инструмента: шаблон + конфигурация + документы (+ ответы
+    калибровки, + снимок глоссария; без них блок - null).
+    """
     if kind not in KINDS:
         raise ValueError(f"вид пакета {kind!r}: допустимо {KINDS}")
     if not items:
@@ -175,26 +231,48 @@ def render_html(kind: str, items: list[dict], answers: dict | None = None) -> st
         raise ValueError("калибровка: ответ нужен для каждого документа")
     template = TEMPLATE_PATH.read_text(encoding="utf-8").replace("\r\n", "\n")
     values = {"TITLE": html_lib.escape(TITLES[kind]), "CONFIG": data_block(tool_config(kind)),
-              "ITEMS": data_block(items), "ANSWERS": data_block(answers)}
+              "ITEMS": data_block(items), "ANSWERS": data_block(answers), "GLOSSARY": data_block(glossary)}
     for name in values:
         if template.count(f"__{name}__") != 1:
             raise ValueError(f"шаблон: метка __{name}__ должна встречаться ровно один раз")
     # Одна подстановка за проход: текст документа с «__ANSWERS__» не подменяется.
-    return re.sub(r"__(TITLE|CONFIG|ITEMS|ANSWERS)__", lambda m: values[m.group(1)], template)
+    return re.sub(r"__(TITLE|CONFIG|ITEMS|ANSWERS|GLOSSARY)__", lambda m: values[m.group(1)], template)
 
 
-def write_once(content: str | bytes, path: Path) -> str:
-    """Записать файл пакета. Тот же контент - «unchanged», другой - отказ: пересланный"""
+def write_once(content: str | bytes, path: Path, replace: bool = False) -> str:
+    """Записать файл пакета. Тот же контент - «unchanged»; другой - отказ, а с replace -"""
     data = content.encode("utf-8") if isinstance(content, str) else content
+    status = "written"
     if path.exists():
         if path.read_bytes() == data:
             return "unchanged"
-        raise SystemExit(f"{path}: уже есть другой файл — пакет не перезаписывается")
+        if not replace:
+            raise SystemExit(f"{path}: уже есть другой файл — пакет перезаписывается только с --replace")
+        status = "replaced"
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_bytes(data)
     tmp.replace(path)
-    return "written"
+    return status
+
+
+def prepare_folder(folder: Path, keep: set[str], replace: bool) -> list[str]:
+    """
+    Папка пакета перед записью: файлы сборки (HTML, PDF кодбука), которых нет в keep, -
+    отказ, а с replace - удаляются (устаревший PDF); чужие файлы - отказ всегда.
+    """
+    if not folder.is_dir():
+        return []
+    present = sorted(p.name for p in folder.iterdir())
+    foreign = [n for n in present if n not in keep and not OWNED_FILE_RE.match(n)]
+    if foreign:
+        raise SystemExit(f"{folder}: чужие файлы {foreign} — папку пакета разберите вручную")
+    stale = [n for n in present if n not in keep]
+    if stale and not replace:
+        raise SystemExit(f"{folder}: устаревшие файлы {stale} — пересборка только с --replace")
+    for name in stale:
+        (folder / name).unlink()
+    return stale
 
 
 def verify_commitment(sealed: dict, key: str, registered: str) -> bool:
@@ -305,7 +383,7 @@ def guidelines_html(md_text: str) -> str:
     from markdown_it import MarkdownIt
     body = MarkdownIt("commonmark").enable("table").render(md_text)
     return ("<!doctype html>\n<html lang=\"ru\">\n<head>\n<meta charset=\"utf-8\">\n"
-            "<title>Annotation Guidelines v1.2</title>\n<style>" + GUIDELINES_CSS + "</style>\n</head>\n<body>\n"
+            f"<title>Annotation Guidelines v{codebook_version(md_text)}</title>\n<style>" + GUIDELINES_CSS + "</style>\n</head>\n<body>\n"
             + body + "</body>\n</html>\n")
 
 
@@ -323,14 +401,18 @@ def read_sealed(out_dir: Path, name: str, key: str, registered_key: str) -> dict
     return sealed
 
 
-def copy_pdf(pdf: Path | None, target_dir: Path) -> str | None:
-    """PDF кодбука в каталог пакета (запись один раз); его SHA-256 - в манифест."""
-    if pdf is None:
-        return None
+def copy_pdf(pdf: Path, target_dir: Path, replace: bool) -> tuple[str, str]:
+    """
+    PDF кодбука в папку пакета; имя обязано совпасть с версией кодбука
+    (annotation_guidelines_v<версия>.pdf). Возвращает (имя, SHA-256) для манифеста.
+    """
+    name = guidelines_pdf_name(codebook_version())
     if not pdf.is_file():
         raise SystemExit(f"{pdf}: нет файла PDF")
-    write_once(pdf.read_bytes(), target_dir / GUIDELINES_PDF_NAME)
-    return file_sha256(target_dir / GUIDELINES_PDF_NAME)
+    if pdf.name != name:
+        raise SystemExit(f"{pdf.name}: ожидается {name} — PDF другой версии кодбука")
+    write_once(pdf.read_bytes(), target_dir / name, replace=replace)
+    return name, file_sha256(target_dir / name)
 
 
 def write_map(mapping: pd.DataFrame, path: Path) -> None:
@@ -342,6 +424,13 @@ def write_map(mapping: pd.DataFrame, path: Path) -> None:
     bws.write_parquet_checked(mapping.reset_index(drop=True), path, MAP_SCHEMA)
 
 
+def shown_path(path: Path) -> str:
+    """Путь для вывода: от корня проекта, а вне проекта (--out-dir в другом месте) - полный."""
+    resolved = path.resolve()
+    root = PROJECT_ROOT.resolve()
+    return resolved.relative_to(root).as_posix() if resolved.is_relative_to(root) else str(resolved)
+
+
 def report_checks(checks: dict[str, bool]) -> None:
     for name, ok in checks.items():
         print(f"  [{'PASS' if ok else 'FAIL'}] {name}")
@@ -350,16 +439,33 @@ def report_checks(checks: dict[str, bool]) -> None:
         raise SystemExit(f"проверки сборки не пройдены: {failed}")
 
 
-def run_kappa(out_dir: Path, pdf: Path | None) -> int:
-    """Пакет каппы в sealed/coder2_package/. Печатает только счётчики."""
+def write_package(page: str, folder: Path, html_name: str, pdf: Path, replace: bool) -> dict:
+    """HTML и PDF в папку пакета (после проверок сборки); что было и что стало - в манифест."""
+    pdf_name = guidelines_pdf_name(codebook_version())
+    if not pdf.is_file() or pdf.name != pdf_name:
+        raise SystemExit(f"{pdf}: нужен существующий {pdf_name} — папка пакета не тронута")
+    html_path = folder / html_name
+    previous = file_sha256(html_path) if html_path.is_file() else None
+    removed = prepare_folder(folder, {html_name, pdf_name}, replace)
+    status = write_once(page, html_path, replace=replace)
+    pdf_name, pdf_sha = copy_pdf(pdf, folder, replace)
+    return {"html_path": html_path, "html_status": status, "html_sha256": file_sha256(html_path),
+            "previous_html_sha256": previous if status == "replaced" else None, "removed_files": removed,
+            "guidelines_pdf": pdf_name, "guidelines_pdf_sha256": pdf_sha}
+
+
+def run_kappa(out_dir: Path, pdf: Path, replace: bool, glossary_path: Path = GLOSSARY_PATH) -> int:
+    """Пакет каппы в sealed/coder2_package/ со снимком глоссария. Печатает только счётчики."""
     sealed_dir = out_dir / bws.SEALED_DIRNAME
     prereg = json.loads((out_dir / bws.PREREG_PATH.name).read_text(encoding="utf-8"))
     kappa = read_sealed(out_dir, bws.KAPPA_SEALED_NAME, "doc_ids", "kappa")
     labelling = pd.read_parquet(out_dir / "labelling" / wl.LABELLING_NAME)
     items = pd.read_parquet(sealed_dir / wl.ITEMS_SEALED_NAME)
+    glossary = glossary_snapshot(glossary_path)
+    snapshot_at = datetime.now().astimezone().isoformat(timespec="seconds")
     rows, mapping = kappa_rows(labelling, items, kappa["doc_ids"])
     pkg = package_items(rows)
-    page = render_html("kappa", pkg)
+    page = render_html("kappa", pkg, glossary=glossary.rows)
     block = extract_block(page, "items")
     pos = items.set_index("item_id").loc[mapping["item_id"], "position"].to_numpy()
     first = labelling.set_index("doc_id").loc[mapping["item_id"]]
@@ -375,36 +481,38 @@ def run_kappa(out_dir: Path, pdf: Path | None) -> int:
             [it["text"] for it in pkg] == first["text"].tolist() and [it["date"] for it in pkg] == first["date"].tolist()
             and [it["word_count"] for it in pkg] == first["word_count"].astype(int).tolist()),
         "в документах только ключи ITEM_KEYS": all(tuple(it) == ITEM_KEYS for it in pkg),
-        "в HTML нет W2-id": re.search(r"W2-\d{4}", page) is None,
+        "в HTML нет W2-id (в том числе из first_item глоссария)": re.search(r"W2-\d{4}", page) is None,
         "в HTML нет корпусных doc_id каппы": not any(s in page for s in mapping["source_id"]),
         "блок документов извлекается без потерь": json.loads(block) == pkg,
+        f"блок глоссария = снимку ({glossary.n} строк)": json.loads(extract_block(page, "glossary")) == glossary.rows,
         "комментарий по файлу разметки = по v5": bool((is_comment == (lang["source"] == "telegram_comment")
                                                         .to_numpy()).all()),
     }
     report_checks(checks)
-    package_dir = sealed_dir / PACKAGE_DIRNAME
-    html_path = package_dir / KAPPA_HTML_NAME
-    status = write_once(page, html_path)
-    pdf_sha = copy_pdf(pdf, package_dir)
+    written = write_package(page, sealed_dir / PACKAGE_DIRNAME, KAPPA_HTML_NAME, pdf, replace)
     write_map(mapping, sealed_dir / wl.PASS2_MAP_NAME.format(coder=PASS2_CODER))
     counts = {"language": {str(k): int(v) for k, v in lang["language"].value_counts().items()},
               "comments": int(is_comment.sum()), "posts": int((~is_comment).sum())}
+    html_path = written.pop("html_path")
     atomic_write_json({"tool_version": TOOL_VERSION, "package_id": PACKAGE_IDS["kappa"],
-                       "package_sha256": block_sha256(block), "html_file": html_path.name,
-                       "html_sha256": file_sha256(html_path), "n": len(pkg),
+                       "package_sha256": block_sha256(block), "html_file": html_path.name, **written, "n": len(pkg),
                        "built_at": datetime.now().astimezone().isoformat(timespec="seconds"),
                        "run_identity": rv.run_identity(), "kappa_registration_sha256": prereg["kappa"]["sha256"],
                        "pass2_map": wl.PASS2_MAP_NAME.format(coder=PASS2_CODER),
-                       "guidelines_md_sha256": file_sha256(GUIDELINES_MD), "guidelines_pdf_sha256": pdf_sha,
+                       "codebook_version": codebook_version(), "guidelines_md_sha256": file_sha256(GUIDELINES_MD),
+                       "glossary": {"snapshot_at": snapshot_at, "source": glossary_path.name, "rows": glossary.n,
+                                    "columns": list(GLOSSARY_COLUMNS), "sha256": glossary.sha256,
+                                    "source_sha256": glossary.source_sha256},
                        "counts": counts, "checks": checks}, sealed_dir / KAPPA_MANIFEST_NAME)
-    print(json.dumps({"html": f"{html_path.relative_to(PROJECT_ROOT).as_posix()} ({status})",
-                      "pdf": pdf_sha and (package_dir / GUIDELINES_PDF_NAME).relative_to(PROJECT_ROOT).as_posix(),
+    print(json.dumps({"html": f"{shown_path(html_path)} ({written['html_status']})",
+                      "pdf": written["guidelines_pdf"], "removed": written["removed_files"],
+                      "glossary_rows": glossary.n, "glossary_sha256": glossary.sha256[:16] + "…",
                       "package_sha256": block_sha256(block)[:16] + "…", **counts}, ensure_ascii=False, indent=2))
     return 0
 
 
-def run_calibration(out_dir: Path, pdf: Path | None) -> int:
-    """Калибровочный HTML в wave2/coder2_calibration/; манифест рядом с каталогом."""
+def run_calibration(out_dir: Path, pdf: Path, replace: bool) -> int:
+    """Калибровочный HTML в wave2/coder2_calibration/ (без снимка глоссария); манифест рядом."""
     drift = read_sealed(out_dir, wl.DRIFT_SEALED_NAME, "lines", "drift")
     kappa = read_sealed(out_dir, bws.KAPPA_SEALED_NAME, "doc_ids", "kappa")
     drift_ids = {line.split("\t")[0] for line in drift["lines"]}
@@ -421,10 +529,8 @@ def run_calibration(out_dir: Path, pdf: Path | None) -> int:
               "5 on-topic + 5 off-topic": int(on.sum()) == CALIB_N_ON and int((~on).sum()) == CALIB_N_OFF,
               "в HTML нет uuid и doc_id_v3 золота": not any(s in page for s in [*selected, *sel["doc_id_v3"]])}
     report_checks(checks)
-    calib_dir = out_dir / CALIB_DIRNAME
-    html_path = calib_dir / CALIB_HTML_NAME
-    status = write_once(page, html_path)
-    pdf_sha = copy_pdf(pdf, calib_dir)
+    written = write_package(page, out_dir / CALIB_DIRNAME, CALIB_HTML_NAME, pdf, replace)
+    html_path = written.pop("html_path")
     pool = ~flags.any(axis=1).to_numpy()
     pool_on = (gold["label_topic"].map(wl.gold_topic) != "off_topic").to_numpy() & pool
 
@@ -436,14 +542,15 @@ def run_calibration(out_dir: Path, pdf: Path | None) -> int:
                    "tgcomment_").sum()), "codebook_examples": len(CODEBOOK_EXAMPLES)}
     atomic_write_json({"tool_version": TOOL_VERSION, "package_id": PACKAGE_IDS["calibration"],
                        "package_sha256": block_sha256(extract_block(page, "items")), "html_file": html_path.name,
-                       "html_sha256": file_sha256(html_path), "seed": CALIB_SEED,
+                       **written, "seed": CALIB_SEED,
                        "rule": "docs/WAVE2_DECISIONS_2026-10-05.md (калибровка второго разметчика)",
                        "excluded": {c: int(flags[c].sum()) for c in flags.columns},
                        "selected_gold_uuid_in_T_order": selected,
                        "built_at": datetime.now().astimezone().isoformat(timespec="seconds"),
-                       "run_identity": rv.run_identity(), "guidelines_pdf_sha256": pdf_sha, "summary": summary,
-                       "checks": checks}, out_dir / CALIB_MANIFEST_NAME)
-    print(json.dumps({"html": f"{html_path.relative_to(PROJECT_ROOT).as_posix()} ({status})", **summary},
+                       "run_identity": rv.run_identity(), "codebook_version": codebook_version(),
+                       "summary": summary, "checks": checks}, out_dir / CALIB_MANIFEST_NAME)
+    print(json.dumps({"html": f"{shown_path(html_path)} ({written['html_status']})",
+                      "pdf": written["guidelines_pdf"], "removed": written["removed_files"], **summary},
                      ensure_ascii=False, indent=2))
     return 0
 
@@ -457,7 +564,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                             ("calibration", "калибровочный HTML в wave2/coder2_calibration/")):
         c = sub.add_parser(name, help=help_text)
         c.add_argument("--out-dir", type=Path, default=bws.WAVE2_DIR)
-        c.add_argument("--guidelines-pdf", type=Path, default=None)
+        c.add_argument("--guidelines-pdf", type=Path, required=True,
+                       help="annotation_guidelines_v<версия кодбука>.pdf")
+        c.add_argument("--replace", action="store_true",
+                       help="заменить записанный пакет другим содержимым и удалить устаревший PDF")
+        if name == "kappa":
+            c.add_argument("--glossary", type=Path, default=GLOSSARY_PATH, help="cs_glossary.csv для снимка")
     return p.parse_args(argv)
 
 
@@ -468,8 +580,8 @@ def main(argv: list[str] | None = None) -> int:
         print(args.out)
         return 0
     if args.command == "kappa":
-        return run_kappa(args.out_dir, args.guidelines_pdf)
-    return run_calibration(args.out_dir, args.guidelines_pdf)
+        return run_kappa(args.out_dir, args.guidelines_pdf, args.replace, args.glossary)
+    return run_calibration(args.out_dir, args.guidelines_pdf, args.replace)
 
 
 if __name__ == "__main__":

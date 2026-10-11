@@ -91,7 +91,7 @@ def export_text(payload: dict) -> str:
 
 def problems(payload: dict, items: list[dict], sha: str, validators=None) -> list[str]:
     parsed = ci.parse_export(export_text(payload))
-    return ci.validate(parsed, ci.Package(items=items, sha256=sha), validators or ci.VALIDATORS)
+    return ci.validate(parsed, ci.Package(items=items, sha256=sha, tool_version=cp.TOOL_VERSION), validators or ci.VALIDATORS)
 
 
 def i1_good() -> None:
@@ -136,6 +136,8 @@ def i2_browser() -> None:
     check(payload["package_sha256"] == package.sha256 == hashlib.sha256(
         cp.extract_block(pkg.read_text(encoding="utf-8"), "items").encode("utf-8")).hexdigest(),
           "хэш пакета, посчитанный JS в браузере = hashlib")
+    check(package.tool_version == payload["tool_version"] == "coder2-tool 1.0",
+          "версия инструмента: из конфигурации пересланного HTML = из экспорта (фикстура 1.0)")
     found = ci.validate(payload, package)
     check(found == [], f"экспорт из браузера проходит все правила {found[:3]}")
     frame = ci.to_frame(payload, package)
@@ -179,7 +181,7 @@ def d1_degenerate() -> None:
                        (lambda p: p["items"][0].update(ts=None), "время — null")):
         bad = mutate(good_payload(items, sha), edit)
         try:
-            found = ci.validate(bad, ci.Package(items=items, sha256=sha))
+            found = ci.validate(bad, ci.Package(items=items, sha256=sha, tool_version=cp.TOOL_VERSION))
         except Exception as exc:  # noqa: BLE001 - вырожденный ввод должен давать замечание, а не исключение
             found = [f"исключение {type(exc).__name__}"]
         check(bool(found) and not any(p.startswith("исключение") for p in found),
@@ -243,7 +245,7 @@ def n2_checksum() -> None:
     check(edited != text and raises(lambda: ci.parse_export(edited), ci.ExportError),
           "правка времени без пересчёта суммы → ExportError (контрольная сумма)")
     loose = ci.parse_export(edited, verify_checksum=False)
-    check(ci.validate(loose, ci.Package(items=items, sha256=sha)) == [],
+    check(ci.validate(loose, ci.Package(items=items, sha256=sha, tool_version=cp.TOOL_VERSION)) == [],
           "отр. контроль: без проверки суммы та же правка проходит все правила (её ловит только сумма)")
     pretty = json.dumps(json.loads(text), ensure_ascii=False, indent=2)
     check(raises(lambda: ci.parse_export(pretty), ci.ExportError), "переформатированный JSON → ExportError")

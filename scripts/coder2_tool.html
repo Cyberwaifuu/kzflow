@@ -117,7 +117,7 @@
   </div>
 
   <details class="codebook">
-    <summary>Кодбук — кратко (полный текст v1.2 — в PDF рядом с этим файлом)</summary>
+    <summary>Кодбук — кратко (полный текст v<span id="cb-version"></span> — в PDF рядом с этим файлом)</summary>
     <div class="cb">
       <h3>1. Тональность (§2, §3)</h3>
       <p><b>Общий принцип.</b> Тональность — это оценка, которую выражает сам текст, а не знак события (§2.1).</p>
@@ -180,8 +180,7 @@
         устоявшиеся заимствования, которые казахская газета написала бы в этом предложении («бюджет»,
         «бензин», «онлайн», «штраф»). Русское слово, у которого есть обиходный казахский эквивалент («именно» —
         дәл, «через» — арқылы, «рынок» — нарық, «качество» — сапа), — это переключение.</p>
-      <p>Глоссарий пограничных слов (§5.2) ведёт основной разметчик; вам он не передаётся, чтобы разметка
-        оставалась независимой. Решайте по правилу; спорные слова можно записать в примечание.</p>
+      <div id="glossary-box"></div>
       <p>Пост, где один и тот же текст дан на казахском и на русском, размечается один раз, по содержанию (§5.1).</p>
       <h3>5. Как работать (§7)</h3>
       <ul>
@@ -240,6 +239,7 @@
 <script type="application/json" id="config">__CONFIG__</script>
 <script type="application/json" id="items">__ITEMS__</script>
 <script type="application/json" id="answers">__ANSWERS__</script>
+<script type="application/json" id="glossary">__GLOSSARY__</script>
 <script>
 (function () {
   'use strict';
@@ -291,6 +291,7 @@
   var ITEMS_TEXT = $('items').textContent;
   var ITEMS = JSON.parse(ITEMS_TEXT);
   var ANSWERS = JSON.parse($('answers').textContent);
+  var GLOSSARY = JSON.parse($('glossary').textContent);
   var PACKAGE_SHA = sha256Hex(ITEMS_TEXT);
   var KIND = CONFIG.kind;
   var N = ITEMS.length;
@@ -400,8 +401,49 @@
       b.setAttribute('aria-pressed', on ? 'true' : 'false');
     });
   }
+  // Глоссарий code-switching: снимок на день выдачи пакета (часть правил) или пояснение.
+  function buildGlossary() {
+    var box = $('glossary-box');
+    var p = document.createElement('p');
+    box.appendChild(p);
+    if (GLOSSARY === null) {
+      p.textContent = 'Глоссарий пограничных слов (§5.2) ведёт основной разметчик. Его снимок на день выдачи ' +
+        'основного пакета входит в правила разметки и придёт вместе с пакетом.';
+      return;
+    }
+    if (!GLOSSARY.length) {
+      p.textContent = 'Глоссарий пограничных слов (§5.2) на день выдачи пакета пуст: решайте по правилу выше; ' +
+        'спорное слово можно отметить в примечании.';
+      return;
+    }
+    p.textContent = 'Глоссарий пограничных слов (§5.2) — снимок на день выдачи пакета (слов в снимке: ' +
+      GLOSSARY.length + '). Он входит в правила разметки: слова из списка размечайте по нему; новое спорное ' +
+      'слово решайте по правилу выше и при желании отметьте в примечании.';
+    var table = document.createElement('table');
+    var head = document.createElement('tr');
+    ['Слово', 'Решение', 'Причина'].forEach(function (h) {
+      var th = document.createElement('td');
+      var b = document.createElement('b');
+      b.textContent = h;
+      th.appendChild(b);
+      head.appendChild(th);
+    });
+    table.appendChild(head);
+    GLOSSARY.forEach(function (g) {
+      var tr = document.createElement('tr');
+      [g.word, g.decision, g.reason].forEach(function (v) {
+        var td = document.createElement('td');
+        td.textContent = v;
+        tr.appendChild(td);
+      });
+      table.appendChild(tr);
+    });
+    box.appendChild(table);
+  }
   function buildStatic() {
     $('title').textContent = CONFIG.title;
+    $('cb-version').textContent = CONFIG.codebook_version;
+    buildGlossary();
     $('tool-version').textContent = CONFIG.tool_version;
     $('pkg-hash').textContent = PACKAGE_SHA.slice(0, 16);
     Array.prototype.forEach.call(document.querySelectorAll('.intro'), function (s) {

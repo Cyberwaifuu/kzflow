@@ -98,11 +98,15 @@ The labelling file (`scripts/wave2_labelling.py build`) holds, per document: a n
 
 ## Second coder for kappa (2026-10-11)
 
-**Package.** `scripts/coder2_package.py kappa` builds one self-contained offline HTML file (tool `coder2-tool 1.0`: no install, no network, no server).
+**Package.** `scripts/coder2_package.py kappa` builds one self-contained offline HTML file (tool `coder2-tool 1.1` since 2026-10-11, first built as 1.0: no install, no network, no server).
 - It holds only the 100 sealed kappa documents, as K2-001...K2-100, in their relative wave-2 labelling order (`wave2_labelling.kappa_pass2`, decision (b) above). The sealed list is checked against its registered SHA-256 before the build.
 - Per document it holds only the id, the text, the Astana date, the word count and the comment flag, exactly as the blind interface shows them. Channel, stratum, p, first-pass labels, W2 ids and user_hash are not in the file. The build checks this with a whitelist of keys and searches the page for W2 ids and corpus doc_ids.
 - The K2 -> W2 -> document mapping is stored only in `sealed/wave2_kappa_pass2_coder2_map.parquet`. The build manifest is `sealed/coder2_package_manifest.json`.
-- The folder `data/annotation/wave2/sealed/coder2_package/` (git-ignored) holds the HTML and `annotation_guidelines_v1.2.pdf`. The author forwards it without opening it, because the file shows which wave-2 documents are kappa documents.
+- The folder `data/annotation/wave2/sealed/coder2_package/` (git-ignored) holds the HTML and the codebook PDF, `annotation_guidelines_v<codebook version>.pdf`. The author forwards it without opening it, because the file shows which wave-2 documents are kappa documents.
+- **Rebuild.** The package is rebuilt when the author says the second coder is ready to start: that build takes the glossary snapshot (below) and the v1.2.1 PDF. Until then the folder holds the first build (tool 1.0, no glossary, PDF v1.2) and must not be forwarded.
+  - A written package is replaced only with `--replace`. With `--replace` a codebook PDF of an older version in the folder is deleted; any other file in the folder stops the build.
+  - The manifest records the replaced HTML's SHA-256 and the deleted files.
+  - The HTML is deterministic: the same inputs give the same bytes.
 
 **Tool.** Fields, validation messages, button labels, the topic list and the hotkeys are the same as in the blind interface (`annotation_ui.py`); `tests/test_coder2_package.py` compares them with the interface source.
 - **Differences from the blind interface:**
@@ -116,7 +120,13 @@ The labelling file (`scripts/wave2_labelling.py build`) holds, per document: a n
   - the coder's name, the tool version and the package hash (SHA-256 of the embedded document block);
   - a checksum over the exported content.
 - A previous export can be restored into the page, so work can move to another browser.
-- The codebook summary inside the file says that the running code-switching glossary (§5.2) is not given to the second coder, so that the labelling stays independent. **Open for the author's confirmation.**
+- **Code-switching glossary: decided by the author on 2026-10-11.** The second coder gets a frozen snapshot of `cs_glossary.csv`, taken when the package is built for the start of the work, as part of the coding rules.
+  - The snapshot keeps the columns word, decision and reason, in file order. It drops `first_item`, whose W2 ids would point into the wave-2 sequence.
+  - It is shown in the codebook panel of the HTML.
+  - The manifest records the snapshot time, the row count, the SHA-256 of the canonical snapshot (CSV, UTF-8, LF) and the SHA-256 of the source file.
+  - Words added to the glossary later do not reach the second coder.
+  - The calibration file has no snapshot, because calibration comes before the start; its codebook panel says the snapshot comes with the package.
+  - The first build (tool 1.0) still said that the glossary is not given; that build is replaced before anything is sent.
 
 **Calibration set (decided by the author on 2026-10-11, before the draw).** `scripts/coder2_package.py calibration` builds a separate HTML file, `data/annotation/wave2/coder2_calibration/T_calibration_tool.html`, from the same tool, for a joint training call.
 - **Exclusions:**
@@ -132,11 +142,18 @@ The labelling file (`scripts/wave2_labelling.py build`) holds, per document: a n
   - EX-2: a bare order in a government channel, 0 (§2.1, §3.6);
   - EX-3: Kazakh, +1 (§2.1).
   - They are marked as codebook examples, not corpus documents, and are excluded from the agreement summary on the page.
-- The gold label, or the codebook answer, is revealed only after the coder saves the item. The selected uuids are in `coder2_calibration_manifest.json`.
+- The gold label, or the codebook answer, is revealed only after the coder saves the item. For a comment the panel says that gold has no code-switching label, because that field started in wave 2. The selected uuids are in `coder2_calibration_manifest.json`.
+- **Rebuilt on 2026-10-11 with `--replace`:** tool 1.1, the glossary note above and PDF v1.2.1 replace the first build. The documents, their order and the package hash are unchanged; the manifest records the replaced HTML and the deleted v1.2 PDF.
+
+**Codebook v1.2.1 (2026-10-11), editorial note only.** The author asked for two notes in `docs/annotation_guidelines.md`; no labelling rule changed.
+- §8, the June gold sampling plan of 200 overlapping documents, is marked as historical.
+- Items 4-5 of Appendix A (language, actor_type) are marked as not used in blind wave-2 labelling.
+
+The change log in §10 has the row. The PDF given to the second coder is `annotation_guidelines_v1.2.1.pdf`; the build names the PDF by the version line of the codebook and refuses a PDF of another version.
 
 **Import.** `scripts/coder2_import.py --export <file>` reads the coder's JSON and checks:
 - the file format and checksum, so a file edited after export is refused;
-- the tool version, the package kind and the package hash against the forwarded HTML;
+- the tool version (equal to the version in the forwarded HTML), the package kind and the package hash against the forwarded HTML;
 - the ids: no foreign ids, no duplicates, none missing;
 - completeness and the label vocabulary, with the off_topic rules;
 - the timestamps: ISO with UTC offset, ordered, shown before every field, no field after the last save, all between start and export.
