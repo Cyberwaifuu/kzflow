@@ -103,7 +103,7 @@ The labelling file (`scripts/wave2_labelling.py build`) holds, per document: a n
 - Per document it holds only the id, the text, the Astana date, the word count and the comment flag, exactly as the blind interface shows them. Channel, stratum, p, first-pass labels, W2 ids and user_hash are not in the file. The build checks this with a whitelist of keys and searches the page for W2 ids and corpus doc_ids.
 - The K2 -> W2 -> document mapping is stored only in `sealed/wave2_kappa_pass2_coder2_map.parquet`. The build manifest is `sealed/coder2_package_manifest.json`.
 - The folder `data/annotation/wave2/sealed/coder2_package/` (git-ignored) holds the HTML and the codebook PDF, `annotation_guidelines_v<codebook version>.pdf`. The author forwards it without opening it, because the file shows which wave-2 documents are kappa documents.
-- **Rebuild.** The package is rebuilt when the author says the second coder is ready to start: that build takes the glossary snapshot (below) and the v1.2.1 PDF. Until then the folder holds the first build (tool 1.0, no glossary, PDF v1.2) and must not be forwarded.
+- **Rebuild.** The package is rebuilt when the author says the second coder is ready to start: that build takes the glossary snapshot (below) and the PDF of the current codebook version (v1.2.2 as of 2026-10-12). Until then the folder holds the first build (tool 1.0, no glossary, PDF v1.2) and must not be forwarded.
   - A written package is replaced only with `--replace`. With `--replace` a codebook PDF of an older version in the folder is deleted; any other file in the folder stops the build.
   - The manifest records the replaced HTML's SHA-256 and the deleted files.
   - The HTML is deterministic: the same inputs give the same bytes.
@@ -149,7 +149,24 @@ The labelling file (`scripts/wave2_labelling.py build`) holds, per document: a n
 - §8, the June gold sampling plan of 200 overlapping documents, is marked as historical.
 - Items 4-5 of Appendix A (language, actor_type) are marked as not used in blind wave-2 labelling.
 
-The change log in §10 has the row. The PDF given to the second coder is `annotation_guidelines_v1.2.1.pdf`; the build names the PDF by the version line of the codebook and refuses a PDF of another version.
+The change log in §10 has the row. The build names the PDF by the version line of the codebook and refuses a PDF of another version.
+
+**Codebook v1.2.2 (2026-10-12): a clarification aligned with gold practice.** Gold labels and the way gold was labelled do not change.
+- **Before:**
+  - §3.2 said that a sarcastic text gets confidence 1 (low);
+  - §6 listed sarcasm among the reasons for confidence 1.
+- **Gold practice never did this.** Gold has no on-topic document with confidence 1 (on-topic: confidence 2 - 133, 3 - 81; `docs/CLASSIFIER_PRECHECK_2026-10-01.md` B6, recounted on 2026-10-12), although ironic texts occur in it. Following the old §3.2 would make wave-2 confidence inconsistent with gold.
+- **Now:**
+  - confidence is the annotator's certainty in the labels (§6);
+  - irony and sarcasm are labelled by the author's real position, as before, and do not lower confidence by themselves;
+  - an ironic or sarcastic text gets the tag `#ирония` in the notes;
+  - §6 no longer lists sarcasm among the reasons for confidence 1, for consistency with §3.2.
+- **Wave 2:** when the clarification was made, 73 items were labelled, 5 of them with confidence 1. The author re-checks those 5 against v1.2.2; their ids were given to the author and are not recorded here.
+- **Builds:**
+  - the PDF is `annotation_guidelines_v1.2.2.pdf`;
+  - the codebook summary in the tool says the same (tag `#ирония`; irony does not lower confidence);
+  - the calibration tool is rebuilt with `--replace` (same documents, order and package hash);
+  - the kappa package will be built with this version.
 
 **Import.** `scripts/coder2_import.py --export <file>` reads the coder's JSON and checks:
 - the file format and checksum, so a file edited after export is refused;

@@ -349,14 +349,23 @@ def p13_replace() -> None:
 
 def p14_codebook() -> None:
     md = (PROJECT_ROOT / "docs" / "annotation_guidelines.md").read_text(encoding="utf-8")
-    check(cp.codebook_version(md) == "1.2.1" and cp.guidelines_pdf_name("1.2.1") == "annotation_guidelines_v1.2.1.pdf",
+    check(cp.codebook_version(md) == "1.2.2" and cp.guidelines_pdf_name("1.2.2") == "annotation_guidelines_v1.2.2.pdf",
           f"версия кодбука {cp.codebook_version(md)!r}; имя PDF по версии")
     sec8 = md[md.index("## 8."):md.index("## 9.")]
     app_a = md[md.index("## Приложение А"):md.index("## Приложение Б")]
     check("v1.2.1" in sec8 and "историческ" in sec8 and "v1.2.1" in app_a and "4–5" in app_a
           and "| 2026-10-11 | 1.2.1 |" in md, "редакционные примечания v1.2.1 к §8 и Приложению А, строка журнала")
+    sec32 = md[md.index("### 3.2."):md.index("### 3.3.")]
+    sec6 = md[md.index("## 6."):md.index("## 7.")]
+    low = next(line for line in sec6.splitlines() if line.startswith("| **1 (low)**"))
+    check("#ирония" in sec32 and "Confidence: 1" not in sec32 and "§6" in sec32 and "сарказм" not in low.lower()
+          and "| 2026-10-12 | 1.2.2 |" in md,
+          "v1.2.2: §3.2 — тег #ирония, без «сарказм → уверенность 1», ссылка на §6; в §6 сарказма нет среди причин 1")
     check(raises(lambda: cp.codebook_version("# без версии"), ValueError), "нет строки «Версия» → ValueError")
-    check(cp.tool_config("kappa")["codebook_version"] == "1.2.1", "версия кодбука — в конфигурации HTML")
+    check(cp.tool_config("kappa")["codebook_version"] == "1.2.2", "версия кодбука — в конфигурации HTML")
+    page = cp.render_html("kappa", cp.package_items(pass2_like(2)))
+    check("#ирония" in page and "уверенность 1 (§3.2)" not in page and "сомнения: сарказм" not in page,
+          "краткий кодбук в HTML: тег #ирония, сарказм не ведёт к уверенности 1")
 
 
 def d1_degenerate() -> None:
@@ -442,7 +451,7 @@ def main() -> None:
                       ("P7 примеры кодбука", p7_examples), ("P8 калибровочный HTML", p8_calibration_html),
                       ("P9 запись один раз", p9_write_once), ("P10 запечатанный список", p10_commitment),
                       ("P11 HTML кодбука", p11_guidelines), ("P12 снимок глоссария", p12_glossary),
-                      ("P13 пересборка по --replace", p13_replace), ("P14 кодбук v1.2.1", p14_codebook),
+                      ("P13 пересборка по --replace", p13_replace), ("P14 кодбук v1.2.2", p14_codebook),
                       ("D1 вырожденный ввод", d1_degenerate),
                       ("N1 отрицательный контроль", n1_negative)):
         print(f"\n[{title}]")

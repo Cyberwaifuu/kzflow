@@ -4,13 +4,13 @@
   "package_sha256": "cdeb9148b79e13eef33cbc226be1febad843d7e6016576c66af254f4a1fd6737",
   "html_file": "T_calibration_tool.html",
   "html_status": "replaced",
-  "html_sha256": "4aa2114659399b6d0ad022e7dccf5c6e0d1ce53d46e16dea6a5553498fc11f89",
-  "previous_html_sha256": "b2b343a4b6591616f8d98d7e9b920125c9f6c9235e669adaf44f863e5f07f2fb",
+  "html_sha256": "76fa48445da236c8f2d61dcc38bd78927a4d0a31b2ed68d2a199e503ce698021",
+  "previous_html_sha256": "4aa2114659399b6d0ad022e7dccf5c6e0d1ce53d46e16dea6a5553498fc11f89",
   "removed_files": [
-    "annotation_guidelines_v1.2.pdf"
+    "annotation_guidelines_v1.2.1.pdf"
   ],
-  "guidelines_pdf": "annotation_guidelines_v1.2.1.pdf",
-  "guidelines_pdf_sha256": "830fd65ed0451258067155b3195b45dd85a67d1ba2bdcceb5cacfd958625c6b5",
+  "guidelines_pdf": "annotation_guidelines_v1.2.2.pdf",
+  "guidelines_pdf_sha256": "d7ac0949f30fe63e6369d873aebc8d9588d726ec603b8a13d685d57ef072972f",
   "seed": 20261011,
   "rule": "docs/WAVE2_DECISIONS_2026-10-05.md (калибровка второго разметчика)",
   "excluded": {
@@ -36,35 +36,24 @@
     "077472a3-7eca-481d-a531-82b46dabd3fe",
     "ae3fdb22-a467-45c7-aa59-277c1fe88153"
   ],
-  "built_at": "2026-10-11T23:57:19+05:00",
+  "built_at": "2026-10-12T01:54:33+05:00",
   "run_identity": {
-    "git_commit": "c998397088be95c4fbbeb5a1c2f4658a07cdb116",
+    "git_commit": "5ca19ca6559f82bf3579b81025e451c8fdc657f8",
     "git_dirty": true,
     "dirty_paths": [
       "data/annotation/wave2/coder2_calibration/T_calibration_tool.html",
-      "data/annotation/wave2/coder2_calibration/annotation_guidelines_v1.2.pdf",
+      "data/annotation/wave2/coder2_calibration/annotation_guidelines_v1.2.1.pdf",
+      "docs/WAVE2_DECISIONS_2026-10-05.md",
       "docs/annotation_guidelines.md",
-      "scripts/coder2_import.py",
-      "scripts/coder2_package.py",
       "scripts/coder2_tool.html",
-      "tests/test_coder2_import.py",
       "tests/test_coder2_package.py"
     ],
     "untracked_paths": [
-      "data/annotation/wave2/coder2_calibration/annotation_guidelines_v1.2.1.pdf",
-      "docs/SENTIMENT_MODEL_DESIGN_2026-10-11.md",
-      "scripts/embed_store.py",
-      "scripts/sentiment_finetune.py",
-      "scripts/sentiment_select.py",
-      "scripts/sentiment_series.py",
-      "tests/test_embed_store.py",
-      "tests/test_sentiment_finetune.py",
-      "tests/test_sentiment_select.py",
-      "tests/test_sentiment_series.py"
+      "data/annotation/wave2/coder2_calibration/annotation_guidelines_v1.2.2.pdf"
     ],
     "code_clean": false
   },
-  "codebook_version": "1.2.1",
+  "codebook_version": "1.2.2",
   "summary": {
     "pool": 306,
     "pool_on_topic": 46,
