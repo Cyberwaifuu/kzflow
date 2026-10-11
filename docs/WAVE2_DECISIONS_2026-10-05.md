@@ -95,3 +95,62 @@ The labelling file (`scripts/wave2_labelling.py build`) holds, per document: a n
 ## Notes for future texts
 
 - **Gold-labelling hotkeys never worked.** The interface passed `{key: button label}` to `streamlit_shortcuts.add_keyboard_shortcuts`, while the installed version (0.3.0, installed 2026-06-07 00:00, just before the gold labelling, and unchanged since) expects `{button key: shortcut}`. No button carried a key such as `1` or `Enter`, so no shortcut could fire. Evidence: the mapping in the earliest interface in git (`9d89452`), the installed library code, and the install timestamp; the June interface itself is not in git. Any statement, for example in the earlier report, that hotkeys sped up the gold labelling is therefore inaccurate. Wave 2 uses its own handler, tested live.
+
+## Second coder for kappa (2026-10-11)
+
+**Package.** `scripts/coder2_package.py kappa` builds one self-contained offline HTML file (tool `coder2-tool 1.0`: no install, no network, no server).
+- It holds only the 100 sealed kappa documents, as K2-001...K2-100, in their relative wave-2 labelling order (`wave2_labelling.kappa_pass2`, decision (b) above). The sealed list is checked against its registered SHA-256 before the build.
+- Per document it holds only the id, the text, the Astana date, the word count and the comment flag, exactly as the blind interface shows them. Channel, stratum, p, first-pass labels, W2 ids and user_hash are not in the file. The build checks this with a whitelist of keys and searches the page for W2 ids and corpus doc_ids.
+- The K2 -> W2 -> document mapping is stored only in `sealed/wave2_kappa_pass2_coder2_map.parquet`. The build manifest is `sealed/coder2_package_manifest.json`.
+- The folder `data/annotation/wave2/sealed/coder2_package/` (git-ignored) holds the HTML and `annotation_guidelines_v1.2.pdf`. The author forwards it without opening it, because the file shows which wave-2 documents are kappa documents.
+
+**Tool.** Fields, validation messages, button labels, the topic list and the hotkeys are the same as in the blind interface (`annotation_ui.py`); `tests/test_coder2_package.py` compares them with the interface source.
+- **Differences from the blind interface:**
+  - The hotkeys also work by physical key position, so they fire under Russian and Kazakh keyboard layouts. The Streamlit handler reacts only to Latin characters; under the Kazakh layout the digit keys type letters.
+  - There is no «Пропустить» button; «Далее ->» moves on without saving, and the export is accepted only when every document is saved.
+  - A grid of all documents shows which ones are saved.
+- Progress is kept in the browser's localStorage. If the browser blocks storage, the page shows a warning.
+- The export button writes a JSON file with:
+  - the labels;
+  - per-document timestamps (shown, each field, saved);
+  - the coder's name, the tool version and the package hash (SHA-256 of the embedded document block);
+  - a checksum over the exported content.
+- A previous export can be restored into the page, so work can move to another browser.
+- The codebook summary inside the file says that the running code-switching glossary (§5.2) is not given to the second coder, so that the labelling stays independent. **Open for the author's confirmation.**
+
+**Calibration set (decided by the author on 2026-10-11, before the draw).** `scripts/coder2_package.py calibration` builds a separate HTML file, `data/annotation/wave2/coder2_calibration/T_calibration_tool.html`, from the same tool, for a joint training call.
+- **Exclusions:**
+  - the 20 drift documents, read from the sealed list after its hash is checked and never printed;
+  - every list in `data/annotation/recheck/` (T1) and the re-review list (T2);
+  - the five «СМИ» texts of the RE2 audit: non-government gold texts where, of the R2 pattern, only `сми\b` matches under Python `re`; there are 29 R2 hits and 5 such texts, as recorded;
+  - every gold document touched by rules (a)-(e) of the drift rule, because its gold label predates codebook v1.2.
+- **Pool:** 306 documents, 46 on-topic and 260 off-topic.
+- **Selection:** 5 on-topic and 5 off-topic documents by simple random sampling, seed 20261011, documents ordered by gold uuid. The display order is a permutation drawn by the same generator. The ids are T-01...T-10.
+- **Checks after the draw:** each exclusion list is checked again directly, not through the selection flags, and the set is checked to be disjoint from the kappa list.
+- **Codebook examples.** The pool holds no +1 document and no on-topic government document. So three worked examples come first, with their text taken verbatim from the codebook:
+  - EX-1: an official's direct speech in a government channel, +1 (§3.3);
+  - EX-2: a bare order in a government channel, 0 (§2.1, §3.6);
+  - EX-3: Kazakh, +1 (§2.1).
+  - They are marked as codebook examples, not corpus documents, and are excluded from the agreement summary on the page.
+- The gold label, or the codebook answer, is revealed only after the coder saves the item. The selected uuids are in `coder2_calibration_manifest.json`.
+
+**Import.** `scripts/coder2_import.py --export <file>` reads the coder's JSON and checks:
+- the file format and checksum, so a file edited after export is refused;
+- the tool version, the package kind and the package hash against the forwarded HTML;
+- the ids: no foreign ids, no duplicates, none missing;
+- completeness and the label vocabulary, with the off_topic rules;
+- the timestamps: ISO with UTC offset, ordered, shown before every field, no field after the last save, all between start and export.
+
+It writes `data/annotation/wave2/kappa_coder2.parquet`, with K2 ids, labels and timestamps and no texts, plus `kappa_coder2_import.json`. It never reads or writes the primary annotator's labels: it refuses the gold file, `labelling/` and `sealed/` as targets and never overwrites an existing file.
+
+### Consent template for the second coder (Russian)
+
+> **Согласие второго разметчика**
+>
+> Я, ______________________________ (ФИО), участвую в разметке документов для диссертационного исследования С. Д. Абеновой «Модели и методы анализа данных в социологических исследованиях» в качестве второго разметчика и подтверждаю, что:
+>
+> 1. Размечаю документы самостоятельно, по выданному кодбуку, и не обсуждаю разметку документов пакета ни с основным разметчиком, ни с другими людьми до сдачи результатов. Калибровочный созвон по учебным документам этим не ограничен.
+> 2. Не передаю, не пересылаю, не публикую и никому не показываю тексты документов и файлы пакета.
+> 3. Согласен(на) с тем, что моё имя будет указано в благодарностях диссертации и связанных с ней публикаций.
+>
+> Дата: ____________  Подпись: ______________________

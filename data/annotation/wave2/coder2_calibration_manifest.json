@@ -1,0 +1,90 @@
+{
+  "tool_version": "coder2-tool 1.0",
+  "package_id": "wave2-calibration-T",
+  "package_sha256": "cdeb9148b79e13eef33cbc226be1febad843d7e6016576c66af254f4a1fd6737",
+  "html_file": "T_calibration_tool.html",
+  "html_sha256": "b2b343a4b6591616f8d98d7e9b920125c9f6c9235e669adaf44f863e5f07f2fb",
+  "seed": 20261011,
+  "rule": "docs/WAVE2_DECISIONS_2026-10-05.md (калибровка второго разметчика)",
+  "excluded": {
+    "drift": 20,
+    "smi_only": 5,
+    "T1_list": 81,
+    "T2_rereview": 2,
+    "a_heat_tariffs": 21,
+    "b_no_kz_anchor": 77,
+    "c_grid_generation": 19,
+    "d_fuel_production": 22,
+    "e_gov_official_speech": 41
+  },
+  "selected_gold_uuid_in_T_order": [
+    "b8122d5d-dba2-4b73-90c5-6a6f294bd095",
+    "51f437c9-c0da-4afb-92fd-43dded82812a",
+    "6c8497f0-73c2-4786-a016-a42942909b36",
+    "6864c5d2-9092-4f36-85b9-3d7d58c1b4ce",
+    "e4a23594-779b-4842-b16a-ad56cc65ec05",
+    "8beeb4e1-8324-480e-a937-a34082c4da17",
+    "618e55c1-9d1a-4884-9348-75ed996b9505",
+    "276a76ad-a210-4009-873e-33e3c300e6ce",
+    "077472a3-7eca-481d-a531-82b46dabd3fe",
+    "ae3fdb22-a467-45c7-aa59-277c1fe88153"
+  ],
+  "built_at": "2026-10-11T23:06:26+05:00",
+  "run_identity": {
+    "git_commit": "6f37eab5453f3499f072514bbd07ede73a744d12",
+    "git_dirty": true,
+    "dirty_paths": [
+      "docs/WAVE2_DECISIONS_2026-10-05.md"
+    ],
+    "untracked_paths": [
+      "data/annotation/wave2/coder2_calibration/T_calibration_tool.html",
+      "data/annotation/wave2/coder2_calibration/annotation_guidelines_v1.2.pdf",
+      "data/annotation/wave2/coder2_calibration_manifest.json",
+      "docs/SENTIMENT_MODEL_DESIGN_2026-10-11.md",
+      "scripts/coder2_import.py",
+      "scripts/coder2_package.py",
+      "scripts/coder2_tool.html",
+      "scripts/embed_store.py",
+      "scripts/sentiment_finetune.py",
+      "scripts/sentiment_select.py",
+      "scripts/sentiment_series.py",
+      "tests/fixtures/coder2/export_synthetic.json",
+      "tests/fixtures/coder2/package_synthetic.html",
+      "tests/test_coder2_import.py",
+      "tests/test_coder2_package.py",
+      "tests/test_embed_store.py",
+      "tests/test_sentiment_finetune.py",
+      "tests/test_sentiment_select.py",
+      "tests/test_sentiment_series.py"
+    ],
+    "code_clean": false
+  },
+  "guidelines_pdf_sha256": "44d8fac7e803bcbd1709d8e7a72b2c7ba782a64b1b27d6b123f746d96e632fcb",
+  "summary": {
+    "pool": 306,
+    "pool_on_topic": 46,
+    "selected": 10,
+    "on_topic": 5,
+    "layer": {
+      "blogger": 6,
+      "mass": 4
+    },
+    "language": {
+      "kz": 5,
+      "ru": 3,
+      "mixed": 2
+    },
+    "sentiment": {
+      "0": 9,
+      "-1": 1
+    },
+    "comments": 4,
+    "codebook_examples": 3
+  },
+  "checks": {
+    "«СМИ»-текстов в золоте = 5 (RE2_AUDIT)": true,
+    "документов дрейфа найдено в золоте = 20": true,
+    "5 on-topic + 5 off-topic": true,
+    "в HTML нет uuid и doc_id_v3 золота": true
+  }
+}

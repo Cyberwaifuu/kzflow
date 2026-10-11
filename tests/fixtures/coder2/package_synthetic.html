@@ -1,0 +1,713 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Разметка K2 — второй разметчик</title>
+<!--
+  Офлайн-инструмент разметки второго разметчика (scripts/coder2_package.py собирает,
+  scripts/coder2_import.py импортирует экспорт). Без сети, сервера и установки.
+  Поля, проверки и клавиши — как в слепом режиме scripts/annotation_ui.py.
+-->
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --soft: #f6f8fa;
+    --accent: #ff4b4b; --accent-fg: #ffffff; --ok: #1a7f37; --ok-soft: #dafbe1;
+    --err: #cf222e; --err-soft: #ffebe9; --warn-soft: #fff8c5; --info-soft: #ddf4ff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 15px/1.5 "Segoe UI", system-ui, -apple-system, Arial, sans-serif; }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 22px; margin: 4px 0 2px; }
+  h3 { font-size: 15px; margin: 14px 0 6px; }
+  code { font-family: Consolas, "Courier New", monospace; font-size: 13px; background: var(--soft);
+         padding: 0 3px; border-radius: 3px; }
+  .meta { color: var(--muted); font-size: 13px; }
+  .banner { border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
+  .banner.warn { background: var(--warn-soft); }
+  .banner.example { background: var(--info-soft); font-size: 14px; }
+  .intro ol { margin: 6px 0; padding-left: 22px; }
+  .intro li { margin: 2px 0; }
+  .coder { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 10px 0;
+           padding: 10px 12px; background: var(--soft); border-radius: 8px; }
+  .coder input[type=text] { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px;
+                            min-width: 220px; }
+  .filebtn { cursor: pointer; border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 7px 10px; }
+  .filebtn:hover { border-color: var(--accent); }
+  details.codebook { border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; margin: 10px 0; }
+  details.codebook summary { cursor: pointer; font-weight: 600; }
+  .cb { font-size: 14px; }
+  .cb table { border-collapse: collapse; width: 100%; }
+  .cb td { border: 1px solid var(--line); padding: 3px 6px; vertical-align: top; }
+  .cb ul { padding-left: 20px; margin: 4px 0; }
+  .bar { height: 6px; background: var(--soft); border-radius: 3px; overflow: hidden; margin-top: 12px; }
+  .bar > div { height: 100%; background: var(--accent); width: 0; }
+  #progress-text { margin: 6px 0; }
+  #flash { min-height: 0; }
+  .flash { border-radius: 8px; padding: 9px 12px; margin: 8px 0; }
+  .flash.success { background: var(--ok-soft); }
+  .flash.error { background: var(--err-soft); }
+  .flash.info { background: var(--info-soft); }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
+  .grid { display: grid; grid-template-columns: 3fr 2fr; gap: 28px; }
+  @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+  .textbox { height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 12px;
+             white-space: pre-wrap; overflow-wrap: anywhere; }
+  .field-title { display: block; font-weight: 600; margin: 12px 0 6px; }
+  .field-title:first-child { margin-top: 0; }
+  .req { font-weight: 400; color: var(--muted); }
+  .btnrow { display: grid; gap: 8px; grid-auto-flow: column; grid-auto-columns: 1fr; }
+  button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: #fff; color: var(--fg);
+           border-radius: 8px; padding: 7px 10px; }
+  button:hover { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; border-color: var(--line); }
+  button.on, button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .topics label { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; cursor: pointer; }
+  textarea { width: 100%; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px;
+             resize: vertical; }
+  .navrow { display: grid; grid-template-columns: 1fr 2fr 1fr; gap: 10px; margin: 6px 0 12px; }
+  #reveal { border: 2px solid var(--line); border-radius: 8px; padding: 10px 12px; margin: 12px 0; }
+  .yes { color: var(--ok); font-weight: 600; } .no { color: var(--err); font-weight: 600; }
+  details.navbox { margin: 8px 0; } details.navbox summary { cursor: pointer; }
+  #nav-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 4px; margin-top: 8px; }
+  #nav-grid button { padding: 3px 2px; font-size: 12px; border-radius: 5px; }
+  #nav-grid button.saved { background: var(--ok-soft); border-color: #8fd19e; }
+  #nav-grid button.cur { outline: 2px solid var(--accent); outline-offset: 1px; }
+  footer { color: var(--muted); font-size: 13px; margin-top: 16px; border-top: 1px solid var(--line); padding-top: 8px; }
+</style>
+</head>
+<body>
+<noscript><p>Для работы инструмента нужен JavaScript.</p></noscript>
+<div class="wrap">
+  <h1 id="title"></h1>
+  <div class="meta"><span id="tool-version"></span> · пакет <code id="pkg-hash"></code></div>
+  <div id="storage-warning" class="banner warn" hidden>Браузер не даёт сохранять прогресс (хранилище
+    localStorage недоступно). Метки живут только до закрытия вкладки — делайте экспорт после каждых
+    нескольких документов и восстанавливайте из него.</div>
+
+  <section class="intro" data-kind="kappa" hidden>
+    <ol>
+      <li>Введите своё имя — оно записывается в файл экспорта.</li>
+      <li>Разметьте все документы по кодбуку: кратко — ниже, полностью — в PDF рядом с этим файлом.
+        Работайте самостоятельно: не обсуждайте документы и никому не пересылайте их тексты.</li>
+      <li>Прогресс сохраняется в этом браузере сам. До конца работы не переносите этот файл в другую папку
+        и не очищайте данные браузера. Чтобы продолжить в другом браузере или на другом компьютере, сделайте
+        экспорт и там нажмите «Восстановить из экспорта».</li>
+      <li>Когда сохранены все документы, нажмите «Экспорт меток» и отправьте полученный JSON-файл.
+        Экспорт можно делать и по ходу работы, как резервную копию.</li>
+    </ol>
+  </section>
+  <section class="intro" data-kind="calibration" hidden>
+    <ol>
+      <li>Калибровка для совместного созвона: сначала примеры из кодбука, затем 10 документов из уже
+        размеченного набора. В основной пакет они не входят, их можно обсуждать.</li>
+      <li>Разметьте документ и сохраните — после сохранения появится ответ: метка золотого набора или ответ
+        кодбука. Примеры кодбука в статистику согласия не входят.</li>
+    </ol>
+  </section>
+
+  <div class="coder">
+    <label for="coder">Имя разметчика:</label>
+    <input id="coder" type="text" autocomplete="name" spellcheck="false">
+    <button id="export" type="button">Экспорт меток (JSON)</button>
+    <label class="filebtn" for="restore">Восстановить из экспорта</label>
+    <input id="restore" type="file" accept=".json,application/json" hidden>
+    <span id="export-status" class="meta"></span>
+  </div>
+
+  <details class="codebook">
+    <summary>Кодбук — кратко (полный текст v1.2 — в PDF рядом с этим файлом)</summary>
+    <div class="cb">
+      <h3>1. Тональность (§2, §3)</h3>
+      <p><b>Общий принцип.</b> Тональность — это оценка, которую выражает сам текст, а не знак события (§2.1).</p>
+      <ul>
+        <li><b>+1</b> — автор подаёт событие или меру как хорошее: оценочные слова («наконец-то», «отличная
+          новость»), явно названная польза для людей или экономики, одобрение плана, 👍.</li>
+        <li><b>0</b> — информация без оценки, в том числе о хороших или плохих событиях; план или обещание, о
+          котором просто сообщается. Масштаб и цифры сами по себе — не оценка («Завод мощностью 100 тонн
+          запущен» → 0).</li>
+        <li><b>−1</b> — критика, недовольство, тревога, пессимизм, скепсис или недоверие («Опять обещают, не
+          верю»).</li>
+      </ul>
+      <ul>
+        <li>Есть и позитив, и негатив — по доминирующей интонации; если обе части равно сильны — 0 (§3.1).</li>
+        <li>Ирония и сарказм — по реальной позиции автора, уверенность 1 (§3.2).</li>
+        <li>Пересказ чужого мнения без оценки цитирующего — 0; с оценкой — по интонации автора (§3.3).</li>
+        <li>Канал госоргана: прямая речь его должностного лица размечается по оценке, выраженной в речи; речь
+          других лиц (эксперты, депутаты, бизнес) и иностранных должностных лиц — по общему правилу (§3.3).
+          Голое поручение или план — 0, поручение с названной пользой — +1 (§3.6).</li>
+        <li>Риторический вопрос с критикой — −1; вопрос-запрос информации — 0 (§3.4).</li>
+        <li>Не размечайте по отдельным словам («инфляция» сама по себе нейтральна) и по собственному
+          политическому мнению (§7).</li>
+      </ul>
+      <h3>2. Тема (§4) — одна или несколько</h3>
+      <table>
+        <tr><td><code>currency</code></td><td>курс тенге, валютная политика, обмен валют, действия Нацбанка по курсу</td></tr>
+        <tr><td><code>inflation</code></td><td>инфляция, рост цен на товары, индекс потребительских цен</td></tr>
+        <tr><td><code>tariffs</code></td><td>тарифы ЖКХ, коммунальные услуги и платежи, мораторий; тепло и отопление, в том
+          числе ТЭЦ как поставщик тепла; тарифы на электроэнергию для потребителей</td></tr>
+        <tr><td><code>fuel</code></td><td>только внутренние цены на топливо: бензин, АИ-92, дизель, ГСМ. Экспорт, добыча и
+          переработка нефти и газа → <code>other</code></td></tr>
+        <tr><td><code>taxes</code></td><td>налоги, Налоговый кодекс, НДС, ИПН, налоговая реформа</td></tr>
+        <tr><td><code>pensions</code></td><td>пенсии, ЕНПФ, пенсионные накопления, пенсионная реформа</td></tr>
+        <tr><td><code>wages</code></td><td>зарплаты, минимальная зарплата, МРП</td></tr>
+        <tr><td><code>policy_rate</code></td><td>только базовая ставка Нацбанка: решения, ожидания, оценки. РЕПО и другие
+          инструменты денежного рынка → <code>other</code></td></tr>
+        <tr><td><code>other</code></td><td>другая экономическая тема, в том числе электросети и генерация как отрасль
+          (KEGOC, ГЭС, ТЭС, ВИЭ, строительство станций)</td></tr>
+        <tr><td><code>off_topic</code></td><td>не экономика. Ставится единственной темой, тональность — 0 (§3.5)</td></tr>
+      </table>
+      <ul>
+        <li>Экономика других стран или мировых рынков без названной связи с Казахстаном → <code>off_topic</code>.
+          Связь — казахстанские цены, тенге, бюджет, компании, рынок труда или решения властей РК. Комментарий
+          под казахстанским постом размечается по его собственному тексту (§3.8).</li>
+        <li>Недовольство только ошибкой издания (опечатка, перепутанные единицы) → <code>off_topic</code>;
+          недовольство экономическим предметом — по §2, тема по предмету (§3.7).</li>
+        <li>Реклама размечается по общим правилам: обычно <code>off_topic</code> или 0 (§3.9).</li>
+        <li>Хочется отметить 4 темы и больше — перепроверьте: документ, вероятно, слишком общий.</li>
+      </ul>
+      <h3>3. Уверенность (§6)</h3>
+      <p><b>3</b> — документ однозначен; <b>2</b> — лёгкая двусмысленность, но решение очевидно; <b>1</b> —
+        сомнения: сарказм, неполный контекст, непонятная казахская фраза. При уверенности 1 коротко напишите в
+        примечании, что неясно.</p>
+      <h3>4. Code-switching — только у комментариев (§5.2)</h3>
+      <p><b>Да</b> — в речи автора есть слово или фраза другого языка: внутри предложения («Рынок сам
+        реттейді», «через приложение арқылы»), русская основа с казахским окончанием («качествасы»), смена
+        языка в пределах одного комментария.</p>
+      <p><b>Нет</b> — имена собственные, названия организаций, брендов и программ, топонимы; цитаты и названия
+        в кавычках, хештеги, ссылки; перевод в скобках; названия реалий («той», «аким» в русском тексте);
+        устоявшиеся заимствования, которые казахская газета написала бы в этом предложении («бюджет»,
+        «бензин», «онлайн», «штраф»). Русское слово, у которого есть обиходный казахский эквивалент («именно» —
+        дәл, «через» — арқылы, «рынок» — нарық, «качество» — сапа), — это переключение.</p>
+      <p>Глоссарий пограничных слов (§5.2) ведёт основной разметчик; вам он не передаётся, чтобы разметка
+        оставалась независимой. Решайте по правилу; спорные слова можно записать в примечание.</p>
+      <p>Пост, где один и тот же текст дан на казахском и на русском, размечается один раз, по содержанию (§5.1).</p>
+      <h3>5. Как работать (§7)</h3>
+      <ul>
+        <li>Читайте текст до конца: сарказм может быть в последнем предложении.</li>
+        <li>Казахский текст не пропускайте: при сомнении — переводчик и уверенность 1.</li>
+        <li>Канал, автор, язык и слой здесь не показываются — размечайте по тексту. Пункты 4–5 чек-листа
+          (Приложение А в PDF: язык и actor_type) в этом инструменте не применяются.</li>
+        <li>Перерыв 10 минут после каждых 25 документов.</li>
+      </ul>
+    </div>
+  </details>
+
+  <div class="bar"><div id="bar-fill"></div></div>
+  <div id="progress-text"></div>
+  <div id="flash"></div>
+  <hr>
+  <div class="grid">
+    <section>
+      <div id="example-banner" class="banner example" hidden></div>
+      <div id="doc-meta"></div>
+      <div class="field-title">ТЕКСТ:</div>
+      <div id="doc-text" class="textbox" tabindex="0"></div>
+    </section>
+    <section>
+      <div class="field-title">ТОНАЛЬНОСТЬ <span class="req">(обязательно)</span></div>
+      <div id="sentiment" class="btnrow"></div>
+      <div class="field-title">ТЕМА <span class="req">(обязательно ≥ 1; можно несколько)</span></div>
+      <div id="topics" class="topics"></div>
+      <div class="field-title">УВЕРЕННОСТЬ <span class="req">(обязательно)</span></div>
+      <div id="confidence" class="btnrow"></div>
+      <div id="cs-block" hidden>
+        <div class="field-title">ЕСТЬ CODE-SWITCHING? <span class="req">(обязательно для комментария)</span></div>
+        <div id="codeswitching" class="btnrow"></div>
+      </div>
+      <label class="field-title" for="notes">ПРИМЕЧАНИЯ <span class="req">(опционально)</span></label>
+      <textarea id="notes" rows="3"></textarea>
+    </section>
+  </div>
+  <div id="reveal" hidden></div>
+  <hr>
+  <div class="navrow">
+    <button id="back" type="button">← Назад</button>
+    <button id="save" type="button" class="primary"></button>
+    <button id="next" type="button">Далее →</button>
+  </div>
+  <div id="calib-stats" hidden></div>
+  <details class="navbox" open>
+    <summary>Все документы (зелёные — сохранены)</summary>
+    <div id="nav-grid"></div>
+  </details>
+  <footer>Клавиши: <b>1 / 2 / 3</b> — тональность +1 / 0 / −1; <b>4 / 5 / 6</b> — уверенность 1 / 2 / 3;
+    <b>Y / N</b> — code-switching да / нет (у комментариев); <b>Enter</b> — сохранить и далее. В полях ввода
+    клавиши не действуют. Темы — мышью.</footer>
+</div>
+
+<script type="application/json" id="config">{"kind":"kappa","tool_version":"coder2-tool 1.0","package_id":"wave2-kappa-K2","title":"Разметка K2 — второй разметчик","export_format":"sp-coder-labels","export_format_version":1,"topics":["currency","inflation","tariffs","fuel","taxes","pensions","wages","policy_rate","other","off_topic"],"topic_labels":{"currency":"currency — курс/валюта","inflation":"inflation — инфляция/рост цен","tariffs":"tariffs — тарифы ЖКХ","fuel":"fuel — топливо/ГСМ","taxes":"taxes — налоги","pensions":"pensions — пенсии/ЕНПФ","wages":"wages — зарплаты/МРП","policy_rate":"policy_rate — базовая ставка","other":"other — другая эконом. тема","off_topic":"off_topic — НЕ экономика (исключается)"},"sentiment_order":[1,0,-1],"sentiment_labels":{"1":"⊕ Позитив (+1)","0":"○ Нейтрал (0)","-1":"⊖ Негатив (−1)"},"confidence_order":[1,2,3],"confidence_labels":{"1":"1 — low","2":"2 — med","3":"3 — high"},"cs_labels":{"yes":"Да — есть code-switching","no":"Нет code-switching"},"save_label":"Сохранить и далее →","hotkeys":{"1":["sentiment",1],"2":["sentiment",0],"3":["sentiment",-1],"4":["confidence",1],"5":["confidence",2],"6":["confidence",3],"y":["codeswitching","yes"],"n":["codeswitching","no"],"enter":["save",null]}}</script>
+<script type="application/json" id="items">[{"id":"K2-001","text":"Цены опять выросли, как жить на эту зарплату?","date":"2026-03-15","word_count":8,"is_comment":true},{"id":"K2-002","text":"Курс тенге стабилизировался, это хорошо для бизнеса","date":"2026-03-16","word_count":7,"is_comment":false},{"id":"K2-003","text":"Тарифтер тағы көтерілді, бұл әділетсіз","date":"","word_count":5,"is_comment":false},{"id":"K2-004","text":"Футбол: «Астана» выиграла \u003c/script>\u003cb>не жирный\u003c/b>","date":"2026-04-01","word_count":5,"is_comment":false},{"id":"K2-005","text":"Рынок сам реттейді, через приложение арқылы оплатил","date":"2026-04-02","word_count":7,"is_comment":true},{"id":"K2-006","text":"Нацбанк сохранил базовую ставку на уровне 18%","date":"2026-05-20","word_count":7,"is_comment":false}]</script>
+<script type="application/json" id="answers">null</script>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+
+  // --- SHA-256 (FIPS 180-4) на чистом JS: без crypto.subtle, работает из file:// ---
+  var K = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2];
+  function rotr(x, n) { return (x >>> n) | (x << (32 - n)); }
+  function sha256Hex(str) {
+    var bytes = new TextEncoder().encode(str);
+    var len = bytes.length, total = Math.ceil((len + 9) / 64) * 64;
+    var buf = new Uint8Array(total);
+    buf.set(bytes);
+    buf[len] = 0x80;
+    var dv = new DataView(buf.buffer);
+    dv.setUint32(total - 8, Math.floor(len / 0x20000000));
+    dv.setUint32(total - 4, (len * 8) >>> 0);
+    var H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    var W = new Uint32Array(64);
+    for (var off = 0; off < total; off += 64) {
+      var i;
+      for (i = 0; i < 16; i++) W[i] = dv.getUint32(off + 4 * i);
+      for (i = 16; i < 64; i++) {
+        var s0 = rotr(W[i - 15], 7) ^ rotr(W[i - 15], 18) ^ (W[i - 15] >>> 3);
+        var s1 = rotr(W[i - 2], 17) ^ rotr(W[i - 2], 19) ^ (W[i - 2] >>> 10);
+        W[i] = (W[i - 16] + s0 + W[i - 7] + s1) >>> 0;
+      }
+      var a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+      for (i = 0; i < 64; i++) {
+        var t1 = (h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + W[i]) >>> 0;
+        var t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
+        h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+      H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+    }
+    return H.map(function (v) { return ('00000000' + v.toString(16)).slice(-8); }).join('');
+  }
+
+  // --- Данные пакета ---
+  var CONFIG = JSON.parse($('config').textContent);
+  var ITEMS_TEXT = $('items').textContent;
+  var ITEMS = JSON.parse(ITEMS_TEXT);
+  var ANSWERS = JSON.parse($('answers').textContent);
+  var PACKAGE_SHA = sha256Hex(ITEMS_TEXT);
+  var KIND = CONFIG.kind;
+  var N = ITEMS.length;
+  var STORE_KEY = 'sp-coder2:' + CONFIG.package_id + ':' + PACKAGE_SHA.slice(0, 16);
+  var FIELDS = ['sentiment', 'topics', 'confidence', 'codeswitching', 'notes'];
+  var EXPORT_HEAD = /^\{"export_sha256":"([0-9a-f]{64})","payload":/;
+  // Клавиша по физической позиции — для раскладок, где e.key не латиница или не цифра
+  // (русская: Y → «н»; казахская: 2 → «ә»).
+  var CODE_KEYS = {Digit1: '1', Digit2: '2', Digit3: '3', Digit4: '4', Digit5: '5', Digit6: '6',
+    Numpad1: '1', Numpad2: '2', Numpad3: '3', Numpad4: '4', Numpad5: '5', Numpad6: '6',
+    KeyY: 'y', KeyN: 'n', Enter: 'enter', NumpadEnter: 'enter'};
+
+  // --- Состояние: localStorage под try/catch ---
+  function emptyTs() {
+    return {shown: [], sentiment: [], topics: [], confidence: [], codeswitching: [], notes: [], saved: []};
+  }
+  function freshState() {
+    return {v: 1, coder: '', started_at: null, last_ms: 0, cur: 0, unexported: false, exported_at: null, items: {}};
+  }
+  var storageOk = true;
+  function warnStorage() { storageOk = false; $('storage-warning').hidden = false; }
+  function loadState() {
+    try {
+      localStorage.setItem(STORE_KEY + ':probe', '1');
+      localStorage.removeItem(STORE_KEY + ':probe');
+      var raw = localStorage.getItem(STORE_KEY);
+      if (raw) {
+        var s = JSON.parse(raw);
+        if (s && s.v === 1 && s.items) return s;
+      }
+    } catch (err) { warnStorage(); }
+    return null;
+  }
+  function persist() {
+    if (!storageOk) return;
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (err) { warnStorage(); }
+  }
+
+  var state = loadState();
+  // Время строго возрастает внутри пакета (и после перезагрузки): импорт проверяет порядок.
+  function pad(n, w) { return ('000' + n).slice(-(w || 2)); }
+  function isoLocal(d) {
+    var off = -d.getTimezoneOffset(), a = Math.abs(off);
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' +
+      pad(d.getMinutes()) + ':' + pad(d.getSeconds()) + '.' + pad(d.getMilliseconds(), 3) +
+      (off >= 0 ? '+' : '-') + pad(Math.floor(a / 60)) + ':' + pad(a % 60);
+  }
+  function nowIso() {
+    var ms = Date.now();
+    if (ms <= state.last_ms) ms = state.last_ms + 1;
+    state.last_ms = ms;
+    return isoLocal(new Date(ms));
+  }
+  if (!state) { state = freshState(); state.started_at = nowIso(); persist(); }
+  function itemState(id) {
+    if (!state.items[id]) state.items[id] = {saved: false, labels: null, ts: emptyTs()};
+    return state.items[id];
+  }
+  function isSaved(id) { return !!(state.items[id] && state.items[id].saved); }
+  function nSaved() { return ITEMS.filter(function (it) { return isSaved(it.id); }).length; }
+  function firstUnsaved() {
+    for (var i = 0; i < N; i++) if (!isSaved(ITEMS[i].id)) return i;
+    return -1;
+  }
+
+  // --- Черновик текущего документа: поля до сохранения ---
+  var draft = null;
+  function startDraft(item) {
+    var st = state.items[item.id];
+    var base = st && st.labels ? st.labels :
+      {sentiment: null, topics: [], confidence: null, codeswitching: null, notes: ''};
+    draft = {id: item.id, labels: JSON.parse(JSON.stringify(base)),
+             ts: {sentiment: [], topics: [], confidence: [], codeswitching: [], notes: []}, dirty: false};
+  }
+  function setField(field, value) {
+    draft.labels[field] = value;
+    draft.ts[field].push(nowIso());
+    draft.dirty = true;
+    renderForm();
+  }
+
+  // --- Отрисовка ---
+  function flash(level, msg) {
+    var box = $('flash');
+    box.textContent = '';
+    if (!level) return;
+    var div = document.createElement('div');
+    div.className = 'flash ' + level;
+    div.textContent = msg;
+    box.appendChild(div);
+  }
+  function choiceButtons(containerId, field, order, labels) {
+    var box = $(containerId);
+    order.forEach(function (v) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = labels[String(v)];
+      b.dataset.value = JSON.stringify(v);
+      b.addEventListener('click', function () { setField(field, v); });
+      box.appendChild(b);
+    });
+  }
+  function markButtons(containerId, value) {
+    Array.prototype.forEach.call($(containerId).children, function (b) {
+      var on = JSON.stringify(value) === b.dataset.value;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+  function buildStatic() {
+    $('title').textContent = CONFIG.title;
+    $('tool-version').textContent = CONFIG.tool_version;
+    $('pkg-hash').textContent = PACKAGE_SHA.slice(0, 16);
+    Array.prototype.forEach.call(document.querySelectorAll('.intro'), function (s) {
+      s.hidden = s.dataset.kind !== KIND;
+    });
+    choiceButtons('sentiment', 'sentiment', CONFIG.sentiment_order, CONFIG.sentiment_labels);
+    choiceButtons('confidence', 'confidence', CONFIG.confidence_order, CONFIG.confidence_labels);
+    choiceButtons('codeswitching', 'codeswitching', ['yes', 'no'], CONFIG.cs_labels);
+    CONFIG.topics.forEach(function (t) {
+      var label = document.createElement('label');
+      var box = document.createElement('input');
+      box.type = 'checkbox';
+      box.value = t;
+      box.addEventListener('change', function () {
+        var chosen = CONFIG.topics.filter(function (x) {
+          return $('topics').querySelector('input[value="' + x + '"]').checked;
+        });
+        setField('topics', chosen);
+      });
+      label.appendChild(box);
+      label.appendChild(document.createTextNode(CONFIG.topic_labels[t] || t));
+      $('topics').appendChild(label);
+    });
+    ITEMS.forEach(function (it, i) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = it.id;
+      b.addEventListener('click', function () { go(i); });
+      $('nav-grid').appendChild(b);
+    });
+    $('save').textContent = CONFIG.save_label;
+  }
+  function renderForm() {
+    var item = ITEMS[state.cur], L = draft.labels;
+    markButtons('sentiment', L.sentiment);
+    markButtons('confidence', L.confidence);
+    markButtons('codeswitching', L.codeswitching);
+    $('cs-block').hidden = !item.is_comment;
+    Array.prototype.forEach.call($('topics').querySelectorAll('input'), function (box) {
+      box.checked = L.topics.indexOf(box.value) >= 0;
+    });
+    if ($('notes').value !== L.notes) $('notes').value = L.notes || '';
+  }
+  function sentimentText(v) { return CONFIG.sentiment_labels[String(v)]; }
+  function topicsText(list) { return list.map(function (t) { return CONFIG.topic_labels[t] || t; }).join('; '); }
+  function sameSet(a, b) { return a.length === b.length && a.every(function (x) { return b.indexOf(x) >= 0; }); }
+  function appendLine(box, label, text, cls) {
+    var p = document.createElement('div');
+    var b = document.createElement('b');
+    b.textContent = label;
+    p.appendChild(b);
+    var span = document.createElement('span');
+    span.textContent = ' ' + text;
+    if (cls) span.className = cls;
+    p.appendChild(span);
+    box.appendChild(p);
+  }
+  function renderReveal() {
+    var box = $('reveal'), item = ITEMS[state.cur];
+    box.textContent = '';
+    box.hidden = true;
+    if (!ANSWERS || !isSaved(item.id)) return;
+    var ans = ANSWERS[item.id], mine = state.items[item.id].labels;
+    box.hidden = false;
+    if (ans.source === 'codebook') {
+      appendLine(box, 'Ответ кодбука (' + ans.section + '):', 'тональность ' + sentimentText(ans.sentiment));
+      appendLine(box, 'Почему:', ans.explanation);
+      appendLine(box, 'Тема:', (ans.topics ? topicsText(ans.topics) + '. ' : '') + ans.topic_note);
+    } else {
+      appendLine(box, 'Метка золотого набора:', 'тональность ' + sentimentText(ans.sentiment) + '; темы: ' +
+        topicsText(ans.topics));
+    }
+    appendLine(box, 'Ваш ответ:', 'тональность ' + sentimentText(mine.sentiment) + '; темы: ' + topicsText(mine.topics));
+    var sOk = mine.sentiment === ans.sentiment;
+    appendLine(box, 'Тональность:', sOk ? 'совпала' : 'не совпала', sOk ? 'yes' : 'no');
+    if (ans.topics) {
+      var tOk = sameSet(mine.topics, ans.topics);
+      appendLine(box, 'Темы:', tOk ? 'совпали' : 'не совпали', tOk ? 'yes' : 'no');
+    }
+    if (ans.source === 'codebook') {
+      appendLine(box, '', 'Пример кодбука — в статистику согласия не входит.');
+    }
+  }
+  function renderCalibStats() {
+    if (KIND !== 'calibration') return;
+    var gold = ITEMS.filter(function (it) { return it.kind === 'gold' && isSaved(it.id); });
+    var s = 0, t = 0;
+    gold.forEach(function (it) {
+      var mine = state.items[it.id].labels, ans = ANSWERS[it.id];
+      if (mine.sentiment === ans.sentiment) s += 1;
+      if (sameSet(mine.topics, ans.topics)) t += 1;
+    });
+    var nGold = ITEMS.filter(function (it) { return it.kind === 'gold'; }).length;
+    $('calib-stats').hidden = false;
+    $('calib-stats').textContent = 'Согласие с золотым набором (без примеров кодбука): сохранено ' + gold.length +
+      ' из ' + nGold + '; тональность совпала в ' + s + ', темы целиком — в ' + t + '.';
+  }
+  function render() {
+    var item = ITEMS[state.cur], done = nSaved();
+    $('bar-fill').style.width = (100 * done / N) + '%';
+    $('progress-text').innerHTML = '';
+    var strong = document.createElement('b');
+    strong.textContent = 'Размечено: ' + done + ' / ' + N;
+    $('progress-text').appendChild(strong);
+    $('progress-text').appendChild(document.createTextNode(' · осталось ' + (N - done) + ' · позиция ' +
+      (state.cur + 1) + ' из ' + N + (state.cur === N - 1 ? ' · это последний документ' : '')));
+    var banner = $('example-banner');
+    banner.hidden = !item.context;
+    banner.textContent = item.context || '';
+    var meta = $('doc-meta');
+    meta.textContent = '';
+    appendLine(meta, 'Документ:', item.id);
+    if (item.date) appendLine(meta, 'Дата:', item.date);
+    appendLine(meta, 'Длина:', item.word_count + ' слов');
+    $('doc-text').textContent = item.text;
+    $('doc-text').scrollTop = 0;
+    $('back').disabled = state.cur === 0;
+    $('next').disabled = state.cur === N - 1;
+    Array.prototype.forEach.call($('nav-grid').children, function (b, i) {
+      b.classList.toggle('saved', isSaved(ITEMS[i].id));
+      b.classList.toggle('cur', i === state.cur);
+    });
+    var status = state.exported_at ? 'Последний экспорт: ' + state.exported_at.slice(0, 16).replace('T', ' ') : '';
+    if (state.unexported) status += (status ? '. ' : '') + 'Есть сохранения после последнего экспорта.';
+    $('export-status').textContent = status;
+    renderForm();
+    renderReveal();
+    renderCalibStats();
+  }
+
+  // --- Навигация и сохранение ---
+  function show(index) {
+    state.cur = index;
+    var item = ITEMS[index];
+    itemState(item.id).ts.shown.push(nowIso());
+    persist();
+    startDraft(item);
+    render();
+  }
+  function go(index) {
+    if (index < 0 || index >= N || index === state.cur) return;
+    if (draft && draft.dirty && !window.confirm('Изменения в этом документе не сохранены и будут потеряны. Перейти?')) {
+      return;
+    }
+    flash(null);
+    show(index);
+  }
+  function problems() {
+    var p = [], L = draft.labels, item = ITEMS[state.cur];
+    if (L.sentiment === null) p.push('выберите ТОНАЛЬНОСТЬ (+1 / 0 / −1)');
+    if (!L.topics.length) p.push('выберите хотя бы одну ТЕМУ');
+    if (L.confidence === null) p.push('выберите УВЕРЕННОСТЬ (1 / 2 / 3)');
+    if (item.is_comment && L.codeswitching === null) p.push('ответьте, есть ли CODE-SWITCHING (да / нет)');
+    if (L.topics.indexOf('off_topic') >= 0) {
+      if (L.topics.length > 1) p.push('off_topic не комбинируется с другими темами');
+      if (L.sentiment !== null && L.sentiment !== 0) p.push('для off_topic тональность должна быть Нейтрал (0)');
+    }
+    return p;
+  }
+  function save() {
+    var item = ITEMS[state.cur], p = problems();
+    if (p.length) { flash('error', 'Нельзя сохранить: ' + p.join('; ') + '.'); return; }
+    var st = itemState(item.id);
+    FIELDS.forEach(function (f) { st.ts[f] = st.ts[f].concat(draft.ts[f]); });
+    st.ts.saved.push(nowIso());
+    st.labels = {sentiment: draft.labels.sentiment, topics: draft.labels.topics.slice(),
+                 confidence: draft.labels.confidence,
+                 codeswitching: item.is_comment ? draft.labels.codeswitching : null,
+                 notes: (draft.labels.notes || '').trim()};
+    st.saved = true;
+    state.unexported = true;
+    persist();
+    if (KIND === 'calibration' || state.cur === N - 1) {
+      startDraft(item);
+      render();
+      flash('success', 'Сохранено (' + item.id + ').' + (KIND === 'calibration' ? ' Ответ — под формой.' :
+        ' Это последний документ: проверьте список ниже и сделайте экспорт.'));
+      return;
+    }
+    show(state.cur + 1);
+    flash('success', 'Сохранено (' + item.id + ').');
+  }
+  function onSaveKey() {
+    var item = ITEMS[state.cur];
+    if (KIND === 'calibration' && isSaved(item.id) && !draft.dirty && state.cur < N - 1) { go(state.cur + 1); return; }
+    save();
+  }
+
+  // --- Экспорт и восстановление ---
+  function fileName(coder) {
+    var safe = coder.replace(/[^0-9A-Za-zА-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүҺһІі_-]+/g, '_').slice(0, 40) || 'coder';
+    var d = new Date();
+    return (KIND === 'kappa' ? 'K2_labels_' : 'T_calibration_') + safe + '_' + d.getFullYear() + pad(d.getMonth() + 1) +
+      pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes()) + '.json';
+  }
+  function download(text, name) {
+    var blob = new Blob([text], {type: 'application/json'});
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  }
+  function doExport() {
+    var coder = ($('coder').value || '').trim();
+    if (!coder) {
+      flash('error', 'Введите имя разметчика — оно записывается в файл экспорта.');
+      $('coder').focus();
+      return;
+    }
+    state.coder = coder;
+    var items = ITEMS.map(function (it) {
+      var st = state.items[it.id], saved = !!(st && st.saved), L = saved ? st.labels : null;
+      return {id: it.id, saved: saved, sentiment: L ? L.sentiment : null, topics: L ? L.topics : null,
+              confidence: L ? L.confidence : null, codeswitching: L ? L.codeswitching : null,
+              notes: L ? L.notes : null, ts: st ? st.ts : emptyTs()};
+    });
+    var done = items.filter(function (x) { return x.saved; }).length;
+    var payload = {format: CONFIG.export_format, format_version: CONFIG.export_format_version,
+                   tool_version: CONFIG.tool_version, package_kind: KIND, package_id: CONFIG.package_id,
+                   package_sha256: PACKAGE_SHA, coder: coder, started_at: state.started_at, exported_at: nowIso(),
+                   complete: done === N, user_agent: navigator.userAgent, items: items};
+    var body = JSON.stringify(payload);
+    var name = fileName(coder);
+    download('{"export_sha256":"' + sha256Hex(body) + '","payload":' + body + '}\n', name);
+    state.unexported = false;
+    state.exported_at = payload.exported_at;
+    persist();
+    render();
+    flash('success', 'Экспорт: сохранено ' + done + ' из ' + N + ', файл ' + name + '.' +
+      (done === N ? ' Разметка завершена — отправьте этот файл.' : ' Разметка не закончена: это резервная копия.'));
+  }
+  function maxMs(p) {
+    var m = Date.parse(p.exported_at) || 0;
+    p.items.forEach(function (x) {
+      Object.keys(x.ts || {}).forEach(function (k) {
+        (x.ts[k] || []).forEach(function (t) { m = Math.max(m, Date.parse(t) || 0); });
+      });
+    });
+    return m;
+  }
+  function restoreFrom(raw) {
+    var text = raw.replace(/^﻿/, '').replace(/\s+$/, '');
+    var m = EXPORT_HEAD.exec(text);
+    if (!m || text.charAt(text.length - 1) !== '}') { flash('error', 'Это не файл экспорта этого инструмента.'); return; }
+    var body = text.slice(m[0].length, -1);
+    if (sha256Hex(body) !== m[1]) { flash('error', 'Контрольная сумма не сходится: файл изменён после экспорта.'); return; }
+    var p;
+    try { p = JSON.parse(body); } catch (err) { flash('error', 'Файл экспорта не читается.'); return; }
+    if (p.package_sha256 !== PACKAGE_SHA) { flash('error', 'Этот экспорт сделан в другом пакете.'); return; }
+    var inFile = p.items.filter(function (x) { return x.saved; }).length;
+    if (!window.confirm('Восстановить: в файле сохранено ' + inFile + ' из ' + N + ' (сейчас в браузере ' + nSaved() +
+      '). Прогресс в браузере будет заменён. Продолжить?')) return;
+    var s = freshState();
+    s.coder = p.coder || '';
+    s.started_at = p.started_at;
+    s.exported_at = p.exported_at;
+    s.last_ms = maxMs(p);
+    p.items.forEach(function (x) {
+      s.items[x.id] = {saved: !!x.saved, ts: x.ts || emptyTs(), labels: x.saved ? {sentiment: x.sentiment,
+        topics: x.topics, confidence: x.confidence, codeswitching: x.codeswitching, notes: x.notes || ''} : null};
+    });
+    state = s;
+    $('coder').value = state.coder;
+    var start = firstUnsaved();
+    show(start === -1 ? 0 : start);
+    flash('success', 'Восстановлено из экспорта: сохранено ' + inFile + ' из ' + N + '.');
+  }
+
+  // --- События ---
+  buildStatic();
+  $('coder').value = state.coder || '';
+  $('coder').addEventListener('change', function () { state.coder = $('coder').value.trim(); persist(); });
+  $('notes').addEventListener('input', function () { draft.labels.notes = $('notes').value; draft.dirty = true; });
+  $('notes').addEventListener('change', function () { draft.ts.notes.push(nowIso()); });
+  $('save').addEventListener('click', save);
+  $('back').addEventListener('click', function () { go(state.cur - 1); });
+  $('next').addEventListener('click', function () { go(state.cur + 1); });
+  $('export').addEventListener('click', doExport);
+  $('restore').addEventListener('change', function (e) {
+    var file = e.target.files && e.target.files[0];
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () { restoreFrom(String(reader.result)); e.target.value = ''; };
+    reader.onerror = function () { flash('error', 'Файл не читается.'); e.target.value = ''; };
+    reader.readAsText(file, 'utf-8');
+  });
+  document.addEventListener('keydown', function (e) {
+    var t = e.target, tag = ((t && t.tagName) || '').toLowerCase();
+    if (tag === 'textarea' || tag === 'select' || (t && t.isContentEditable)) return;
+    if (tag === 'input' && ['checkbox', 'radio', 'button'].indexOf((t.type || '').toLowerCase()) < 0) return;
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    var key = (e.key || '').toLowerCase();
+    if (!CONFIG.hotkeys[key] && (key === 'enter' || !/^[ -~]$/.test(e.key || ''))) key = CODE_KEYS[e.code] || '';
+    var action = CONFIG.hotkeys[key];
+    if (!action) return;
+    e.preventDefault();
+    if (action[0] === 'save') { onSaveKey(); return; }
+    if (action[0] === 'codeswitching' && !ITEMS[state.cur].is_comment) return;
+    setField(action[0], action[1]);
+  });
+
+  var first = firstUnsaved();
+  show(first === -1 ? Math.min(state.cur || 0, N - 1) : first);
+})();
+</script>
+</body>
+</html>
