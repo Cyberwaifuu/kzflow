@@ -371,7 +371,10 @@ def ardl_blog_tests(se, f: pd.DataFrame, K: int = LAG_RANGE) -> dict:
         idx = [c.index(names.index(f"S_blog_L{j}")) for j in range(1, qb + 1)]
         b, V = res.params[idx], np.asarray(res.cov_params())[np.ix_(idx, idx)]
         W = float(b @ np.linalg.solve(V, b))
-        return {"W": W, "p": float(stats.chi2.sf(W, qb)), "cols": c, "idx": idx}
+        Vc = np.asarray(OLS(yv, A).fit().cov_params())[np.ix_(idx, idx)]
+        Wc = float(b @ np.linalg.solve(Vc, b))
+        return {"W": W, "p": float(stats.chi2.sf(W, qb)), "W_classic": Wc, "p_classic": float(stats.chi2.sf(Wc, qb)),
+                "n": n, "k": A.shape[1], "cols": c, "idx": idx}
 
     grid = range(1, K + 1)
     qm, qg = min(product(grid, grid), key=lambda q: bic(cols(q[0], q[1], K)))
@@ -379,6 +382,30 @@ def ardl_blog_tests(se, f: pd.DataFrame, K: int = LAG_RANGE) -> dict:
     return {"c": {"q_mass": qm, "q_gov": qg, **wald(cols(qm, qg, K), K)},
             "c_post": {"q_mass": qm2, "q_gov": qg2, "q_blog": qb2, **wald(cols(qm2, qg2, qb2), qb2)},
             "y": yv, "X": Xv, "n": n}
+
+
+def fixed_b_cv(q: int, b: float, *, N: int = 1000, draws: int = 10000, alpha: float = 0.05,
+               seed: int = 20261013) -> float:
+    rng = np.random.default_rng(seed)
+    M = max(1, round(b * N))
+    stats_ = []
+    for start in range(0, draws, 1000):
+        e = rng.standard_normal((min(1000, draws - start), N, q))
+        mean = e.mean(axis=1)
+        S = bartlett_lrv(e - mean[:, None, :], M)
+        stats_.append(N * np.einsum("mi,mi->m", mean, np.linalg.solve(S, mean[..., None])[..., 0]))
+    return float(np.quantile(np.concatenate(stats_), 1 - alpha))
+
+
+def bartlett_lrv(u: np.ndarray, M: int) -> np.ndarray:
+    """Долгосрочная ковариация по ядру Бартлетта (веса 1 - j/M), /N; u - пачка (m, N, q)."""
+    N = u.shape[1]
+    ut = np.ascontiguousarray(u.transpose(0, 2, 1))
+    S = ut @ u / N
+    for j in range(1, M):
+        G = ut[:, :, j:] @ u[:, :N - j, :] / N
+        S += (1 - j / M) * (G + G.transpose(0, 2, 1))
+    return S
 
 
 def oracle_blog_wald(se, f: pd.DataFrame, K: int = LAG_RANGE) -> dict:
@@ -398,9 +425,12 @@ def oracle_blog_wald(se, f: pd.DataFrame, K: int = LAG_RANGE) -> dict:
     return out
 
 
+SCENARIOS = (("A", 0.0), ("b005", 0.05), ("b020", 0.20), ("full", 0.45))   # β2: размер и мощность
+
+
 def e11_procedures() -> None:
-    print(f"\n[E11] Процедуры теста S_blog → S_mass: ложные отвержения (β2 = 0) и мощность (β2 = 0.45), "
-          f"T = 200, лаги 1..{LAG_RANGE}, {R_PROC} повторений")
+    print(f"\n[E11] Процедуры теста S_blog → S_mass: ложные отвержения (β2 = 0) и мощность (β2 = 0.05, 0.20, "
+          f"0.45), T = 200, лаги 1..{LAG_RANGE}, {R_PROC} повторений")
     se = _se()
     K = LAG_RANGE
     # Независимая проверка Wald (c): ковариация Newey-West, посчитанная в тесте.
@@ -412,14 +442,30 @@ def e11_procedures() -> None:
     bi = b[c["idx"]]
     W = float(bi @ np.linalg.solve(V[np.ix_(c["idx"], c["idx"])], bi))
     check(abs(c["W"] / W - 1) < 1e-8, f"(c) HAC Wald по {K} лагам S_blog = {c['W']:.4f}, в тесте {W:.4f}")
-    procs = ("a_bic", "a_aic", "a_hqic", "b_var_max", "c_ardl", "c_post")
-    rej = {(s, pr): 0 for s in ("A", "full") for pr in procs}
+    Vc = (u @ u / (r["n"] - A.shape[1])) * np.linalg.inv(A.T @ A)
+    Wc = float(bi @ np.linalg.solve(Vc[np.ix_(c["idx"], c["idx"])], bi))
+    check(abs(c["W_classic"] / Wc - 1) < 1e-8, f"(c) классический Wald = {c['W_classic']:.4f}, в тесте {Wc:.4f}")
+    # Фиксированное b: ширина статистики M = L + 1 (веса 1 - l/(L+1)), b = M / n.
+    b_ratio = (se.nw_maxlags(r["n"]) + 1) / r["n"]
+    chi_cv = float(stats.chi2.ppf(0.95, K))
+    from statsmodels.stats.sandwich_covariance import S_hac_simple
+    x = np.random.default_rng(1).standard_normal((1000, K))
+    M_sim = round(b_ratio * 1000)
+    ref = S_hac_simple(x, nlags=M_sim - 1) / 1000
+    dev = float(np.max(np.abs(bartlett_lrv(x[None], M_sim)[0] - ref)))
+    check(dev < 1e-12, f"ядро симулятора (M = {M_sim}) = S_hac_simple statsmodels (Δ {dev:.1e})")
+    cv0 = fixed_b_cv(K, 0.0, draws=40000)
+    cv_fb = fixed_b_cv(K, b_ratio)
+    check(abs(cv0 / chi_cv - 1) < 0.03, f"симулятор без автоковариаций (M = 1): {cv0:.3f} ≈ χ²({K}) {chi_cv:.3f}")
+    check(cv_fb > chi_cv, f"фиксированное b = {b_ratio:.4f}: критическое значение {cv_fb:.3f} > χ²({K}) {chi_cv:.3f}")
+    procs = ("a_bic", "a_aic", "a_hqic", "b_var_max", "c_ardl", "c_fixed_b", "c_fixed_b_df", "c_classic", "c_post")
+    rej = {(s, pr): 0 for s, _ in SCENARIOS for pr in procs}
     orders = {(s, k): [] for s in ("A", "full") for k in ("bic", "aic", "hqic", "c_q_gov", "c_post_q_blog")}
     zeros = 0
     by_qgov = {"under": [0, 0], "ok": [0, 0]}                 # (c) в сценарии A: q_gov < 3 и >= 3
     oracle = {k: 0 for k in (f"hac_{K}", f"classic_{K}", "hac_1", "classic_1")}
     for s in range(8000, 8000 + R_PROC):
-        for scen, beta in (("A", 0.0), ("full", 0.45)):
+        for scen, beta in SCENARIOS:
             f = dgp(s, beta_blog=beta)
             ch = se.var_orders(f, maxlags=K)["chosen"]
             cache: dict[int, float] = {}
@@ -432,14 +478,20 @@ def e11_procedures() -> None:
             for crit in ("bic", "aic", "hqic"):
                 zeros += ch[crit] == 0
                 p = max(ch[crit], 1)
-                orders[(scen, crit)].append(p)
+                if (scen, crit) in orders:
+                    orders[(scen, crit)].append(p)
                 rej[(scen, f"a_{crit}")] += gp(p) < 0.05
             rej[(scen, "b_var_max")] += gp(K) < 0.05
             t = ardl_blog_tests(se, f)
-            rej[(scen, "c_ardl")] += t["c"]["p"] < 0.05
+            tc = t["c"]
+            rej[(scen, "c_ardl")] += tc["p"] < 0.05
+            rej[(scen, "c_fixed_b")] += tc["W"] * tc["n"] / (tc["n"] - tc["k"]) > cv_fb   # без поправки n/(n-k)
+            rej[(scen, "c_fixed_b_df")] += tc["W"] > cv_fb                                 # с поправкой, как модуль
+            rej[(scen, "c_classic")] += tc["p_classic"] < 0.05
             rej[(scen, "c_post")] += t["c_post"]["p"] < 0.05
-            orders[(scen, "c_q_gov")].append(t["c"]["q_gov"])
-            orders[(scen, "c_post_q_blog")].append(t["c_post"]["q_blog"])
+            if (scen, "c_q_gov") in orders:
+                orders[(scen, "c_q_gov")].append(tc["q_gov"])
+                orders[(scen, "c_post_q_blog")].append(t["c_post"]["q_blog"])
             if scen == "A":
                 cell = by_qgov["under" if t["c"]["q_gov"] < 3 else "ok"]
                 cell[0] += 1
@@ -450,10 +502,12 @@ def e11_procedures() -> None:
     dist = {f"{scen}:{k}": {str(o): v.count(o) for o in sorted(set(v))} for (scen, k), v in orders.items()}
     split = {k: {"n": v[0], "false_rejection": v[1] / max(v[0], 1)} for k, v in by_qgov.items()}
     orc = {k: v / R_PROC for k, v in oracle.items()}
-    MC["procedures"] = {"rates": rate, "orders": dist, "var_order_zero_selected": zeros, "replications": R_PROC,
-                        "lag_range": K, "c_by_q_gov_A": split, "oracle_wald_A": orc}
+    MC["procedures"] = {"rates": rate, "counts": {f"{s_}:{pr}": v for (s_, pr), v in rej.items()}, "orders": dist,
+                        "var_order_zero_selected": zeros, "replications": R_PROC, "lag_range": K,
+                        "c_by_q_gov_A": split, "oracle_wald_A": orc,
+                        "fixed_b": {"b": b_ratio, "cv": cv_fb, "cv_M1": cv0, "chi2_cv": chi_cv}}
     for pr in procs:
-        print(f"  наблюдение: {pr:10s} ложные отвержения {rate['A:' + pr]:.3f}, мощность {rate['full:' + pr]:.3f}")
+        print(f"  наблюдение: {pr:12s} " + ", ".join(f"β2={beta:.2f} {rate[f'{scen}:{pr}']:.3f}" for scen, beta in SCENARIOS))
     for k in ("bic", "aic", "hqic", "c_q_gov", "c_post_q_blog"):
         print(f"  наблюдение: порядки {k}: A {dist['A:' + k]}, полный {dist['full:' + k]}")
     print(f"  наблюдение: (c) по q_gov в сценарии A {split}; истинные порядки, Wald {orc}")
@@ -464,6 +518,12 @@ def e11_procedures() -> None:
     check(rate["A:a_bic"] >= 0.30, f"(a) VAR, порядок по BIC: ложные отвержения {rate['A:a_bic']:.3f} ≥ 0.30 (недобор порядка)")
     weak = {pr: rate["full:" + pr] for pr in procs if rate["full:" + pr] < 0.90}
     check(not weak, f"мощность при β2 = 0.45 ≥ 0.90 у всех процедур ({weak or 'все'})")
+    # Та же статистика, критическое значение больше χ² -> не чаще χ² в каждом сценарии.
+    check(all(rej[(s_, "c_fixed_b_df")] <= rej[(s_, "c_ardl")] for s_, _ in SCENARIOS),
+          "фиксированное b (с поправкой) отвергает не чаще χ² в каждом сценарии")
+    mono = {pr: [round(rate[f"{s_}:{pr}"], 3) for s_ in ("b005", "b020", "full")] for pr in ("b_var_max", "c_classic")}
+    check(all(v[1] > v[0] and v[2] >= v[1] for v in mono.values()),
+          f"мощность растёт с β2 (0.05 → 0.20 → 0.45): {mono}")
 
 
 def e7_ljung_box() -> None:

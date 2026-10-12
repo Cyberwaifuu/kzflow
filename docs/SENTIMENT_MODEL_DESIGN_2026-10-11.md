@@ -152,36 +152,66 @@ Reading: the rejections come from confounding, not from a small-sample size dist
 
 **Draft limitation wording for the article and the dissertation.** It replaces the earlier text, which attributed the 66.0 % rejection rate to small-sample size distortion.
 
-> *Limitation (revised).* In the calibration study, the Granger test of S_blog -> S_mass rejected the null hypothesis in 66.0 % of replications under the null scenario (β₂ = 0, T = 200). An earlier version of this text attributed this to small-sample size distortion. Re-simulating the same data-generating process does not support that interpretation. In this process S_gov drives S_blog at lag 2 and S_mass at lag 3, so S_blog(t-1) carries information on S_gov(t-3), which drives S_mass(t). When S_gov is omitted, S_blog Granger-causes S_mass in the bivariate information set although it has no effect on S_mass. The rejections therefore reflect an omitted common driver, not a distortion of the test's size. With 300 replications at T = 200 and a nominal level of 5 %, a bivariate VAR test of S_blog -> S_mass rejected in 69.0 % of replications at lag order p = 1 (95 % CI 63.8-74.2 %, normal approximation), close to the reported 66.0 %, and in 57.7 %, 51.3 % and 48.7 % at p = 2, 3 and 4. In a three-variable VAR that includes S_gov, with an order at least as long as the longest lag in the process, the rejection rate was at the nominal level: 3.7 % at p = 3 and 5.3 % at p = 4. In a control process without a common driver (β₁ = β₂ = 0), the bivariate test rejected in 4.0 % of replications (p = 3). The three-variable test also over-rejected when its order was shorter than the lag of S_gov (58.0 % at p = 1, 32.7 % at p = 2). The lag order used in the original calibration was not recorded, so the match at p = 1 is indicative rather than a reconstruction. Granger results in this study are therefore interpreted only as descriptive evidence, conditional on the full system and on a sufficient lag order.
+> *Limitation (revised).* In the calibration study, the Granger test of S_blog -> S_mass rejected the null hypothesis in 66.0 % of replications under the null scenario (β₂ = 0, T = 200). An earlier version of this text attributed this rate to small-sample size distortion. A re-simulation of the same data-generating process does not support that reading. In this process S_gov drives S_blog at lag 2 and S_mass at lag 3, so S_blog(t-1) carries information on S_gov(t-3), which drives S_mass(t). In the bivariate information set {S_blog, S_mass} the hypothesis of no Granger causality is therefore false even though S_blog has no effect on S_mass: the rejections reflect an omitted common driver, not a distortion of the test's size; Granger-causality conclusions are conditional on the information set [1]. In 300 replications at T = 200 and a nominal level of 5 %, the bivariate test rejected in 69.0 % of replications at lag order p = 1 (95 % CI 63.8-74.2 %), close to the reported 66.0 %, and in 57.7 %, 51.3 % and 48.7 % at p = 2, 3 and 4. Once S_gov entered a three-variable VAR whose order covered its lag, the rejection rate fell to the nominal level: 3.7 % at p = 3 and 5.3 % at p = 4. A control process without a common driver (β₁ = β₂ = 0) gave 4.0 % for the bivariate test at p = 3. The lag order matters as much as the information set: the three-variable test still over-rejected at p = 1 and p = 2 (58.0 % and 32.7 %), and with the order selected by BIC it rejected in 57.7 % of replications. The lag order of the original calibration was not recorded, so the match at p = 1 is indicative rather than a reconstruction.
+>
+> [1] H. Lütkepohl, "Non-causality due to omitted variables," *Journal of Econometrics*, vol. 19, no. 2-3, pp. 367-378, 1982.
 
-The last sentence depends on the specification and may change with it.
+Notes on this draft (2026-10-13):
+
+- **Interpretation is not fixed here.** Whether Granger results are read as descriptive or inferential is fixed by the specification. The closing sentence of the earlier draft is removed until then.
+- **Reference [1]** is verified bibliographically (RePEc), but its content has not been read. It is therefore attached only to the general statement that Granger-causality conclusions depend on the information set.
+- **The two 57.7 % figures are separate computations.** The bivariate test at p = 2 (E10, seeds 7000-7299) and the BIC-ordered three-variable VAR (E11, seeds 8000-8299) each rejected in 173 of 300 replications.
 
 **Under-fitted VAR order (finding for the specification).** In this process, the Granger test of S_blog -> S_mass in the three-variable VAR over-rejects when the VAR order is below the longest true lag of *any* variable in the system. Here that lag is S_gov(t-3), not a lag of the variable under test: 0.580 at p = 1, 0.327 at p = 2, nominal at p >= 3 (table above). A rule "order >= longest lag under test" would not prevent the problem, because the tested blogger lag is 1.
 
-**End-to-end comparison of test procedures for S_blog -> S_mass** (E11, 2026-10-13). Each procedure runs from order selection to the test decision. Both rates come from the same 300 seeds: the false-rejection rate in scenario A (β2 = 0) and the power on the article's full process (β2 = 0.45). Settings: T = 200, 5 % level, lag range 1..7. That range was assumed for this comparison; the specification pre-registers the actual one. Expectations were written down before the run.
+**End-to-end comparison of test procedures for S_blog -> S_mass** (E11, 2026-10-13). Each procedure runs from order selection to the test decision. All columns use the same 300 seeds (8000-8299): the false-rejection rate (size) in scenario A (β2 = 0), and the power at β2 = 0.05, 0.20 and 0.45 (0.45 is the article's full process). Settings: T = 200, 5 % level, lag range 1..7. That range was assumed for this comparison; the specification pre-registers the actual one. Expectations were written down before each run. The size and 0.45 columns were run first, without the fixed-b and classical rows; the 0.05 and 0.20 columns and those two rows were added in a second run.
 
-| procedure | expected false rejection | false rejection (β2 = 0) | power (β2 = 0.45) | selected orders, scenario A (of 300) |
-|---|---|---|---|---|
-| (a) three-variable VAR, order by BIC | 0.45-0.60 | **0.577** | 1.000 | p = 1: 222, 2: 76, 3: 2 |
-| (a) three-variable VAR, order by HQIC | 0.15-0.45 | **0.307** | 1.000 | 1: 47, 2: 156, 3: 97 |
-| (a) three-variable VAR, order by AIC | 0.05-0.20 | **0.137** | 1.000 | 2: 60, 3: 223, 4: 14, 5: 2, 6: 1 |
-| (b) three-variable VAR at the upper bound, p = 7 | 0.03-0.08 | **0.063** | 1.000 | - |
-| (c) ARDL for S_mass: lags of S_gov and S_mass by BIC (1..7 each); S_blog lags 1..7 not selected, tested jointly by HAC Wald, χ²(7) | 0.06-0.15 | **0.173** | 1.000 | q_gov = 3: 267, < 3: 22, > 3: 11 |
-| (c′) cautionary: the S_blog order is also selected by BIC, then the selected lags are tested (post-selection) | above (c) | **0.127** | 1.000 | q_blog = 1: 292, 2: 5, 3: 3 |
+| procedure | size, β2 = 0 | power, 0.05 | power, 0.20 | power, 0.45 | expected: size / 0.05 / 0.20 |
+|---|---|---|---|---|---|
+| (a) three-variable VAR, order by BIC | **0.577** | 0.847 | 1.000 | 1.000 | 0.45-0.60 / 0.55-0.70 / 0.90-1.00 |
+| (a) three-variable VAR, order by HQIC | **0.307** | 0.510 | 0.940 | 1.000 | 0.15-0.45 / 0.30-0.45 / 0.85-1.00 |
+| (a) three-variable VAR, order by AIC | **0.137** | 0.230 | 0.870 | 1.000 | 0.05-0.20 / 0.15-0.30 / 0.85-0.98 |
+| (b) three-variable VAR at the upper bound, p = 7 | **0.063** | 0.080 | 0.677 | 1.000 | 0.03-0.08 / 0.06-0.12 / 0.60-0.85 |
+| (c) ARDL, HAC Wald, χ²(7) critical value | **0.173** | 0.233 | 0.807 | 1.000 | 0.06-0.15 in the first run / 0.18-0.30 / 0.75-0.92 |
+| (c) ARDL, HAC Wald, fixed-b critical value, statistic without the n/(n-k) correction (Kiefer-Vogelsang as derived) | **0.123** | 0.157 | 0.717 | 1.000 | 0.15-0.25 / 0.17-0.32 / 0.75-0.92 |
+| (c) ARDL, HAC Wald, fixed-b critical value, statistic with the n/(n-k) correction (as the module computes it) | **0.110** | 0.147 | 0.673 | 1.000 | 0.10-0.16 / 0.12-0.25 / 0.70-0.90 |
+| (c) ARDL, classical Wald, χ²(7) (reference) | **0.083** | 0.130 | 0.720 | 1.000 | 0.06-0.10 / 0.08-0.15 / 0.65-0.85 |
+| (c′) cautionary: the S_blog order is also selected by BIC, then the selected lags are tested (post-selection) | **0.127** | 0.240 | 0.950 | 1.000 | above (c) / - / - |
 
-Selected VAR orders on the full process differ by at most 7 per cell (BIC identical); the ARDL orders are identical, because the S_blog lags are in every candidate model.
+The ARDL rows (c) share one specification: S_mass on its own lags and the lags of S_gov, each order chosen by BIC over 1..7; S_blog lags 1..7 are always in the model, not selected, and tested jointly; n = 193. The HAC Wald statistic uses Bartlett weights with L = 4, the module's rule.
+
+The fixed-b critical value was simulated in the test; published tables were not looked up or compared. Setup: location model with q = 7 and b = (L + 1)/n = 5/193 = 0.0259, N = 1,000, Bartlett bandwidth M = 26, 10,000 draws, seed 20261013. Result: **17.67**, against χ²(7) = 14.07 and the 14.5-16.5 expected. Two checks on the simulator: without autocovariances it gives 14.22 (40,000 draws); its kernel matches statsmodels `S_hac_simple`.
+
+Selected orders, scenario A, out of 300:
+
+- VAR by BIC: p = 1 in 222, p = 2 in 76, p = 3 in 2.
+- VAR by HQIC: 1 in 47, 2 in 156, 3 in 97.
+- VAR by AIC: 2 in 60, 3 in 223, 4 in 14, 5 in 2, 6 in 1.
+- ARDL q_gov: 3 in 267, below 3 in 22, above 3 in 11.
+- (c′) q_blog: 1 in 292, 2 in 5, 3 in 3.
+
+On the full process the VAR orders differ by at most 7 per cell (BIC is identical), and the ARDL orders are identical, because the S_blog lags are in every candidate model.
 
 Reading:
 
-- **Power does not separate the procedures at β2 = 0.45**: every procedure rejects in all replications. A smaller effect would be needed to compare power; the article's own calibration used β = 0.05 and 0.20. This was not run.
-- **Order selection is the main hazard in (a).** BIC under-fits the VAR (order 1 or 2 in 298 of 300 replications) and rejects falsely in 57.7 % of replications. AIC under-fits less often and still rejects falsely in 13.7 %. Only the upper-bound VAR (b) stays near the nominal level. The "largest order chosen by any criterion" was not measured separately.
-- **(c) is above its expectation, mainly because of the HAC Wald test, not the selection.** When BIC chose q_gov < 3 (22 replications), the false-rejection rate was 0.50. When it chose q_gov >= 3 (278 replications), the rate was 0.147. With the true orders imposed (q_mass = 1, q_gov = 3), the HAC Wald test of the 7 S_blog lags rejects falsely in 0.140 of replications, against 0.053 for the classical Wald test. With one S_blog lag the two tests give 0.063 and 0.057. So the HAC Wald with 7 joint restrictions over-rejects at n = 193. The process has iid errors, so the classical Wald test is valid here; real series may not have them.
-- **(c′) is below (c), against the expectation.** BIC kept a single S_blog lag in 292 of 300 replications, so (c′) usually tests one restriction. The post-selection effect is barely visible in this process. Its lower rate does not make it valid in general.
+- **Only two procedures hold the nominal level: (b) VAR(7) at 0.063 and the ARDL classical Wald at 0.083.** The classical rate includes the 22 replications with q_gov < 3; with the true orders imposed it is 0.053. Their power is 0.080 and 0.130 at β2 = 0.05, 0.677 and 0.720 at β2 = 0.20, and 1.000 at 0.45. An effect of 0.05 is practically undetectable at T = 200. For comparison, the article's calibration of a single-coefficient OLS test reported 11.5 % at 0.05 and 97 % at 0.20; joint tests over 7 lags give up much of that at 0.20.
+- **The higher rejection rates of the BIC- and HQIC-ordered VARs and of (c′) are not interpretable as power.** Their size is distorted (0.577, 0.307, 0.127), so many of their rejections at β2 = 0.05 would occur without any effect. Size-adjusted power was not computed.
+- **Fixed-b critical values reduce the HAC over-rejection but do not reach the nominal level.** Size falls from 0.173 to 0.123 without and 0.110 with the n/(n-k) correction. Power at 0.20 falls with it, from 0.807 to 0.717 and 0.673. The decomposition of the χ² row in scenario A still holds:
+  - When BIC chose q_gov < 3 (22 replications), the false-rejection rate was 0.50; for q_gov >= 3, 0.147.
+  - With the true orders imposed (q_mass = 1, q_gov = 3), the HAC Wald over 7 lags rejects in 0.140 of replications against 0.053 for the classical test; over one lag, 0.063 against 0.057.
+
+  The process has iid errors, so the classical Wald test is valid here. Real series may have serially correlated errors, where it is not.
+- **Many tested lags cost power.** (c′) usually tests one S_blog lag and reaches 0.950 at 0.20, against 0.720 for the classical test over 7 lags, but its size is 0.127. A single blogger lag fixed in advance rather than chosen from the data would avoid the post-selection problem with one restriction. It was not measured.
+- **(c′) is below (c), against the first expectation.** BIC kept a single S_blog lag in 292 of 300 replications, so (c′) usually tests one restriction; the post-selection effect is barely visible in this process. That does not make it valid in general.
 
 For the specification:
 
-- Do not select the Granger VAR order by BIC or HQIC: use the upper bound of the pre-registered range, as in (b).
-- If the ARDL route is used for blogger influence, the joint HAC Wald with many lags needs a small-sample remedy, chosen in the specification. Candidates: fixed-b critical values (Kiefer-Vogelsang), a bootstrap, or fewer pre-registered blogger lags. None of these was measured.
+- Do not select the Granger VAR order by BIC or HQIC; use the upper bound of the pre-registered range, as in (b). At T = 200 its power is 0.68 at β2 = 0.20 and 0.08 at 0.05. T = 274 was not measured.
+- If the ARDL route is used for blogger influence, choose the test before seeing data:
+  - classical Wald: valid only if the residuals are serially uncorrelated;
+  - HAC Wald: needs more than fixed-b critical values at this n.
+
+  Further options, none measured: a bootstrap, fewer pre-registered blogger lags, a single pre-registered lag.
 - Ljung-Box as a gate before testing was not measured. Granger results across orders remain a robustness report.
 
 **Test thresholds changed after the first run (2026-10-12).** Three statistical thresholds in `tests/test_sentiment_estimate.py` failed on the first run and were changed. In each case the independent recomputation and the code were correct; the threshold was the problem. All other thresholds were set before the first run and kept.
