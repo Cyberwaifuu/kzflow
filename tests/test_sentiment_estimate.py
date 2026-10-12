@@ -6,6 +6,7 @@ import json
 import math
 import sys
 import tempfile
+from itertools import product
 from pathlib import Path
 
 import numpy as np
@@ -25,6 +26,8 @@ R_COEF = 200
 R_SEL = 100
 R_GRANGER = 300
 R_CONF = 300
+R_PROC = 300
+LAG_RANGE = 7          # диапазон лагов 1..7 для сравнения процедур (неделя суточных лагов); итог - в спецификации
 # Истинные коэффициенты процесса - литералы теста, не из модуля.
 TRUE_MASS = {"const": 0.05, "S_gov_L3": 0.25, "S_blog_L1": 0.45}
 TRUE_BLOG = {"const": 0.0, "S_blog_L1": 0.3, "S_gov_L2": 0.35}
@@ -81,8 +84,8 @@ def ols(y: np.ndarray, X: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return b, y - X @ b
 
 
-def newey_west(X: np.ndarray, u: np.ndarray, L: int) -> np.ndarray:
-    """Ошибки Newey-West: ядро Бартлетта, поправка n/(n-k) - расчёт теста."""
+def newey_west_cov(X: np.ndarray, u: np.ndarray, L: int) -> np.ndarray:
+    """Ковариация Newey-West: ядро Бартлетта, поправка n/(n-k) - расчёт теста."""
     n, k = X.shape
     xu = X * u[:, None]
     S = xu.T @ xu
@@ -90,7 +93,12 @@ def newey_west(X: np.ndarray, u: np.ndarray, L: int) -> np.ndarray:
         G = xu[lag_:].T @ xu[:-lag_]
         S += (1 - lag_ / (L + 1)) * (G + G.T)
     inv = np.linalg.inv(X.T @ X)
-    return np.sqrt(np.diag(inv @ S @ inv * n / (n - k)))
+    return inv @ S @ inv * n / (n - k)
+
+
+def newey_west(X: np.ndarray, u: np.ndarray, L: int) -> np.ndarray:
+    """Ошибки Newey-West (корень диагонали newey_west_cov)."""
+    return np.sqrt(np.diag(newey_west_cov(X, u, L)))
 
 
 def mass_design(f: pd.DataFrame, own: bool, dow: bool) -> tuple[np.ndarray, np.ndarray, list[str]]:
@@ -339,6 +347,125 @@ def e10_granger_confounding() -> None:
     check(ctrl / R_CONF <= 0.10, f"двумерный VAR(3) без общего драйвера (β1 = β2 = 0): отвергнуто {ctrl / R_CONF:.3f} ≤ 0.10")
 
 
+def ardl_blog_tests(se, f: pd.DataFrame, K: int = LAG_RANGE) -> dict:
+    """ARDL для S_mass на общей выборке (hold = K), выбор по BIC, совместный HAC Wald лагов S_blog."""
+    from statsmodels.regression.linear_model import OLS
+    y, X, _ = se.design(f, se.Equation("S_mass", K, {"S_gov": tuple(range(1, K + 1)),
+                                                     "S_blog": tuple(range(1, K + 1))}), hold=K)
+    yv, Xv, names = y.to_numpy(), X.to_numpy(), list(X.columns)
+    n = len(yv)
+
+    def cols(qm, qg, qb):
+        return [names.index(c) for c in ["const"] + [f"S_mass_L{j}" for j in range(1, qm + 1)]
+                + [f"S_gov_L{j}" for j in range(1, qg + 1)] + [f"S_blog_L{j}" for j in range(1, qb + 1)]]
+
+    def bic(c):
+        A = Xv[:, c]
+        b, *_ = np.linalg.lstsq(A, yv, rcond=None)
+        r = yv - A @ b
+        return se.info_criteria(float(r @ r), n, A.shape[1])["bic"]
+
+    def wald(c, qb):
+        A = Xv[:, c]
+        res = OLS(yv, A).fit(cov_type="HAC", cov_kwds={"maxlags": se.nw_maxlags(n), "use_correction": True})
+        idx = [c.index(names.index(f"S_blog_L{j}")) for j in range(1, qb + 1)]
+        b, V = res.params[idx], np.asarray(res.cov_params())[np.ix_(idx, idx)]
+        W = float(b @ np.linalg.solve(V, b))
+        return {"W": W, "p": float(stats.chi2.sf(W, qb)), "cols": c, "idx": idx}
+
+    grid = range(1, K + 1)
+    qm, qg = min(product(grid, grid), key=lambda q: bic(cols(q[0], q[1], K)))
+    qm2, qg2, qb2 = min(product(grid, grid, grid), key=lambda q: bic(cols(*q)))
+    return {"c": {"q_mass": qm, "q_gov": qg, **wald(cols(qm, qg, K), K)},
+            "c_post": {"q_mass": qm2, "q_gov": qg2, "q_blog": qb2, **wald(cols(qm2, qg2, qb2), qb2)},
+            "y": yv, "X": Xv, "n": n}
+
+
+def oracle_blog_wald(se, f: pd.DataFrame, K: int = LAG_RANGE) -> dict:
+    """Истинные порядки (q_mass = 1, q_gov = 3), лаги S_blog 1..q_b: p-значения HAC и классического Wald."""
+    from statsmodels.regression.linear_model import OLS
+    out = {}
+    for qb in (K, 1):
+        y, X, _ = se.design(f, se.Equation("S_mass", 1, {"S_gov": (1, 2, 3), "S_blog": tuple(range(1, qb + 1))}),
+                            hold=K)
+        idx = [list(X.columns).index(f"S_blog_L{j}") for j in range(1, qb + 1)]
+        n = len(y)
+        for name, kw in (("hac", {"cov_type": "HAC", "cov_kwds": {"maxlags": se.nw_maxlags(n), "use_correction": True}}),
+                         ("classic", {})):
+            res = OLS(y.to_numpy(), X.to_numpy()).fit(**kw)
+            b, V = res.params[idx], np.asarray(res.cov_params())[np.ix_(idx, idx)]
+            out[f"{name}_{qb}"] = float(stats.chi2.sf(float(b @ np.linalg.solve(V, b)), qb))
+    return out
+
+
+def e11_procedures() -> None:
+    print(f"\n[E11] Процедуры теста S_blog → S_mass: ложные отвержения (β2 = 0) и мощность (β2 = 0.45), "
+          f"T = 200, лаги 1..{LAG_RANGE}, {R_PROC} повторений")
+    se = _se()
+    K = LAG_RANGE
+    # Независимая проверка Wald (c): ковариация Newey-West, посчитанная в тесте.
+    r = ardl_blog_tests(se, dgp(7, beta_blog=0.0))
+    c = r["c"]
+    A = r["X"][:, c["cols"]]
+    b, u = ols(r["y"], A)
+    V = newey_west_cov(A, u, math.floor(4 * (r["n"] / 100) ** (2 / 9)))
+    bi = b[c["idx"]]
+    W = float(bi @ np.linalg.solve(V[np.ix_(c["idx"], c["idx"])], bi))
+    check(abs(c["W"] / W - 1) < 1e-8, f"(c) HAC Wald по {K} лагам S_blog = {c['W']:.4f}, в тесте {W:.4f}")
+    procs = ("a_bic", "a_aic", "a_hqic", "b_var_max", "c_ardl", "c_post")
+    rej = {(s, pr): 0 for s in ("A", "full") for pr in procs}
+    orders = {(s, k): [] for s in ("A", "full") for k in ("bic", "aic", "hqic", "c_q_gov", "c_post_q_blog")}
+    zeros = 0
+    by_qgov = {"under": [0, 0], "ok": [0, 0]}                 # (c) в сценарии A: q_gov < 3 и >= 3
+    oracle = {k: 0 for k in (f"hac_{K}", f"classic_{K}", "hac_1", "classic_1")}
+    for s in range(8000, 8000 + R_PROC):
+        for scen, beta in (("A", 0.0), ("full", 0.45)):
+            f = dgp(s, beta_blog=beta)
+            ch = se.var_orders(f, maxlags=K)["chosen"]
+            cache: dict[int, float] = {}
+
+            def gp(p):
+                if p not in cache:
+                    cache[p] = _p_of(se.granger(f, p), "S_blog", "S_mass")
+                return cache[p]
+
+            for crit in ("bic", "aic", "hqic"):
+                zeros += ch[crit] == 0
+                p = max(ch[crit], 1)
+                orders[(scen, crit)].append(p)
+                rej[(scen, f"a_{crit}")] += gp(p) < 0.05
+            rej[(scen, "b_var_max")] += gp(K) < 0.05
+            t = ardl_blog_tests(se, f)
+            rej[(scen, "c_ardl")] += t["c"]["p"] < 0.05
+            rej[(scen, "c_post")] += t["c_post"]["p"] < 0.05
+            orders[(scen, "c_q_gov")].append(t["c"]["q_gov"])
+            orders[(scen, "c_post_q_blog")].append(t["c_post"]["q_blog"])
+            if scen == "A":
+                cell = by_qgov["under" if t["c"]["q_gov"] < 3 else "ok"]
+                cell[0] += 1
+                cell[1] += t["c"]["p"] < 0.05
+                for k, p in oracle_blog_wald(se, f).items():
+                    oracle[k] += p < 0.05
+    rate = {f"{scen}:{pr}": v / R_PROC for (scen, pr), v in rej.items()}
+    dist = {f"{scen}:{k}": {str(o): v.count(o) for o in sorted(set(v))} for (scen, k), v in orders.items()}
+    split = {k: {"n": v[0], "false_rejection": v[1] / max(v[0], 1)} for k, v in by_qgov.items()}
+    orc = {k: v / R_PROC for k, v in oracle.items()}
+    MC["procedures"] = {"rates": rate, "orders": dist, "var_order_zero_selected": zeros, "replications": R_PROC,
+                        "lag_range": K, "c_by_q_gov_A": split, "oracle_wald_A": orc}
+    for pr in procs:
+        print(f"  наблюдение: {pr:10s} ложные отвержения {rate['A:' + pr]:.3f}, мощность {rate['full:' + pr]:.3f}")
+    for k in ("bic", "aic", "hqic", "c_q_gov", "c_post_q_blog"):
+        print(f"  наблюдение: порядки {k}: A {dist['A:' + k]}, полный {dist['full:' + k]}")
+    print(f"  наблюдение: (c) по q_gov в сценарии A {split}; истинные порядки, Wald {orc}")
+    # Ошибки процесса iid нормальные: классический Wald при истинных порядках - около номинала.
+    check(orc[f"classic_{K}"] <= 0.10, f"классический Wald по {K} лагам при истинных порядках: {orc[f'classic_{K}']:.3f} ≤ 0.10")
+    check(zeros == 0, f"ни один критерий не выбрал порядок VAR 0 ({zeros})")
+    check(rate["A:b_var_max"] <= 0.10, f"(b) VAR({K}): ложные отвержения {rate['A:b_var_max']:.3f} ≤ 0.10")
+    check(rate["A:a_bic"] >= 0.30, f"(a) VAR, порядок по BIC: ложные отвержения {rate['A:a_bic']:.3f} ≥ 0.30 (недобор порядка)")
+    weak = {pr: rate["full:" + pr] for pr in procs if rate["full:" + pr] < 0.90}
+    check(not weak, f"мощность при β2 = 0.45 ≥ 0.90 у всех процедур ({weak or 'все'})")
+
+
 def e7_ljung_box() -> None:
     print(f"\n[E7] Ljung–Box, {R_SEL} повторений")
     se = _se()
@@ -506,6 +633,7 @@ def main(out_dir: Path | None = None) -> None:
             e8_stationarity()
             e9_calendar()
             e10_granger_confounding()
+            e11_procedures()
             d1_degenerate()
             (OUT_DIR / "monte_carlo.json").write_text(json.dumps(MC, ensure_ascii=False, indent=1), encoding="utf-8")
         print("\n" + "=" * 78)

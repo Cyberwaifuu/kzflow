@@ -34,8 +34,8 @@ Hyperparameters are fixed in advance; nothing is tuned (no nested search).
 | `tfidf_lr` | TF-IDF + multinomial LR (baseline) | word 1-2 + char_wb 3-5, min_df 2, sublinear (as relevance M1); LR C = 1.0, lbfgs, `class_weight="balanced"` |
 | `e5_lr` | frozen encoder + multinomial LR | e5-small @614241f6, `"query: "`, 512 tokens (variant b) - the embedding store; StandardScaler -> LR C = 1.0, balanced |
 | `bilstm` | BiLSTM | as relevance M2: frozen XLM-R input embeddings (fp16), BiLSTM 1 layer, hidden 128/direction, dropout 0.3, masked mean+max pooling -> 3 logits; Adam 1e-3, batch 32, <= 30 epochs, patience 4 on validation loss; weighted CE |
-| `mbert_ft` | fine-tuned mBERT (plan of the earlier report) | `google-bert/bert-base-multilingual-cased` @3f076fdb; AdamW lr 2e-5, weight decay 0.01, linear schedule with 10 % warm-up, 4 epochs (no early stopping), effective batch 16 (micro-batch 4 x accumulation 4), weighted CE, seed 42; max length 512; input embedding layer frozen (to fit memory), all 12 transformer layers and the classification head trained; gradient checkpointing (§6, decision 2026-10-13) |
-| `xlmr_ft` | fine-tuned XLM-R base | `FacebookAI/xlm-roberta-base` @e73636d4; same protocol as `mbert_ft`, same configuration (512, input embeddings frozen, checkpointing) |
+| `mbert_ft` | fine-tuned mBERT (plan of the earlier report) | `google-bert/bert-base-multilingual-cased` @3f076fdb; AdamW lr 2e-5, weight decay 0.01, linear schedule with 10 % warm-up, 4 epochs (no early stopping), effective batch 16 (micro-batch 4 x accumulation 4), weighted CE, seed 42; max length 512; all transformer layers fine-tuned; input embeddings frozen to fit memory (85.6 M of 177.9 M parameters trained); gradient checkpointing (§6, decision 2026-10-13) |
+| `xlmr_ft` | fine-tuned XLM-R base | `FacebookAI/xlm-roberta-base` @e73636d4; same protocol as `mbert_ft`: max length 512; all transformer layers fine-tuned; input embeddings frozen to fit memory (85.6 M of 278.0 M parameters trained); gradient checkpointing |
 
 No keyword features, channel, layer, date or source enter any model (as relevance v0).
 
@@ -82,9 +82,9 @@ Options for the decision among A, B and D, by measured peak RAM and time (not ch
 
 **Measured 2026-10-12** (`logs/sentiment/feasibility.json`; overnight run, code at 04a2e0c): 13 of 14 configurations; `xlmr-256-none` was not started (static estimate 4,693 MB > free 4,728 MB - 400 MB margin). Only `mbert-256-none` trains all layers: peak working set 4.1 GB at 4.3 GB free, 6.1 GB committed (paging). At 256 tokens 37.5 % of the timed mBERT units are truncated (XLM-R 25 %); at 512, 3 % (XLM-R 0 %). Timed units: 32 random labelled on-topic units, random labels.
 
-**Decision (2026-10-13, a priori - before any CV result).** The fine-tuned candidates are `mbert-512-emb-ckpt` and `xlmr-512-emb-ckpt`: max length 512, all transformer layers and the classification head trained, the **input embedding layer frozen to fit memory**, gradient checkpointing. Reasons: 256 tokens truncate about a third of the mBERT inputs; full mBERT fine-tuning at 256 runs at the physical memory limit with paging. Options B and D are not used. The other candidates stay as planned (`e5_lr`, `bilstm`, `tfidf_lr`).
+**Decision (2026-10-13, a priori - before any CV result).** The fine-tuned candidates are `mbert-512-emb-ckpt` and `xlmr-512-emb-ckpt`: max length 512; **all transformer layers fine-tuned; input embeddings frozen to fit memory** (85.6 M of 177.9 M parameters trained for mBERT; 85.6 M of 278.0 M parameters trained for XLM-R); gradient checkpointing. Reasons: 256 tokens truncate about a third of the mBERT inputs; full mBERT fine-tuning at 256 runs at the physical memory limit with paging. Options B and D are not used. The other candidates stay as planned (`e5_lr`, `bilstm`, `tfidf_lr`).
 
-**Deviation from the plan of the earlier report.** The earlier report planned full fine-tuning of mBERT (all parameters trained). Both fine-tuned candidates here keep the input embedding layer (token, position and token-type embeddings with their LayerNorm) frozen. For mBERT this leaves 85.6 M of 177.9 M parameters trainable; for XLM-R, 85.6 M of 278.0 M. The reason is memory on this machine (8 GB, CPU only, no cloud - §6 option C). Full fine-tuning was measured only at 256 tokens: peak 4.1 GB of physical memory at 4.3 GB free, with paging. At 512 tokens it was not measured. With only the embeddings frozen and no checkpointing, 512 tokens already reached a 4.5 GB peak (6.9 GB committed). The article and the dissertation must state this deviation.
+**Deviation from the plan of the earlier report.** The earlier report planned full fine-tuning of mBERT (all parameters trained). Here, in both fine-tuned candidates, all transformer layers are fine-tuned and the input embeddings (token, position and token-type embeddings with their LayerNorm) are frozen to fit memory: 85.6 M of 177.9 M parameters trained for mBERT; 85.6 M of 278.0 M parameters trained for XLM-R. The reason is memory on this machine (8 GB, CPU only, no cloud - §6 option C). Full fine-tuning was measured only at 256 tokens: peak 4.1 GB of physical memory at 4.3 GB free, with paging. At 512 tokens it was not measured. With only the embeddings frozen and no checkpointing, 512 tokens already reached a 4.5 GB peak (6.9 GB committed). The article and the dissertation must state this deviation.
 
 | configuration | trainable / total parameters | peak working set / committed | free at start | train s per unit | inference s per unit |
 |---|---|---|---|---|---|
@@ -156,13 +156,33 @@ Reading: the rejections come from confounding, not from a small-sample size dist
 
 The last sentence depends on the specification and may change with it.
 
-**Under-fitted VAR order (finding for the specification).** In this process, the Granger test of S_blog -> S_mass in the three-variable VAR over-rejects when the VAR order is below the longest true lag of *any* variable in the system. Here that lag is S_gov(t-3), not a lag of the variable under test: 0.580 at p = 1, 0.327 at p = 2, nominal at p >= 3 (table above). Meanwhile BIC selects VAR order 1 in 83 % of replications and order 2 in 17 %, never 3. This was measured separately (E5: full article process with β2 = 0.45, T = 200, 100 replications, maximum order 7), so the two numbers come from different scenarios. A rule "order >= longest lag under test" would not prevent the problem, because the tested blogger lag is 1. The specification must therefore guard against under-fitting rather than rely on BIC for the Granger VAR. Possible guards:
+**Under-fitted VAR order (finding for the specification).** In this process, the Granger test of S_blog -> S_mass in the three-variable VAR over-rejects when the VAR order is below the longest true lag of *any* variable in the system. Here that lag is S_gov(t-3), not a lag of the variable under test: 0.580 at p = 1, 0.327 at p = 2, nominal at p >= 3 (table above). A rule "order >= longest lag under test" would not prevent the problem, because the tested blogger lag is 1.
 
-- use the upper bound of the pre-registered lag range, or the largest order chosen by any criterion;
-- require no remaining residual autocorrelation (Ljung-Box) before testing - its power against this particular under-fitting was not measured;
-- report Granger results across orders as robustness.
+**End-to-end comparison of test procedures for S_blog -> S_mass** (E11, 2026-10-13). Each procedure runs from order selection to the test decision. Both rates come from the same 300 seeds: the false-rejection rate in scenario A (β2 = 0) and the power on the article's full process (β2 = 0.45). Settings: T = 200, 5 % level, lag range 1..7. That range was assumed for this comparison; the specification pre-registers the actual one. Expectations were written down before the run.
 
-Option: test blogger influence inside the ARDL instead, where each regressor's lag order is selected separately (BIC selects the true orders in 89 % of replications, above).
+| procedure | expected false rejection | false rejection (β2 = 0) | power (β2 = 0.45) | selected orders, scenario A (of 300) |
+|---|---|---|---|---|
+| (a) three-variable VAR, order by BIC | 0.45-0.60 | **0.577** | 1.000 | p = 1: 222, 2: 76, 3: 2 |
+| (a) three-variable VAR, order by HQIC | 0.15-0.45 | **0.307** | 1.000 | 1: 47, 2: 156, 3: 97 |
+| (a) three-variable VAR, order by AIC | 0.05-0.20 | **0.137** | 1.000 | 2: 60, 3: 223, 4: 14, 5: 2, 6: 1 |
+| (b) three-variable VAR at the upper bound, p = 7 | 0.03-0.08 | **0.063** | 1.000 | - |
+| (c) ARDL for S_mass: lags of S_gov and S_mass by BIC (1..7 each); S_blog lags 1..7 not selected, tested jointly by HAC Wald, χ²(7) | 0.06-0.15 | **0.173** | 1.000 | q_gov = 3: 267, < 3: 22, > 3: 11 |
+| (c′) cautionary: the S_blog order is also selected by BIC, then the selected lags are tested (post-selection) | above (c) | **0.127** | 1.000 | q_blog = 1: 292, 2: 5, 3: 3 |
+
+Selected VAR orders on the full process differ by at most 7 per cell (BIC identical); the ARDL orders are identical, because the S_blog lags are in every candidate model.
+
+Reading:
+
+- **Power does not separate the procedures at β2 = 0.45**: every procedure rejects in all replications. A smaller effect would be needed to compare power; the article's own calibration used β = 0.05 and 0.20. This was not run.
+- **Order selection is the main hazard in (a).** BIC under-fits the VAR (order 1 or 2 in 298 of 300 replications) and rejects falsely in 57.7 % of replications. AIC under-fits less often and still rejects falsely in 13.7 %. Only the upper-bound VAR (b) stays near the nominal level. The "largest order chosen by any criterion" was not measured separately.
+- **(c) is above its expectation, mainly because of the HAC Wald test, not the selection.** When BIC chose q_gov < 3 (22 replications), the false-rejection rate was 0.50. When it chose q_gov >= 3 (278 replications), the rate was 0.147. With the true orders imposed (q_mass = 1, q_gov = 3), the HAC Wald test of the 7 S_blog lags rejects falsely in 0.140 of replications, against 0.053 for the classical Wald test. With one S_blog lag the two tests give 0.063 and 0.057. So the HAC Wald with 7 joint restrictions over-rejects at n = 193. The process has iid errors, so the classical Wald test is valid here; real series may not have them.
+- **(c′) is below (c), against the expectation.** BIC kept a single S_blog lag in 292 of 300 replications, so (c′) usually tests one restriction. The post-selection effect is barely visible in this process. Its lower rate does not make it valid in general.
+
+For the specification:
+
+- Do not select the Granger VAR order by BIC or HQIC: use the upper bound of the pre-registered range, as in (b).
+- If the ARDL route is used for blogger influence, the joint HAC Wald with many lags needs a small-sample remedy, chosen in the specification. Candidates: fixed-b critical values (Kiefer-Vogelsang), a bootstrap, or fewer pre-registered blogger lags. None of these was measured.
+- Ljung-Box as a gate before testing was not measured. Granger results across orders remain a robustness report.
 
 **Test thresholds changed after the first run (2026-10-12).** Three statistical thresholds in `tests/test_sentiment_estimate.py` failed on the first run and were changed. In each case the independent recomputation and the code were correct; the threshold was the problem. All other thresholds were set before the first run and kept.
 
