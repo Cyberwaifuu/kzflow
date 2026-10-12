@@ -57,7 +57,7 @@ def _se():
 
 # Процесс статьи
 def dgp(seed: int, T: int = 200, *, effects: bool = False, beta_gov: float = 0.25,
-        beta_blog: float = 0.45) -> pd.DataFrame:
+        beta_blog: float = 0.45, rho: float = 0.0) -> pd.DataFrame:
     """Три ряда процесса статьи; effects - добавить к S_mass дни недели и событие;"""
     rng = np.random.default_rng(seed)
     n = T + BURN
@@ -68,13 +68,15 @@ def dgp(seed: int, T: int = 200, *, effects: bool = False, beta_gov: float = 0.2
     def lag(a, t, k):
         return a[t - k] if t >= k else 0.0
 
+    u = 0.0
     for t in range(n):
         gov[t] = np.clip(0.6 * lag(gov, t, 1) + eta[t], -1, 1)
         blog[t] = np.clip(0.3 * lag(blog, t, 1) + 0.35 * lag(gov, t, 2) + nu[t], -1, 1)
         extra = 0.0
         if effects:
             extra = DOW_EFFECT.get(days[t].weekday(), 0.0) + (EVENT[3] if EVENT[1] <= days[t] <= EVENT[2] else 0.0)
-        mass[t] = np.clip(0.05 + beta_gov * lag(gov, t, 3) + beta_blog * lag(blog, t, 1) + extra + eps[t], -1, 1)
+        u = rho * u + eps[t]
+        mass[t] = np.clip(0.05 + beta_gov * lag(gov, t, 3) + beta_blog * lag(blog, t, 1) + extra + u, -1, 1)
     idx = pd.period_range(pd.Period(START, "D"), periods=T, freq="D")
     return pd.DataFrame({"S_gov": gov[BURN:], "S_blog": blog[BURN:], "S_mass": mass[BURN:]}, index=idx)
 
@@ -526,6 +528,110 @@ def e11_procedures() -> None:
           f"мощность растёт с β2 (0.05 → 0.20 → 0.45): {mono}")
 
 
+BLOGGER_BLOCKS = {"c": tuple(range(1, LAG_RANGE + 1)), "d1": (1,), "d2": (2,), "d3": (3,)}
+LB_PRETEST_LAG = 7
+
+
+def maxt_cv(V: np.ndarray, Z: np.ndarray, alpha: float = 0.05) -> float:
+    """Критическое значение max|t| при H0: квантиль 1 - α max|z|, z ~ N(0, corr(V)); Z - N(0, 1), draws x q."""
+    d = np.sqrt(np.diag(V))
+    L = np.linalg.cholesky(V / np.outer(d, d))
+    return float(np.quantile(np.abs(Z @ L.T).max(axis=1), 1 - alpha))
+
+
+def blog_procedures(se, f: pd.DataFrame, cv_fb: dict, Z: np.ndarray, K: int = LAG_RANGE) -> dict:
+    from statsmodels.regression.linear_model import OLS
+    y, X, _ = se.design(f, se.Equation("S_mass", K, {"S_gov": tuple(range(1, K + 1)),
+                                                     "S_blog": tuple(range(1, K + 1))}), hold=K)
+    yv, Xv = y.to_numpy(), X.to_numpy()
+    col = {c: i for i, c in enumerate(X.columns)}
+    n = len(yv)
+    grid = range(1, K + 1)
+    out: dict = {}
+    for blk, lags in BLOGGER_BLOCKS.items():
+        tail = [col[f"S_blog_L{j}"] for j in lags]
+
+        def cols(qm, qg):
+            return ([col["const"]] + [col[f"S_mass_L{j}"] for j in range(1, qm + 1)]
+                    + [col[f"S_gov_L{j}"] for j in range(1, qg + 1)] + tail)
+
+        def bic(c):
+            A = Xv[:, c]
+            b_, *_ = np.linalg.lstsq(A, yv, rcond=None)
+            r_ = yv - A @ b_
+            return se.info_criteria(float(r_ @ r_), n, A.shape[1])["bic"]
+
+        qm, qg = min(product(grid, grid), key=lambda q_: bic(cols(*q_)))
+        c = cols(qm, qg)
+        A = Xv[:, c]
+        k, q = A.shape[1], len(lags)
+        b, *_ = np.linalg.lstsq(A, yv, rcond=None)
+        u = yv - A @ b
+        Vc = (u @ u / (n - k)) * np.linalg.inv(A.T @ A)
+        Vh = np.asarray(OLS(yv, A).fit(cov_type="HAC", cov_kwds={"maxlags": se.nw_maxlags(n),
+                                                                  "use_correction": True}).cov_params())
+        idx = list(range(k - q, k))
+        bb = b[idx]
+        Wc = float(bb @ np.linalg.solve(Vc[np.ix_(idx, idx)], bb))
+        Wfb = float(bb @ np.linalg.solve(Vh[np.ix_(idx, idx)] * (n - k) / n, bb))
+        lb_pass = se.ljung_box(u, (LB_PRETEST_LAG,))[str(LB_PRETEST_LAG)]["p"] >= 0.05
+        rC, rFB = Wc > stats.chi2.ppf(0.95, q), Wfb > cv_fb[q]
+        out.update({f"{blk}_C": rC, f"{blk}_FB": rFB, f"{blk}_TS": rC if lb_pass else rFB,
+                    f"{blk}_lb_pass": lb_pass, f"{blk}_q_mass": qm, f"{blk}_q_gov": qg,
+                    f"{blk}_Wc": Wc, f"{blk}_Wfb": Wfb, f"{blk}_cols": c})
+        if blk == "c":
+            Vcb, Vhb = Vc[np.ix_(idx, idx)], Vh[np.ix_(idx, idx)]
+            out["e_C"] = float(np.abs(bb / np.sqrt(np.diag(Vcb))).max()) > maxt_cv(Vcb, Z)
+            out["e_HAC"] = float(np.abs(bb / np.sqrt(np.diag(Vhb))).max()) > maxt_cv(Vhb, Z)
+    out["n"] = n
+    return out
+
+
+def e12_procedure_parts() -> None:
+    print("\n[E12] Части процедур (d), (e), (f) и ошибки AR(1): расчёты теста; сетка — tests/_granger_mc.py")
+    se = _se()
+    K = LAG_RANGE
+    same = all(dgp(s).equals(dgp(s, rho=0.0)) for s in range(9000, 9005))
+    check(same, "ρ = 0: ряды совпадают с прежним процессом")
+    ac = {}
+    for rho in (0.0, 0.3):
+        vals = []
+        for s in range(9000, 9050):
+            f = dgp(s, beta_blog=0.0, rho=rho)
+            m, g = f["S_mass"].to_numpy(), f["S_gov"].to_numpy()
+            u = m[3:] - 0.05 - 0.25 * g[:-3]                       # истинная ошибка при β2 = 0
+            u = u - u.mean()
+            vals.append(float(u[1:] @ u[:-1] / (u @ u)))
+        ac[rho] = float(np.mean(vals))
+    check(abs(ac[0.0]) < 0.03 and abs(ac[0.3] - 0.3) < 0.03,
+          f"автокорреляция ошибок S_mass первого порядка: ρ = 0 → {ac[0.0]:+.3f}, ρ = 0.3 → {ac[0.3]:+.3f}")
+    Z = np.random.default_rng(1).standard_normal((200000, K))
+    analytic = float(stats.norm.ppf((1 + 0.95 ** (1 / K)) / 2))
+    got = maxt_cv(np.eye(K), Z)
+    check(abs(got / analytic - 1) < 0.01, f"max|t|, независимые t: {got:.4f} ≈ аналитически {analytic:.4f}")
+    check(maxt_cv(4 * np.eye(K), Z) == got, "max|t|: критическое значение не зависит от масштаба V (4·I = I)")
+    near = np.full((K, K), 0.999999) + np.eye(K) * 0.000001
+    got1 = maxt_cv(near, Z)
+    check(abs(got1 / 1.959964 - 1) < 0.01, f"max|t|, почти полная корреляция: {got1:.4f} ≈ 1.960")
+    cv1 = fixed_b_cv(1, 0.0, draws=40000)
+    check(abs(cv1 / stats.chi2.ppf(0.95, 1) - 1) < 0.03, f"фиксированное b, q = 1, M = 1: {cv1:.3f} ≈ χ²(1) 3.841")
+    from statsmodels.regression.linear_model import OLS
+    Zs = np.random.default_rng(2).standard_normal((5000, K))
+    cv = {1: 5.0, K: 20.0}
+    ok_w = ok_ts = True
+    for s in range(9100, 9120):
+        f = dgp(s, beta_blog=0.0, rho=0.3)
+        r = blog_procedures(se, f, cv, Zs)
+        y, X, _ = se.design(f, se.Equation("S_mass", K, {"S_gov": tuple(range(1, K + 1)),
+                                                         "S_blog": tuple(range(1, K + 1))}), hold=K)
+        res = OLS(y.to_numpy(), X.to_numpy()[:, r["d1_cols"]]).fit()
+        ok_w &= abs(r["d1_Wc"] / float(res.tvalues[-1]) ** 2 - 1) < 1e-8
+        for blk in BLOGGER_BLOCKS:
+            ok_ts &= r[f"{blk}_TS"] == (r[f"{blk}_C"] if r[f"{blk}_lb_pass"] else r[f"{blk}_FB"])
+    check(ok_w, "(d1) классический Wald = t² statsmodels на выбранной модели (20 повторений)")
+    check(ok_ts, "(f) TS = C при проходе Ljung–Box, иначе FB (20 повторений, 4 блока)")
+
+
 def e7_ljung_box() -> None:
     print(f"\n[E7] Ljung–Box, {R_SEL} повторений")
     se = _se()
@@ -694,6 +800,7 @@ def main(out_dir: Path | None = None) -> None:
             e9_calendar()
             e10_granger_confounding()
             e11_procedures()
+            e12_procedure_parts()
             d1_degenerate()
             (OUT_DIR / "monte_carlo.json").write_text(json.dumps(MC, ensure_ascii=False, indent=1), encoding="utf-8")
         print("\n" + "=" * 78)

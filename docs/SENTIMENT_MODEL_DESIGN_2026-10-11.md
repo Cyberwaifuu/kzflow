@@ -194,13 +194,14 @@ On the full process the VAR orders differ by at most 7 per cell (BIC is identica
 
 Reading:
 
-- **Only two procedures hold the nominal level: (b) VAR(7) at 0.063 and the ARDL classical Wald at 0.083.** The classical rate includes the 22 replications with q_gov < 3; with the true orders imposed it is 0.053. Their power is 0.080 and 0.130 at β2 = 0.05, 0.677 and 0.720 at β2 = 0.20, and 1.000 at 0.45. An effect of 0.05 is practically undetectable at T = 200. For comparison, the article's calibration of a single-coefficient OLS test reported 11.5 % at 0.05 and 97 % at 0.20; joint tests over 7 lags give up much of that at 0.20.
+- **Two procedures stay near the nominal level.** (b) VAR(7) is at 0.063, about 1.0 SE above 0.05 at R = 300 (SE ~ 0.0126). The ARDL classical Wald is at 0.083: near nominal but slightly above, about 2.6 SE above 0.05, so it does not hold the nominal level exactly. The classical rate includes the 22 replications with q_gov < 3; with the true orders imposed it is 0.053. Their power is 0.080 and 0.130 at β2 = 0.05, 0.677 and 0.720 at β2 = 0.20, and 1.000 at 0.45. An effect of 0.05 is practically undetectable at T = 200.
+- **For the article revision: the 97 % is an oracle figure.** The article's calibration of a single-coefficient OLS test reported 11.5 % power at β2 = 0.05 and 97 % at 0.20. That test assumes the true blogger lag is known. With the lag unknown, the measured power at β2 = 0.20 is 0.68-0.72: VAR(7) and the ARDL joint test over lags 1..7. The revision must state this.
 - **The higher rejection rates of the BIC- and HQIC-ordered VARs and of (c′) are not interpretable as power.** Their size is distorted (0.577, 0.307, 0.127), so many of their rejections at β2 = 0.05 would occur without any effect. Size-adjusted power was not computed.
 - **Fixed-b critical values reduce the HAC over-rejection but do not reach the nominal level.** Size falls from 0.173 to 0.123 without and 0.110 with the n/(n-k) correction. Power at 0.20 falls with it, from 0.807 to 0.717 and 0.673. The decomposition of the χ² row in scenario A still holds:
   - When BIC chose q_gov < 3 (22 replications), the false-rejection rate was 0.50; for q_gov >= 3, 0.147.
   - With the true orders imposed (q_mass = 1, q_gov = 3), the HAC Wald over 7 lags rejects in 0.140 of replications against 0.053 for the classical test; over one lag, 0.063 against 0.057.
 
-  The process has iid errors, so the classical Wald test is valid here. Real series may have serially correlated errors, where it is not.
+  The classical Wald test is valid here because the simulated errors are serially uncorrelated. For real data the specification must not assume this. Before any use in the specification, the simulated fixed-b critical value (17.67) must be checked against published fixed-b tables. A first attempt on 2026-10-13 found no table: the `fixedCV` R package documentation was unreachable (HTTP 404), and the ForeComp paper (arXiv 2603.07458) cites Kiefer and Vogelsang (2005) but does not reproduce their table. The check is open, so all fixed-b results here are provisional.
 - **Many tested lags cost power.** (c′) usually tests one S_blog lag and reaches 0.950 at 0.20, against 0.720 for the classical test over 7 lags, but its size is 0.127. A single blogger lag fixed in advance rather than chosen from the data would avoid the post-selection problem with one restriction. It was not measured.
 - **(c′) is below (c), against the first expectation.** BIC kept a single S_blog lag in 292 of 300 replications, so (c′) usually tests one restriction; the post-selection effect is barely visible in this process. That does not make it valid in general.
 
@@ -213,6 +214,63 @@ For the specification:
 
   Further options, none measured: a bootstrap, fewer pre-registered blogger lags, a single pre-registered lag.
 - Ljung-Box as a gate before testing was not measured. Granger results across orders remain a robustness report.
+
+**Extended comparison: single lag, max-|t|, two-step rule, T = 274, AR(1) errors** (grid, 2026-10-13)
+
+Source: `tests/_granger_mc.py`; summary `logs/estimation_mc/granger_procedures.json` (logs are not in git). The run took 237 s. Its run identity is HEAD 8143af0 plus the uncommitted grid code, which is committed together with this record.
+
+Design:
+
+- T = 200 and 274; errors of the S_mass equation iid or AR(1) with ρ = 0.3 (innovations N(0, 0.15²)); β2 = 0 (size), 0.05 and 0.20 (power).
+- 300 replications per cell, seeds 8000-8299 shared by all cells; lag range 1..7.
+- All ARDL procedures choose the S_mass and S_gov orders (1..7) by BIC, with the blogger block always in the model.
+- Inference variants:
+  - C: classical Wald;
+  - FB: HAC Wald without the n/(n-k) correction, against the simulated fixed-b critical value (provisional, see above);
+  - TS: the two-step rule (f), evaluated as one procedure - C if Ljung-Box(7) on the residuals does not reject at 5 %, otherwise FB.
+- (e) is max|t| over lags 1..7, with the critical value simulated from N(0, corr(V)) using 5,000 draws per replication, for the classical and the HAC covariance.
+- Simulated fixed-b critical values: q = 7 - 17.67 (T = 200) and 16.65 (T = 274); q = 1 - 4.25 and 4.14. For comparison, χ²: 14.07 and 3.84.
+- Consistency check: at T = 200 with iid errors, the grid reproduces the E11 counts for (b), (c)-C and (c)-FB in all nine cells.
+
+Cells read size (β2 = 0) / power at 0.05 / power at 0.20:
+
+| procedure | T = 200, iid | T = 200, AR(1) | T = 274, iid | T = 274, AR(1) |
+|---|---|---|---|---|
+| (b) VAR(7) | 0.063 / 0.080 / 0.677 | 0.063 / 0.087 / 0.630 | 0.070 / 0.123 / 0.830 | 0.070 / 0.120 / 0.803 |
+| (c) lags 1..7 jointly, C | 0.083 / 0.130 / 0.720 | 0.107 / 0.163 / 0.717 | 0.060 / 0.097 / 0.857 | 0.093 / 0.140 / 0.820 |
+| (c) FB | 0.123 / 0.157 / 0.717 | 0.133 / 0.187 / 0.703 | 0.070 / 0.113 / 0.853 | 0.113 / 0.153 / 0.827 |
+| (c) TS | 0.083 / 0.133 / 0.717 | 0.107 / 0.167 / 0.713 | 0.060 / 0.097 / 0.853 | 0.093 / 0.140 / 0.820 |
+| (d1) single pre-registered lag 1 (true), C | 0.093 / 0.197 / 0.940 | 0.140 / 0.227 / 0.883 | 0.077 / 0.203 / 0.980 | 0.100 / 0.170 / 0.950 |
+| (d1) FB | 0.093 / 0.207 / 0.940 | 0.127 / 0.230 / 0.853 | 0.073 / 0.200 / 0.983 | 0.097 / 0.170 / 0.940 |
+| (d1) TS | 0.097 / 0.200 / 0.940 | 0.137 / 0.230 / 0.883 | 0.080 / 0.203 / 0.980 | 0.100 / 0.170 / 0.950 |
+| (d2) single lag 2 (wrong), C | 0.067 / 0.070 / 0.197 | 0.110 / 0.090 / 0.083 | 0.073 / 0.090 / 0.200 | 0.117 / 0.117 / 0.087 |
+| (d3) single lag 3 (wrong), C | 0.060 / 0.057 / 0.067 | 0.070 / 0.073 / 0.073 | 0.047 / 0.060 / 0.073 | 0.047 / 0.050 / 0.060 |
+| (e) max\|t\| over 1..7, classical | 0.090 / 0.123 / 0.743 | 0.117 / 0.163 / 0.753 | 0.060 / 0.090 / 0.870 | 0.070 / 0.110 / 0.877 |
+| (e) max\|t\| over 1..7, HAC | 0.093 / 0.133 / 0.750 | 0.130 / 0.187 / 0.773 | 0.077 / 0.120 / 0.887 | 0.080 / 0.130 / 0.877 |
+
+For (d2) and (d3), FB and TS are within 0.02 of C in every cell; all values are in the summary.
+
+Two diagnostics come from the size cells:
+
+- Ljung-Box(7) does not reject in 95-98 % of replications in every cell and block, under iid and AR(1) errors alike.
+- BIC chose q_gov < 3 in 22 (iid) and 64 (AR(1)) of 300 replications at T = 200, and in 5 and 19 at T = 274.
+
+Reading:
+
+- **A single pre-registered lag is the most powerful test when the lag is right, and almost powerless when it is wrong.** At the true lag 1, power at β2 = 0.20 is 0.94 (T = 200) and 0.98 (T = 274) with iid errors. Its size is slightly above nominal: 0.093 and 0.077, about 3.4 and 2.1 SE above 0.05. At lag 2, power at β2 = 0.20 drops to about 0.20, and to 0.08-0.09 with AR(1) errors. At lag 3 it is at the level of the size. So a single lag needs an a-priori justification for the lag itself.
+- **max|t| over 1..7 is robust to not knowing the lag.** Its size is 0.060-0.093 with iid errors. Its power at β2 = 0.20 is 0.74 (T = 200) and 0.87 (T = 274), slightly above the joint Wald (0.72 and 0.86) and far above a wrong single lag.
+- **VAR(7) is the only procedure whose size did not move under AR(1) errors** (0.063 and 0.070 in both processes). Its power at β2 = 0.20 is 0.63-0.68 at T = 200 and 0.80-0.83 at T = 274.
+- **AR(1) errors raise the size of every ARDL procedure.** At T = 200, (d1)-C goes from 0.093 to 0.140, (d2)-C from 0.067 to 0.110 and (c)-C from 0.083 to 0.107. Yet Ljung-Box almost always passes, because the own lags of S_mass whiten the residuals. The increase coincides with more frequent under-selection of the S_gov order (22 -> 64 of 300 at T = 200). That suggests the cause is lag selection, not residual autocorrelation; the grid did not decompose this. FB does not remove the increase.
+- **The two-step rule (f) was again not really tested.** The pre-test passes in 95-98 % of replications in every cell, so TS behaves like C under both error processes. AR(1) errors with ρ = 0.3 did not create a regime where the pre-test matters, because the own lags absorb them. For the joint test at T = 200 with iid errors, FB-always has a higher size than TS (0.123 against 0.083); for the single lag the two are equal (0.093 and 0.097). Under AR(1) errors FB-always neither restores the nominal level nor clearly beats TS. For the joint test it is 0.133 against 0.107. For the single lag it is 0.127 against 0.137, with lower power (0.853 against 0.883). A real contrast would need autocorrelation that own lags 1..7 cannot absorb. That was not run.
+- **Power gain at T = 274 against T = 200, at β2 = 0.20:** VAR(7) 0.68 -> 0.83, joint Wald 0.72 -> 0.86, max|t| 0.74 -> 0.87, true single lag 0.94 -> 0.98. At β2 = 0.05 every procedure stays at or below 0.23.
+
+Expectations set before the run that were missed:
+
+- power at β2 = 0.20 for (d2) and (d3): 0.197 and 0.067, against >= 0.20 and >= 0.08;
+- power at β2 = 0.20 for (e): 0.74, against >= 0.85;
+- size of (e)-HAC: 0.093, against 0.10-0.18 (better than expected);
+- at T = 274, power at β2 = 0.05 for (c)-C (0.097) and size of (c)-FB (0.070): below their expected ranges;
+- under AR(1), the size shift exceeded ±0.03 for (d1) and (d2), and for (c)-C at T = 274 (+0.033).
 
 **Test thresholds changed after the first run (2026-10-12).** Three statistical thresholds in `tests/test_sentiment_estimate.py` failed on the first run and were changed. In each case the independent recomputation and the code were correct; the threshold was the problem. All other thresholds were set before the first run and kept.
 
