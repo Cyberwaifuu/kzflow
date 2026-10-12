@@ -95,5 +95,17 @@ Rule (2026-10-11): a new package is installed only after `pip install --dry-run`
 
 | package | status | dry run 2026-10-11 |
 |---|---|---|
-| `statsmodels` (series estimation: ADF, KPSS, ARDL, HAC, Granger, Ljung-Box) | approved in principle; **not installed yet** | would install only new packages: statsmodels 0.15.0, formulaic 1.2.2, interface_meta 2.0.1, patsy 1.0.3, wrapt 2.5.0; no installed package changes. These are the pins for `requirements.txt` at install time |
+| `statsmodels` (series estimation: ADF, KPSS, ARDL, HAC, Granger, Ljung-Box) | **installed 2026-10-12**, pinned in `requirements.txt` (`pip freeze` = 107 lines = the pins); the full test suite before and after the install: 1,872 checks in both modes, unchanged | 2026-10-11 and again before the install on 2026-10-12: only new packages - statsmodels 0.15.0, formulaic 1.2.2, interface_meta 2.0.1, patsy 1.0.3, wrapt 2.5.0; no installed package changes |
 | `peft` (option D only) | acceptable if option D is chosen; same rule | not run |
+
+## 10. Embedding store - verified 2026-10-12
+
+Overnight run `logs/run_overnight_2026-10-12.txt` (code at 04a2e0c, clean); summary `logs/embed_store/verify.json`, all checks passed. Store: `models/embeddings_v5/v5_e5-small_b.parquet` (not in git), 283,093 rows = v5, float16, 2,000 parallel posts stored as their Russian half.
+
+| check | result |
+|---|---|
+| p_on_topic recomputed from the stored float16 embeddings vs the v0 scored file | max \|Δ\| 9.9e-4 (tolerance 0.01), mean 5.0e-5, p99 3.6e-4 |
+| documents crossing the v0 threshold (p = 0.2387) | **16 of 283,093**, caused by float16 rounding of the stored embeddings (the scored file was computed in float32) |
+| fresh float32 re-encoding, 200 documents (10 parallel) | embeddings vs store max \|Δ\| 6.1e-5; p vs scored file max \|Δ\| 4.1e-7 |
+
+Decision (2026-10-12): the v0 scored file `data/filtered/all_documents_v5_scored.parquet` stays the source of the wave-2 strata; nothing is recomputed from the store. The store is the input of `e5_lr` (§3).

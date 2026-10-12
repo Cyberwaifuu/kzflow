@@ -1,0 +1,496 @@
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+import datetime as dt
+import json
+import math
+import sys
+import tempfile
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+from scipy import stats
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+_SCRIPTS = str(PROJECT_ROOT / "scripts")
+if _SCRIPTS not in sys.path:
+    sys.path.insert(0, _SCRIPTS)
+
+OUT_DIR: Path | None = None
+FAILURES: list[str] = []
+START = dt.date(2025, 12, 1)
+BURN = 100
+R_COEF = 200
+R_SEL = 100
+R_GRANGER = 300
+# Истинные коэффициенты процесса - литералы теста, не из модуля.
+TRUE_MASS = {"const": 0.05, "S_gov_L3": 0.25, "S_blog_L1": 0.45}
+TRUE_BLOG = {"const": 0.0, "S_blog_L1": 0.3, "S_gov_L2": 0.35}
+DOW_EFFECT = {6: 0.10, 2: -0.05}                      # weekday(): вс +0.10, ср -0.05
+EVENT = ("shock", dt.date(2026, 3, 15), dt.date(2026, 3, 19), 0.20)
+MC: dict = {}
+
+
+def check(condition: bool, label: str) -> None:
+    if not condition:
+        FAILURES.append(label)
+    print(f"  [{'PASS' if condition else 'FAIL'}] {label}")
+
+
+def raises(fn, *args, **kwargs) -> str | None:
+    try:
+        fn(*args, **kwargs)
+    except Exception as exc:  # noqa: BLE001 - нужно любое исключение
+        return f"{type(exc).__name__}: {exc}"
+    return None
+
+
+def _se():
+    import sentiment_estimate as se
+    return se
+
+
+# Процесс статьи
+def dgp(seed: int, T: int = 200, *, effects: bool = False) -> pd.DataFrame:
+    """Три ряда процесса статьи; effects - добавить к S_mass дни недели и событие."""
+    rng = np.random.default_rng(seed)
+    n = T + BURN
+    eta, nu, eps = rng.normal(0, 0.2, n), rng.normal(0, 0.18, n), rng.normal(0, 0.15, n)
+    days = [START + dt.timedelta(days=t - BURN) for t in range(n)]
+    gov, blog, mass = np.zeros(n), np.zeros(n), np.zeros(n)
+
+    def lag(a, t, k):
+        return a[t - k] if t >= k else 0.0
+
+    for t in range(n):
+        gov[t] = np.clip(0.6 * lag(gov, t, 1) + eta[t], -1, 1)
+        blog[t] = np.clip(0.3 * lag(blog, t, 1) + 0.35 * lag(gov, t, 2) + nu[t], -1, 1)
+        extra = 0.0
+        if effects:
+            extra = DOW_EFFECT.get(days[t].weekday(), 0.0) + (EVENT[3] if EVENT[1] <= days[t] <= EVENT[2] else 0.0)
+        mass[t] = np.clip(0.05 + 0.25 * lag(gov, t, 3) + 0.45 * lag(blog, t, 1) + extra + eps[t], -1, 1)
+    idx = pd.period_range(pd.Period(START, "D"), periods=T, freq="D")
+    return pd.DataFrame({"S_gov": gov[BURN:], "S_blog": blog[BURN:], "S_mass": mass[BURN:]}, index=idx)
+
+
+def ols(y: np.ndarray, X: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    b, *_ = np.linalg.lstsq(X, y, rcond=None)
+    return b, y - X @ b
+
+
+def newey_west(X: np.ndarray, u: np.ndarray, L: int) -> np.ndarray:
+    """Ошибки Newey-West: ядро Бартлетта, поправка n/(n-k) - расчёт теста."""
+    n, k = X.shape
+    xu = X * u[:, None]
+    S = xu.T @ xu
+    for lag_ in range(1, L + 1):
+        G = xu[lag_:].T @ xu[:-lag_]
+        S += (1 - lag_ / (L + 1)) * (G + G.T)
+    inv = np.linalg.inv(X.T @ X)
+    return np.sqrt(np.diag(inv @ S @ inv * n / (n - k)))
+
+
+def mass_design(f: pd.DataFrame, own: bool, dow: bool) -> tuple[np.ndarray, np.ndarray, list[str]]:
+    """Матрица уравнения S_mass срезами numpy (h = 3); дни недели - по datetime."""
+    g, b, m = (f[c].to_numpy() for c in ("S_gov", "S_blog", "S_mass"))
+    T, h = len(m), 3
+    cols, names = [np.ones(T - h)], ["const"]
+    if own:
+        cols.append(m[h - 1:T - 1]); names.append("S_mass_L1")
+    cols += [b[h - 1:T - 1], g[0:T - 3]]
+    names += ["S_blog_L1", "S_gov_L3"]
+    if dow:
+        wd = np.array([(START + dt.timedelta(days=t)).weekday() for t in range(h, T)])
+        for d, nm in zip(range(1, 7), ("Tue", "Wed", "Thu", "Fri", "Sat", "Sun")):
+            cols.append((wd == d).astype(float)); names.append(f"dow_{nm}")
+    return m[h:], np.column_stack(cols), names
+
+
+def ic_from_ssr(ssr: float, n: int, k: int) -> dict:
+    llf = -n / 2 * (math.log(2 * math.pi) + math.log(ssr / n) + 1)
+    return {"aic": -2 * llf + 2 * k, "bic": -2 * llf + k * math.log(n), "hqic": -2 * llf + 2 * k * math.log(math.log(n))}
+
+
+def mass_eq(se, own: int):
+    return se.Equation("S_mass", own, {"S_gov": (3,), "S_blog": (1,)})
+
+
+def blog_eq(se, own: int = 1):
+    return se.Equation("S_blog", own, {"S_gov": (2,)})
+
+
+# Проверки / Тексерулер
+def e0_no_entry_point() -> None:
+    print("\n[E0] Модуль без точки входа")
+    se = _se()
+    src = Path(se.__file__).read_text(encoding="utf-8")
+    check(not hasattr(se, "main") and "__main__" not in src, "нет main и __main__: реальные ряды не оцениваются")
+
+
+def e1_independent() -> None:
+    print("\n[E1] Одна реализация: МНК, HAC, IC — пересчёт в тесте")
+    se = _se()
+    f = dgp(1)
+    for own, dow in ((False, False), (True, True)):
+        r = se.fit(f, mass_eq(se, int(own)), dow=dow, hac_maxlags=4)
+        y, X, names = mass_design(f, own, dow)
+        b, u = ols(y, X)
+        got = np.array([r["coef"][nm]["coef"] for nm in names])
+        se_got = np.array([r["coef"][nm]["se"] for nm in names])
+        tag = f"own={own}, dow={dow}"
+        check(set(r["coef"]) == set(names) and r["n_obs"] == len(y), f"{tag}: имена и n ({r['n_obs']})")
+        check(np.max(np.abs(got - b)) < 1e-10, f"{tag}: коэффициенты = МНК теста (Δ {np.max(np.abs(got - b)):.1e})")
+        nw = newey_west(X, u, 4)
+        rel = np.max(np.abs(se_got / nw - 1))
+        check(rel < 1e-8, f"{tag}: HAC = Newey–West теста (отн. Δ {rel:.1e})")
+        ic = ic_from_ssr(float(u @ u), len(y), X.shape[1])
+        check(all(abs(r[k] - ic[k]) < 1e-8 for k in ic), f"{tag}: AIC/BIC/HQIC = формулы по SSR")
+    r = se.fit(f, mass_eq(se, 0))
+    check(r["cov"]["maxlags"] == math.floor(4 * (r["n_obs"] / 100) ** (2 / 9)) == 4,
+          f"maxlags по умолчанию = ⌊4(n/100)^(2/9)⌋ = 4 при n = {r['n_obs']}")
+
+
+def _recover(label: str, T: int, eq_fn, true: dict, tol: dict, *, dow: bool = False, effects: bool = False,
+             events: tuple = (), seeds: range | None = None) -> dict:
+    se = _se()
+    seeds = seeds or range(1000, 1000 + R_COEF)
+    est = {k: [] for k in true}
+    for s in seeds:
+        r = se.fit(dgp(s, T, effects=effects), eq_fn(se), dow=dow, events=events)
+        for k in true:
+            est[k].append(r["coef"][k]["coef"])
+    rows = {}
+    for k, v in true.items():
+        a = np.array(est[k])
+        rows[k] = {"true": v, "mean": float(a.mean()), "mc_se": float(a.std(ddof=1) / math.sqrt(len(a)))}
+        check(abs(a.mean() - v) <= tol[k],
+              f"{label}: {k} истинное {v:+.3f}, среднее {a.mean():+.4f} (MC SE {rows[k]['mc_se']:.4f}, допуск {tol[k]})")
+    MC[label] = rows
+    return rows
+
+
+def e2_recovery() -> None:
+    print(f"\n[E2] Восстановление в среднем по {R_COEF} повторениям (Table III)")
+    tol3 = {"const": 0.015, "S_gov_L3": 0.015, "S_blog_L1": 0.015}
+    for T in (200, 274):
+        _recover(f"статья T={T}", T, lambda se: mass_eq(se, 0), TRUE_MASS, tol3)
+    ardl_true = {**TRUE_MASS, "S_mass_L1": 0.0, **{f"dow_{d}": 0.0 for d in ("Tue", "Wed", "Thu", "Fri", "Sat", "Sun")}}
+    ardl_tol = {**tol3, "const": 0.02, "S_mass_L1": 0.03, **{f"dow_{d}": 0.015 for d in ("Tue", "Wed", "Thu", "Fri", "Sat", "Sun")}}
+    _recover("ARDL S_mass(t−1) + дни недели T=200", 200, lambda se: mass_eq(se, 1), ardl_true, ardl_tol, dow=True)
+    blog_tol = {"const": 0.01, "S_blog_L1": 0.03, "S_gov_L2": 0.015}
+    for T in (200, 274):
+        _recover(f"S_blog T={T}", T, blog_eq, TRUE_BLOG, blog_tol)
+
+
+def e3_inference() -> None:
+    print(f"\n[E3] Вывод по {R_COEF} повторениям: покрытие, размер, мощность")
+    se = _se()
+    cover = {"S_gov_L3": 0, "S_blog_L1": 0}
+    size = power = 0
+    for s in range(1000, 1000 + R_COEF):
+        f = dgp(s)
+        r = se.fit(f, mass_eq(se, 0))
+        for k in cover:
+            c = r["coef"][k]
+            cover[k] += c["ci_low"] <= TRUE_MASS[k] <= c["ci_high"]
+        power += r["coef"]["S_gov_L3"]["p"] < 0.05
+        size += se.fit(f, mass_eq(se, 1))["coef"]["S_mass_L1"]["p"] < 0.05
+    for k, c in cover.items():
+        check(0.90 <= c / R_COEF <= 0.99, f"покрытие 95 % HAC-интервала {k}: {c / R_COEF:.3f} ∈ [0.90, 0.99]")
+    check(0.01 <= size / R_COEF <= 0.10, f"отвержение для S_mass_L1 (истинно 0): {size / R_COEF:.3f} ∈ [0.01, 0.10]")
+    check(power / R_COEF >= 0.95, f"мощность для S_gov_L3 = 0.25: {power / R_COEF:.3f} ≥ 0.95")
+
+
+def e4_selection() -> None:
+    print(f"\n[E4] Выбор ARDL-порядков по сетке 1..5, {R_SEL} повторений")
+    se = _se()
+    f = dgp(7)
+    sel = se.select_orders(f, "S_mass", ("S_gov", "S_blog"), own_lags=1, max_order=5)
+    check(len(sel["grid"]) == 25 and {g["n_obs"] for g in sel["grid"]} == {200 - 5},
+          f"25 ячеек, общая выборка n = {sel['n_obs']}")
+    m, g, b = (f[c].to_numpy() for c in ("S_mass", "S_gov", "S_blog"))
+    ok = True
+    for cell in sel["grid"]:
+        qg, qb = cell["orders"]["S_gov"], cell["orders"]["S_blog"]
+        h, T = 5, len(m)
+        X = np.column_stack([np.ones(T - h), m[h - 1:T - 1]]
+                            + [g[h - k:T - k] for k in range(1, qg + 1)] + [b[h - k:T - k] for k in range(1, qb + 1)])
+        _, u = ols(m[h:], X)
+        ic = ic_from_ssr(float(u @ u), T - h, X.shape[1])
+        ok &= all(abs(cell[k] - ic[k]) < 1e-8 for k in ic)
+    check(ok, "IC каждой ячейки = пересчёт в тесте на общей выборке")
+    best = min(sel["grid"], key=lambda c: c["bic"])["orders"]
+    check(sel["chosen"]["bic"] == best, f"выбор BIC = минимум сетки {best}")
+    picks = {k: [] for k in ("aic", "bic", "hqic")}
+    for s in range(2000, 2000 + R_SEL):
+        ch = se.select_orders(dgp(s), "S_mass", ("S_gov", "S_blog"), own_lags=1, max_order=5)["chosen"]
+        for k in picks:
+            picks[k].append((ch[k]["S_gov"], ch[k]["S_blog"]))
+    share = {k: sum(p == (3, 1) for p in v) / R_SEL for k, v in picks.items()}
+    modal = {k: max(set(v), key=v.count) for k, v in picks.items()}
+    MC["selection"] = {"share_true_3_1": share, "modal": {k: list(v) for k, v in modal.items()}}
+    check(share["bic"] >= 0.70, f"BIC выбирает (3, 1) в {share['bic']:.2f} ≥ 0.70 повторений")
+    check(modal["aic"] == modal["hqic"] == (3, 1), f"модальный выбор AIC и HQIC = (3, 1) ({share})")
+
+
+def var_ic_choice(data: np.ndarray, maxlags: int) -> dict:
+    """Порядок VAR по AIC/BIC/HQIC - расчёт теста: общая выборка, log det Σ_mle, p*k² + k параметров."""
+    T, k = data.shape
+    n = T - maxlags
+    ic = {}
+    for p in range(maxlags + 1):
+        X = np.column_stack([np.ones(n)] + [data[maxlags - j:T - j] for j in range(1, p + 1)])
+        B, *_ = np.linalg.lstsq(X, data[maxlags:], rcond=None)
+        U = data[maxlags:] - X @ B
+        ld = np.linalg.slogdet(U.T @ U / n)[1]
+        free = p * k * k + k
+        ic[p] = {"aic": ld + 2 * free / n, "bic": ld + math.log(n) * free / n,
+                 "hqic": ld + 2 * math.log(math.log(n)) * free / n}
+    return {c: min(ic, key=lambda p: ic[p][c]) for c in ("aic", "bic", "hqic")}
+
+
+def e5_var_order() -> None:
+    print(f"\n[E5] Порядок VAR, {R_SEL} повторений")
+    se = _se()
+    r = se.var_orders(dgp(7), maxlags=7)
+    check(set(r["chosen"]) == {"aic", "bic", "hqic", "fpe"} and all(0 <= v <= 7 for v in r["chosen"].values()),
+          f"ключи и диапазон {r['chosen']}")
+    same, bic = 0, []
+    for s in range(3000, 3000 + R_SEL):
+        f = dgp(s)
+        ch = se.var_orders(f, maxlags=7)["chosen"]
+        same += {c: ch[c] for c in ("aic", "bic", "hqic")} == var_ic_choice(f[["S_gov", "S_blog", "S_mass"]].to_numpy(), 7)
+        bic.append(ch["bic"])
+    check(same == R_SEL, f"выбор AIC/BIC/HQIC = расчёт теста в {same} из {R_SEL} повторений")
+    # Наблюдение, не проверка: BIC VAR штрафует k² = 9 параметров за лаг и недооценивает порядок 3.
+    MC["var_bic_order_counts"] = {str(k): bic.count(k) for k in sorted(set(bic))}
+    print(f"  наблюдение: порядок VAR по BIC {MC['var_bic_order_counts']} (истинный 3)")
+
+
+def e6_granger() -> None:
+    print(f"\n[E6] Granger в VAR(3), {R_GRANGER} повторений")
+    se = _se()
+    f = dgp(7)
+    r = se.granger(f, 3)
+    t = {(x["causing"], x["caused"]): x for x in r["tests"]}
+    check(r["role"] == "descriptive" and len(t) == 6, "6 направлений, роль descriptive")
+    data = f[["S_gov", "S_blog", "S_mass"]].to_numpy()
+    T, p = len(data), 3
+    lags = [data[p - k:T - k] for k in range(1, p + 1)]              # каждый: (T-p) x 3
+    full = np.column_stack([np.ones(T - p)] + lags)
+    keep = [0] + [1 + 3 * (k - 1) + j for k in range(1, p + 1) for j in (1, 2)]   # без лагов S_gov
+    y = data[p:, 2]
+    _, u_u = ols(y, full)
+    _, u_r = ols(y, full[:, keep])
+    F = ((u_r @ u_r - u_u @ u_u) / p) / (u_u @ u_u / (T - p - full.shape[1]))
+    got = t[("S_gov", "S_mass")]["F"]
+    check(abs(got / F - 1) < 1e-8, f"F(S_gov → S_mass) = {got:.4f}, в тесте {F:.4f}")
+    true_dirs = {("S_gov", "S_blog"), ("S_gov", "S_mass"), ("S_blog", "S_mass")}
+    rej = {k: 0 for k in t}
+    for s in range(4000, 4000 + R_GRANGER):
+        for x in se.granger(dgp(s), 3)["tests"]:
+            rej[(x["causing"], x["caused"])] += x["p"] < 0.05
+    MC["granger_reject"] = {f"{a}->{b}": v / R_GRANGER for (a, b), v in rej.items()}
+    for k, v in rej.items():
+        if k in true_dirs:
+            check(v / R_GRANGER >= 0.90, f"{k[0]} → {k[1]} (есть): отвергнуто {v / R_GRANGER:.3f} ≥ 0.90")
+        else:   # 0.10 ~ номинал 0.05 + 4 SD биномиального разброса при R = 300
+            check(v / R_GRANGER <= 0.10, f"{k[0]} → {k[1]} (нет): отвергнуто {v / R_GRANGER:.3f} ≤ 0.10")
+
+
+def e7_ljung_box() -> None:
+    print(f"\n[E7] Ljung–Box, {R_SEL} повторений")
+    se = _se()
+    f = dgp(7)
+    y, X, _ = mass_design(f, False, False)
+    _, u = ols(y, X)
+    n = len(u)
+    ac = [float(np.sum((u[k:] - u.mean()) * (u[:-k] - u.mean())) / np.sum((u - u.mean()) ** 2)) for k in range(1, 15)]
+    for h in (7, 14):
+        Q = n * (n + 2) * sum(ac[k - 1] ** 2 / (n - k) for k in range(1, h + 1))
+        got = se.ljung_box(u, (h,))[str(h)]
+        check(abs(got["Q"] / Q - 1) < 1e-9 and abs(got["p"] - stats.chi2.sf(Q, h)) < 1e-9,
+              f"Q({h}) = {got['Q']:.4f}, в тесте {Q:.4f}; p = χ²")
+    r = se.fit(f, mass_eq(se, 0), lb_lags=(7, 14))
+    check(abs(r["ljung_box"]["14"]["Q"] / se.ljung_box(u, (14,))["14"]["Q"] - 1) < 1e-9, "fit: Ljung–Box по своим остаткам")
+    ok_rej = blog_rej = gov_rej = 0
+    for s in range(5000, 5000 + R_SEL):
+        g = dgp(s)
+        ok_rej += se.fit(g, blog_eq(se, 1))["ljung_box"]["14"]["p"] < 0.05
+        blog_rej += se.fit(g, blog_eq(se, 0))["ljung_box"]["14"]["p"] < 0.05
+        gov_rej += se.fit(g, se.Equation("S_gov", 0, {"S_blog": (1,)}))["ljung_box"]["14"]["p"] < 0.05
+    MC["ljung_box_reject"] = {"S_blog_correct": ok_rej / R_SEL, "S_blog_no_own_lag": blog_rej / R_SEL,
+                              "S_gov_no_own_lag": gov_rej / R_SEL}
+    check(ok_rej / R_SEL <= 0.12, f"S_blog с собственным лагом: отвергнуто {ok_rej / R_SEL:.2f} ≤ 0.12")
+    # Остаток S_gov без своего лага ~ AR(0.6): n*Σρ_k² ~ 110 при χ²(14) - мощность ~ 1.
+    check(gov_rej / R_SEL >= 0.95, f"S_gov без собственного лага (ρ₁ ≈ 0.6): отвергнуто {gov_rej / R_SEL:.2f} ≥ 0.95")
+    print(f"  наблюдение: S_blog без собственного лага (ρ₁ слабее) отвергнуто {blog_rej / R_SEL:.2f}")
+
+
+def e8_stationarity() -> None:
+    print(f"\n[E8] ADF и KPSS, {R_SEL} повторений")
+    se = _se()
+    x = dgp(7)["S_gov"]
+    r = se.stationarity(x, adf_lags=2)
+    a = x.to_numpy()
+    d = np.diff(a)
+    p_ = 2
+    yv = d[p_:]
+    Xv = np.column_stack([np.ones(len(yv)), a[p_:-1]] + [d[p_ - j:len(d) - j] for j in range(1, p_ + 1)])
+    b, u = ols(yv, Xv)
+    s2 = u @ u / (len(yv) - Xv.shape[1])
+    t_adf = b[1] / math.sqrt(s2 * np.linalg.inv(Xv.T @ Xv)[1, 1])
+    check(abs(r["adf"]["stat"] - t_adf) < 1e-8 and r["adf"]["lags"] == 2, f"ADF(2) = {r['adf']['stat']:.4f}, в тесте {t_adf:.4f}")
+    e = a - a.mean()
+    L, n = r["kpss"]["lags"], len(e)
+    lrv = (e @ e + 2 * sum((1 - k / (L + 1)) * (e[k:] @ e[:-k]) for k in range(1, L + 1))) / n
+    eta_ = float(np.sum(np.cumsum(e) ** 2) / (n ** 2 * lrv))
+    check(abs(r["kpss"]["stat"] - eta_) < 1e-8, f"KPSS(L={L}) = {r['kpss']['stat']:.4f}, в тесте {eta_:.4f}")
+    st = rw = flag_ok = 0
+    for s in range(6000, 6000 + R_SEL):
+        rs = se.stationarity(dgp(s)["S_gov"])
+        st += rs["verdict"] == "stationary"
+        walk = pd.Series(np.cumsum(np.random.default_rng(s).normal(0, 0.2, 200)),
+                         index=pd.period_range("2025-12-01", periods=200, freq="D"))
+        rr = se.stationarity(walk)
+        rw += rr["verdict"] == "unit_root"
+        # Таблица KPSS (константа): p = 0.10 при 0.347, p = 0.01 при 0.739 - вне неё p ограничено.
+        flag_ok += all(r_["kpss"]["p_bounded"] == (r_["kpss"]["stat"] < 0.347 or r_["kpss"]["stat"] > 0.739)
+                       for r_ in (rs, rr))
+    check(flag_ok == R_SEL, f"флаг p_bounded KPSS = статистика вне [0.347, 0.739] в {flag_ok} из {R_SEL}")
+    MC["stationarity"] = {"S_gov_stationary": st / R_SEL, "random_walk_unit_root": rw / R_SEL}
+    check(st / R_SEL >= 0.80, f"S_gov (AR 0.6): stationary в {st / R_SEL:.2f} ≥ 0.80")
+    check(rw / R_SEL >= 0.60, f"случайное блуждание: unit_root в {rw / R_SEL:.2f} ≥ 0.60")
+
+
+def e9_calendar() -> None:
+    print(f"\n[E9] Дни недели и событие, {R_COEF} повторений")
+    se = _se()
+    ev = se.Event(EVENT[0], EVENT[1].isoformat(), EVENT[2].isoformat())
+    f = dgp(7)
+    _, X, _ = se.design(f, mass_eq(se, 1), dow=True, events=(ev,))
+    days = [START + dt.timedelta(days=t) for t in range(3, 200)]
+    ok = all(np.array_equal(X[f"dow_{nm}"].to_numpy(), np.array([float(x.weekday() == d) for x in days]))
+             for d, nm in zip(range(1, 7), ("Tue", "Wed", "Thu", "Fri", "Sat", "Sun")))
+    check(ok, "колонки дней недели = календарь datetime теста (понедельник — база)")
+    inside = np.array([float(EVENT[1] <= x <= EVENT[2]) for x in days])
+    check(np.array_equal(X["event_shock"].to_numpy(), inside) and inside.sum() == 5, "колонка события = дни 15–19.03.2026")
+    true = {"S_gov_L3": 0.25, "S_blog_L1": 0.45, "dow_Sun": DOW_EFFECT[6], "dow_Wed": DOW_EFFECT[2], "dow_Fri": 0.0,
+            "event_shock": EVENT[3]}
+    tol = {"S_gov_L3": 0.015, "S_blog_L1": 0.015, "dow_Sun": 0.015, "dow_Wed": 0.015, "dow_Fri": 0.015, "event_shock": 0.02}
+    _recover("эффекты календаря T=200", 200, lambda se: mass_eq(se, 1), true, tol, dow=True, effects=True, events=(ev,))
+
+
+def d1_degenerate() -> None:
+    print("\n[D1] Отказы и вырожденные входы")
+    se = _se()
+    f = dgp(7)
+    eq = mass_eq(se, 1)
+
+    def bad(label, expect, fn, *a, **kw):
+        """Отказ именно по своей причине: подстрока expect в сообщении (иначе сработал бы другой отказ)."""
+        msg = raises(fn, *a, **kw)
+        check(msg is not None and expect in msg, f"отказ: {label} ({msg})")
+
+    bad("пустой кадр", "нет ни одного периода", se.fit, f.iloc[:0], eq)
+    bad("одна строка", "мало", se.fit, f.iloc[:1], eq)
+    bad("8 строк", "мало", se.fit, f.iloc[:8], eq, lb_lags=(1,))
+    bad("нет колонки", "нет колонок", se.fit, f.drop(columns="S_gov"), eq)
+    bad("не PeriodIndex", "PeriodIndex", se.fit, f.set_axis(f.index.to_timestamp()), eq)
+    bad("разрыв календаря", "разрыв", se.fit, f.drop(f.index[50]), eq)
+    hole = f.copy(); hole.iloc[50, 0] = np.nan
+    bad("пустой день внутри", "внутри окна", se.fit, hole, eq)
+    inf = f.copy(); inf.iloc[50, 1] = np.inf
+    bad("inf", "inf", se.fit, inf, eq)
+    bad("лаг 0", "без лага 0", se.fit, f, se.Equation("S_mass", 1, {"S_gov": (0, 3)}))
+    bad("own_lags < 0", "own_lags", se.fit, f, se.Equation("S_mass", -1, {"S_gov": (3,)}))
+    bad("повтор лага", "повтор лага", se.fit, f, se.Equation("S_mass", 1, {"S_gov": (3, 3)}))
+    bad("пустой список лагов", "пустой список", se.fit, f, se.Equation("S_mass", 1, {"S_gov": ()}))
+    bad("собственный ряд в lags", "собственные лаги", se.fit, f, se.Equation("S_mass", 1, {"S_mass": (1,)}))
+    bad("повтор имени события", "повтор имени", se.fit, f, eq,
+        events=(se.Event("a", "2026-01-05", "2026-01-06"), se.Event("a", "2026-02-05", "2026-02-06")))
+    bad("first позже last", "позже", se.fit, f, eq, events=(se.Event("a", "2026-01-06", "2026-01-05"),))
+    bad("событие вне выборки", "не попадает", se.fit, f, eq, events=(se.Event("a", "2027-01-01", "2027-01-02"),))
+    bad("событие на всю выборку", "линейно зависимы", se.fit, f, eq,
+        events=(se.Event("a", "2025-01-01", "2027-01-01"),))
+    weekly = f.groupby(f.index.asfreq("W-SUN")).mean()
+    bad("недели + дни недели", "только для суточного", se.fit, weekly, se.Equation("S_mass", 1, {"S_gov": (1,)}),
+        dow=True)
+    bad("постоянный регрессор", "линейно зависимы", se.fit, f.assign(S_gov=0.1), eq)
+    bad("hac_maxlags < 0", "hac_maxlags", se.fit, f, eq, hac_maxlags=-1)
+    bad("max_order 0", "max_order", se.select_orders, f, "S_mass", ("S_gov",), max_order=0)
+    bad("нет регрессоров для выбора", "нет регрессоров", se.select_orders, f, "S_mass", ())
+    bad("VAR p = 0", "порядок VAR", se.granger, f, 0)
+    bad("VAR постоянный ряд", "постоянный ряд", se.granger, f.assign(S_gov=0.1), 2)
+    bad("VAR событие на всё окно", "на всё окно", se.granger, f, 2, events=(se.Event("a", "2025-01-01", "2027-01-01"),))
+    bad("VAR событие вне окна", "не попадает", se.var_orders, f, events=(se.Event("a", "2027-01-01", "2027-01-02"),))
+    bad("VAR недели + дни недели", "только для суточного", se.var_orders, weekly, maxlags=2, dow=True)
+    bad("Ljung–Box лаг ≥ n", "Ljung–Box", se.ljung_box, np.zeros(5) + np.arange(5), (5,))
+    bad("ADF постоянный ряд", "постоянный ряд", se.stationarity, f["S_gov"] * 0 + 0.3)
+    bad("ADF 5 периодов", "мало", se.stationarity, f["S_gov"].iloc[:5])
+    bad("ADF лаг < 0", "adf_lags", se.stationarity, f["S_gov"], adf_lags=-1)
+    head = f.copy(); head.iloc[:3, 0] = np.nan
+    r = se.fit(head, eq)
+    check(r["sample"]["trimmed_head"] == 3 and r["sample"]["first"] == "2025-12-07" and r["n_obs"] == 200 - 3 - 3,
+          f"ведущие пустые S_gov обрезаны: {r['sample']}")
+    r = se.fit(weekly, se.Equation("S_mass", 1, {"S_gov": (1,)}))
+    check(r["n_obs"] == len(weekly) - 1, f"недельный ряд без дней недели оценивается (n = {r['n_obs']})")
+
+
+def main(out_dir: Path | None = None) -> None:
+    """Все случаи; провал - AssertionError. / Барлық жағдай; сәтсіздік - AssertionError."""
+    global OUT_DIR
+    prev_out_dir = OUT_DIR
+    try:
+        OUT_DIR = Path(out_dir) if out_dir is not None else Path(tempfile.mkdtemp(prefix="sentiment_estimate_"))
+        OUT_DIR.mkdir(parents=True, exist_ok=True)
+        FAILURES.clear()
+        MC.clear()
+        print("=" * 78)
+        print("Оценивание рядов на процессе статьи")
+        print("=" * 78)
+        try:
+            _se()
+        except ImportError as exc:
+            check(False, f"sentiment_estimate импортируется ({exc})")
+        else:
+            e0_no_entry_point()
+            e1_independent()
+            e2_recovery()
+            e3_inference()
+            e4_selection()
+            e5_var_order()
+            e6_granger()
+            e7_ljung_box()
+            e8_stationarity()
+            e9_calendar()
+            d1_degenerate()
+            (OUT_DIR / "monte_carlo.json").write_text(json.dumps(MC, ensure_ascii=False, indent=1), encoding="utf-8")
+        print("\n" + "=" * 78)
+        if FAILURES:
+            for f in FAILURES:
+                print(f"  x {f}")
+            raise AssertionError(f"провалено проверок / тексеру сәтсіз: {len(FAILURES)}")
+        print("ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ")
+        print("=" * 78)
+    finally:
+        OUT_DIR = prev_out_dir
+
+
+def test_sentiment_estimate(tmp_path: Path) -> None:
+    """Точка входа для pytest. / pytest үшін кіру нүктесі."""
+    main(tmp_path)
+
+
+if __name__ == "__main__":
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    try:
+        main(Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None)
+    except AssertionError as exc:
+        print(exc)
+        sys.exit(1)
