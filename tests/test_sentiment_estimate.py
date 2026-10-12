@@ -583,7 +583,39 @@ def blog_procedures(se, f: pd.DataFrame, cv_fb: dict, Z: np.ndarray, K: int = LA
             Vcb, Vhb = Vc[np.ix_(idx, idx)], Vh[np.ix_(idx, idx)]
             out["e_C"] = float(np.abs(bb / np.sqrt(np.diag(Vcb))).max()) > maxt_cv(Vcb, Z)
             out["e_HAC"] = float(np.abs(bb / np.sqrt(np.diag(Vhb))).max()) > maxt_cv(Vhb, Z)
+    out.update(full_ardl_tests(se, yv, Xv, list(X.columns), Z, K))
     out["n"] = n
+    return out
+
+
+def full_ardl_tests(se, yv: np.ndarray, Xv: np.ndarray, names: list[str], Z: np.ndarray,
+                    K: int = LAG_RANGE) -> dict:
+    from statsmodels.regression.linear_model import OLS
+    n = len(yv)
+    z975 = float(stats.norm.ppf(0.975))
+    out: dict = {}
+    keep_g1alt = [i for i, c in enumerate(names) if not c.startswith("S_blog_L") or c == "S_blog_L1"]
+    for tag, cols in (("g", list(range(len(names)))), ("g1alt", keep_g1alt)):
+        A = Xv[:, cols]
+        k = A.shape[1]
+        b, *_ = np.linalg.lstsq(A, yv, rcond=None)
+        u = yv - A @ b
+        Vc = (u @ u / (n - k)) * np.linalg.inv(A.T @ A)
+        Vh = np.asarray(OLS(yv, A).fit(cov_type="HAC", cov_kwds={"maxlags": se.nw_maxlags(n),
+                                                                  "use_correction": True}).cov_params())
+        sub = [names[i] for i in cols]
+        idx = [sub.index(f"S_blog_L{j}") for j in range(1, K + 1) if f"S_blog_L{j}" in sub]
+        for v, V in (("C", Vc), ("HAC", Vh)):
+            Vb = V[np.ix_(idx, idx)]
+            t = b[idx] / np.sqrt(np.diag(Vb))
+            if tag == "g":
+                out[f"g_{v}"] = float(np.abs(t).max()) > maxt_cv(Vb, Z)
+                out[f"g1_{v}"] = abs(float(t[0])) > z975
+                out[f"g_t_{v}"] = t.tolist()
+            else:
+                out[f"g1alt_{v}"] = abs(float(t[0])) > z975
+        if tag == "g":
+            out["g_lb_pass"] = se.ljung_box(u, (LB_PRETEST_LAG,))[str(LB_PRETEST_LAG)]["p"] >= 0.05
     return out
 
 
@@ -618,7 +650,7 @@ def e12_procedure_parts() -> None:
     from statsmodels.regression.linear_model import OLS
     Zs = np.random.default_rng(2).standard_normal((5000, K))
     cv = {1: 5.0, K: 20.0}
-    ok_w = ok_ts = True
+    ok_w = ok_ts = ok_g = True
     for s in range(9100, 9120):
         f = dgp(s, beta_blog=0.0, rho=0.3)
         r = blog_procedures(se, f, cv, Zs)
@@ -626,9 +658,17 @@ def e12_procedure_parts() -> None:
                                                          "S_blog": tuple(range(1, K + 1))}), hold=K)
         res = OLS(y.to_numpy(), X.to_numpy()[:, r["d1_cols"]]).fit()
         ok_w &= abs(r["d1_Wc"] / float(res.tvalues[-1]) ** 2 - 1) < 1e-8
+        bl = [list(X.columns).index(f"S_blog_L{j}") for j in range(1, K + 1)]
+        full = OLS(y.to_numpy(), X.to_numpy()).fit()
+        Xa = X.to_numpy()
+        bh, uh = ols(y.to_numpy(), Xa)
+        nw = np.sqrt(np.diag(newey_west_cov(Xa, uh, math.floor(4 * (len(uh) / 100) ** (2 / 9)))))
+        ok_g &= (np.allclose(r["g_t_C"], np.asarray(full.tvalues)[bl], rtol=1e-8, atol=0)
+                 and np.allclose(r["g_t_HAC"], (bh / nw)[bl], rtol=1e-8, atol=0))
         for blk in BLOGGER_BLOCKS:
             ok_ts &= r[f"{blk}_TS"] == (r[f"{blk}_C"] if r[f"{blk}_lb_pass"] else r[f"{blk}_FB"])
     check(ok_w, "(d1) классический Wald = t² statsmodels на выбранной модели (20 повторений)")
+    check(ok_g, "(g) t лагов S_blog в ARDL без выбора: классические = statsmodels, HAC = Newey–West теста (20 повторений)")
     check(ok_ts, "(f) TS = C при проходе Ljung–Box, иначе FB (20 повторений, 4 блока)")
 
 

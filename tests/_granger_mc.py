@@ -32,7 +32,7 @@ E11_COUNTS = {0.0: {"b": 19, "c_C": 25, "c_FB": 37}, 0.05: {"b": 24, "c_C": 39, 
               0.20: {"b": 203, "c_C": 216, "c_FB": 215}}
 
 
-def run(reps: int, out: Path) -> dict:
+def run(reps: int, out: Path, compare: Path | None = None) -> dict:
     import relevance_v0 as rv
     import sentiment_estimate as se
     import test_sentiment_estimate as t
@@ -46,7 +46,8 @@ def run(reps: int, out: Path) -> dict:
         L = se.nw_maxlags(n)
         b = (L + 1) / n
         cvs[T] = {"n": n, "L": L, "b": b, 1: t.fixed_b_cv(1, b), K: t.fixed_b_cv(K, b)}
-    procs = (["b"] + [f"{blk}_{v}" for blk in t.BLOGGER_BLOCKS for v in ("C", "FB", "TS")] + ["e_C", "e_HAC"])
+    procs = (["b"] + [f"{blk}_{v}" for blk in t.BLOGGER_BLOCKS for v in ("C", "FB", "TS")] + ["e_C", "e_HAC"]
+             + [f"{g}_{v}" for g in ("g", "g1", "g1alt") for v in ("C", "HAC")])
     cells, timing = {}, {}
     for T in TS_:
         for rho in RHOS:
@@ -54,7 +55,7 @@ def run(reps: int, out: Path) -> dict:
                 key = f"T{T}_rho{rho}_beta{beta}"
                 c0 = time.time()
                 rej = dict.fromkeys(procs, 0)
-                lb = dict.fromkeys(t.BLOGGER_BLOCKS, 0)
+                lb = dict.fromkeys([*t.BLOGGER_BLOCKS, "g"], 0)
                 q_gov_under = 0
                 for s in range(SEED0, SEED0 + reps):
                     f = t.dgp(s, T, beta_blog=beta, rho=rho)
@@ -63,7 +64,7 @@ def run(reps: int, out: Path) -> dict:
                     rej["b"] += t._p_of(se.granger(f, K), "S_blog", "S_mass") < 0.05
                     for p in procs[1:]:
                         rej[p] += bool(r[p])
-                    for blk in t.BLOGGER_BLOCKS:
+                    for blk in lb:
                         lb[blk] += bool(r[f"{blk}_lb_pass"])
                     q_gov_under += r["c_q_gov"] < 3
                 cells[key] = {"T": T, "rho": rho, "beta2": beta, "replications": reps, "counts": rej,
@@ -73,6 +74,13 @@ def run(reps: int, out: Path) -> dict:
                 timing[key] = round(time.time() - c0, 1)
                 print(f"{key}: {timing[key]} с; " + ", ".join(f"{p} {v / reps:.3f}" for p, v in rej.items()), flush=True)
     e11 = None
+    same_as_previous = None
+    if compare is not None:
+        import json
+        prev = json.loads(compare.read_text(encoding="utf-8"))["cells"]
+        same_as_previous = {"file": str(compare), "identical": all(
+            prev[key]["counts"][p] == cell["counts"][p] for key, cell in cells.items() if key in prev
+            for p in prev[key]["counts"]), "cells_compared": sum(key in prev for key in cells)}
     if reps == 300:
         e11 = {str(beta): {p: cells[f"T200_rho0.0_beta{beta}"]["counts"][p] == v for p, v in exp.items()}
                for beta, exp in E11_COUNTS.items()}
@@ -82,7 +90,7 @@ def run(reps: int, out: Path) -> dict:
                            for T, v in cvs.items()},
                "fixed_b_status": "simulated in the test; not yet checked against published tables",
                "sanity": {"cells": len(cells), "replications_per_cell": reps, "procedures": list(procs)},
-               "e11_match": e11, "cells": cells, "seconds_per_cell": timing, "seconds_total": round(time.time() - t0, 1)}
+               "e11_match": e11, "same_as_previous": same_as_previous, "cells": cells, "seconds_per_cell": timing, "seconds_total": round(time.time() - t0, 1)}
     rv.write_summary(summary, out)
     return summary
 
@@ -92,11 +100,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--reps", type=int, default=300)
     ap.add_argument("--smoke", action="store_true", help="5 повторений, отдельная сводка")
     ap.add_argument("--out", type=Path, default=None)
+    ap.add_argument("--compare", type=Path, default=None, help="прошлая сводка: общие счётчики должны совпасть")
     a = ap.parse_args(argv)
     reps = 5 if a.smoke else a.reps
     out = a.out or OUT_DIR / ("granger_procedures_smoke.json" if a.smoke else "granger_procedures.json")
-    s = run(reps, out)
-    print(f"Сводка: {out} ({s['seconds_total']} с); сверка с E11: {s['e11_match']}")
+    s = run(reps, out, a.compare)
+    print(f"Сводка: {out} ({s['seconds_total']} с); сверка с E11: {s['e11_match']}; с прошлой сводкой: {s['same_as_previous']}")
     return 0
 
 
