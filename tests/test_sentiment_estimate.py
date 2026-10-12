@@ -24,6 +24,7 @@ BURN = 100
 R_COEF = 200
 R_SEL = 100
 R_GRANGER = 300
+R_CONF = 300
 # Истинные коэффициенты процесса - литералы теста, не из модуля.
 TRUE_MASS = {"const": 0.05, "S_gov_L3": 0.25, "S_blog_L1": 0.45}
 TRUE_BLOG = {"const": 0.0, "S_blog_L1": 0.3, "S_gov_L2": 0.35}
@@ -52,8 +53,9 @@ def _se():
 
 
 # Процесс статьи
-def dgp(seed: int, T: int = 200, *, effects: bool = False) -> pd.DataFrame:
-    """Три ряда процесса статьи; effects - добавить к S_mass дни недели и событие."""
+def dgp(seed: int, T: int = 200, *, effects: bool = False, beta_gov: float = 0.25,
+        beta_blog: float = 0.45) -> pd.DataFrame:
+    """Три ряда процесса статьи; effects - добавить к S_mass дни недели и событие;"""
     rng = np.random.default_rng(seed)
     n = T + BURN
     eta, nu, eps = rng.normal(0, 0.2, n), rng.normal(0, 0.18, n), rng.normal(0, 0.15, n)
@@ -69,7 +71,7 @@ def dgp(seed: int, T: int = 200, *, effects: bool = False) -> pd.DataFrame:
         extra = 0.0
         if effects:
             extra = DOW_EFFECT.get(days[t].weekday(), 0.0) + (EVENT[3] if EVENT[1] <= days[t] <= EVENT[2] else 0.0)
-        mass[t] = np.clip(0.05 + 0.25 * lag(gov, t, 3) + 0.45 * lag(blog, t, 1) + extra + eps[t], -1, 1)
+        mass[t] = np.clip(0.05 + beta_gov * lag(gov, t, 3) + beta_blog * lag(blog, t, 1) + extra + eps[t], -1, 1)
     idx = pd.period_range(pd.Period(START, "D"), periods=T, freq="D")
     return pd.DataFrame({"S_gov": gov[BURN:], "S_blog": blog[BURN:], "S_mass": mass[BURN:]}, index=idx)
 
@@ -299,6 +301,44 @@ def e6_granger() -> None:
             check(v / R_GRANGER <= 0.10, f"{k[0]} → {k[1]} (нет): отвергнуто {v / R_GRANGER:.3f} ≤ 0.10")
 
 
+def _p_of(r: dict, causing: str, caused: str) -> float:
+    return next(x["p"] for x in r["tests"] if x["causing"] == causing and x["caused"] == caused)
+
+
+def e10_granger_confounding() -> None:
+    print(f"\n[E10] Granger S_blog → S_mass при β2 = 0 (сценарий A), T = 200, {R_CONF} повторений")
+    se = _se()
+    f = dgp(7, beta_blog=0.0)
+    r = se.granger(f, 3, cols=("S_blog", "S_mass"))
+    data = f[["S_blog", "S_mass"]].to_numpy()
+    T, p = len(data), 3
+    full = np.column_stack([np.ones(T - p)] + [data[p - k:T - k] for k in range(1, p + 1)])
+    keep = [0] + [2 + 2 * (k - 1) for k in range(1, p + 1)]          # без лагов S_blog
+    _, u_u = ols(data[p:, 1], full)
+    _, u_r = ols(data[p:, 1], full[:, keep])
+    F = ((u_r @ u_r - u_u @ u_u) / p) / (u_u @ u_u / (T - p - full.shape[1]))
+    got = next(x["F"] for x in r["tests"] if x["causing"] == "S_blog")
+    check(len(r["tests"]) == 2 and abs(got / F - 1) < 1e-8, f"двумерный F(S_blog → S_mass) = {got:.4f}, в тесте {F:.4f}")
+    lags = (1, 2, 3, 4)
+    rej = {(kind, k): 0 for kind in ("bivariate", "trivariate") for k in lags}
+    ctrl = 0
+    for s in range(7000, 7000 + R_CONF):
+        g = dgp(s, beta_blog=0.0)
+        for k in lags:
+            rej[("bivariate", k)] += _p_of(se.granger(g, k, cols=("S_blog", "S_mass")), "S_blog", "S_mass") < 0.05
+            rej[("trivariate", k)] += _p_of(se.granger(g, k), "S_blog", "S_mass") < 0.05
+        none = dgp(s, beta_gov=0.0, beta_blog=0.0)       # нет общего драйвера: S_gov не входит в S_mass
+        ctrl += _p_of(se.granger(none, 3, cols=("S_blog", "S_mass")), "S_blog", "S_mass") < 0.05
+    rate = {f"{kind}_p{k}": v / R_CONF for (kind, k), v in rej.items()}
+    MC["granger_scenario_A"] = {**rate, "bivariate_p3_no_common_driver": ctrl / R_CONF, "replications": R_CONF}
+    half = 1.96 * math.sqrt(0.25 / R_CONF)
+    print(f"  наблюдение (95 % CI ±{half:.3f} и меньше): " + ", ".join(f"{k} {v:.3f}" for k, v in rate.items()))
+    check(rate["trivariate_p3"] <= 0.10, f"трёхмерный VAR(3), S_gov учтён: отвергнуто {rate['trivariate_p3']:.3f} ≤ 0.10")
+    check(rate["bivariate_p3"] >= 0.30,
+          f"двумерный VAR(3) без S_gov (общий драйвер опущен): отвергнуто {rate['bivariate_p3']:.3f} ≥ 0.30")
+    check(ctrl / R_CONF <= 0.10, f"двумерный VAR(3) без общего драйвера (β1 = β2 = 0): отвергнуто {ctrl / R_CONF:.3f} ≤ 0.10")
+
+
 def e7_ljung_box() -> None:
     print(f"\n[E7] Ljung–Box, {R_SEL} повторений")
     se = _se()
@@ -465,6 +505,7 @@ def main(out_dir: Path | None = None) -> None:
             e7_ljung_box()
             e8_stationarity()
             e9_calendar()
+            e10_granger_confounding()
             d1_degenerate()
             (OUT_DIR / "monte_carlo.json").write_text(json.dumps(MC, ensure_ascii=False, indent=1), encoding="utf-8")
         print("\n" + "=" * 78)
