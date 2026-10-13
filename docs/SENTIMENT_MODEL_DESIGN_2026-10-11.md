@@ -442,7 +442,9 @@ The minimum-n rows lose much more power here (0.51 against 0.83 for OLS at β2 =
 | classical | 0.05-0.08 | ~ 0.065 | 0.80-0.86 / 0.18-0.27 |
 | HAC (Newey-West) | 0.07-0.11 | ~ 0.085 | 0.80-0.86 / 0.20-0.28 |
 
-HC3 holds the size closest to nominal, at a power cost of about 0.03-0.08 against classical. (g1) shows the same ordering, but even with HC3 it stays above nominal (0.06-0.10). This was measured under the Gaussian σ²/Σp noise; the document-level grid below re-checks it under the derived noise.
+HC3 holds the size closest to nominal, at a power cost of about 0.03-0.08 against classical. (g1) shows the same ordering, but even with HC3 it stays above nominal (0.06-0.10).
+
+**Decision (2026-10-13): HC3 standard errors for the primary test; classical and HAC (Newey-West) as secondary.** This was measured under the Gaussian σ²/Σp noise; the document-level grid below re-checks it under the derived noise.
 
 Reading:
 
@@ -573,13 +575,9 @@ Reading:
 - **HC3 again holds the size closest to nominal** under the derived noise: max|t| 0.04-0.08, the C_blog test 0.04-0.07; HAC 0.06-0.11.
 - **Dilution is a second, separate distortion.** Raw-unit coefficients are scaled by roughly a_mass / a_layer, which here is 0.72 for government and 0.68 for bloggers. Noise corrections do not remove it. It depends on the off-topic assumption μ_off = 0 and on the calibration of p. A specification that compares layers on the raw scale needs either standardized coefficients or a dilution correction (for example, rescaling each daily series by its estimated a_t). Neither was measured.
 
-**Pending: tests after correction (bootstrap).** This needs the moving-block bootstrap of rows. The block length is the Politis-White rule with the circular-block constant D_CB = (4/3)ĝ(0)², the maximum over the three observed series. B = 199 resamples, with r̂ and V̂ re-estimated in every resample; tests use 95 % percentile intervals. The run takes about 1.3 s per replication, about 2.7 hours for the grid, so it is left for the author:
+**Pending: tests after correction (bootstrap).** This needs a block bootstrap of rows. **Since 2026-10-13 it is the circular block bootstrap** (Politis and Romano 1992), decision, replacing the moving-block bootstrap before the run. The Politis-White rule with the circular-block constant D_CB = (4/3)ĝ(0)² applies to it directly, and the Patton-Politis-White (2009) correction does not change that constant.
 
-```
-venv\Scripts\python tests\_correction_mc.py --boot
-```
-
-It writes `logs/estimation_mc/correction_boot.json`.
+The block length is the maximum of the rule over the three observed series. B = 199 resamples, with r̂ and V̂ re-estimated in every resample; tests use 95 % percentile intervals. E14 guards the constant (the stationary-bootstrap constant is caught) and the circular indexing (blocks wrap around the end of the series). The run (~ 2.7 h) is part of the overnight command below and writes `logs/estimation_mc/correction_boot.json`.
 
 **References** (bibliographic data verified on 2026-10-13; content notes as stated):
 
@@ -587,12 +585,13 @@ It writes `logs/estimation_mc/correction_boot.json`.
 |---|---|---|
 | W. A. Fuller, *Measurement Error Models*, Wiley, 1987 (ISBN 0-471-86187-1) | catalogue record; content not read | method-of-moments correction with known error variance |
 | J. R. Cook and L. A. Stefanski, "Simulation-extrapolation estimation in parametric measurement error models," *JASA* 89, 1314-1328, 1994 | bibliographic; content not read | SIMEX |
-| H. R. Künsch, "The jackknife and the bootstrap for general stationary observations," *Ann. Statist.* 17(3), 1217-1241, 1989, doi 10.1214/aos/1176347265 | Project Euclid record; abstract | moving-block bootstrap |
+| H. R. Künsch, "The jackknife and the bootstrap for general stationary observations," *Ann. Statist.* 17(3), 1217-1241, 1989, doi 10.1214/aos/1176347265 | Project Euclid record; abstract | block bootstrap for dependent data (background) |
+| D. N. Politis and J. P. Romano, "A circular block-resampling procedure for stationary data," in R. LePage and L. Billard (eds.), *Exploring the Limits of Bootstrap*, New York: Wiley, 1992 | secondary sources only; pages not verified; content not read | circular block bootstrap (used since 2026-10-13) |
 | D. N. Politis and H. White, "Automatic block-length selection for the dependent bootstrap," *Econometric Reviews* 23(1), 53-70, 2004, doi 10.1081/ETC-120028836 | RePEc record; content not read | block-length rule |
 | A. Patton, D. N. Politis and H. White, "Correction to 'Automatic block-length selection for the dependent bootstrap' by D. Politis and H. White," *Econometric Reviews* 28(4), 372-375, 2009, doi 10.1080/07474930802459016 | RePEc record and abstract; full text not retrieved (host unreachable); a search-index excerpt states the corrected stationary-bootstrap constant D_SB = 2g²(0) and an unchanged circular-block-bootstrap method | confirms that the circular-block constant used here is unaffected by the correction |
-| L. Kish, *Survey Sampling*, Wiley, 1965 | bibliographic; the formula n_eff = (Σw)²/Σw² is attributed to it by secondary sources | effective count |
+| L. Kish, *Survey Sampling*. New York: Wiley, 1965 | cited by the book (2026-10-13); page of the effective-count formula not verified | effective count (Σw)²/Σw² |
 
-The implementation follows the `arch` package (`optimal_block_length`, which cites both Politis-White papers) for the constants. It follows Politis-White's definition for m̂: the K_N autocorrelations after lag m̂. It is checked against the analytic AR(1) block length (77.3 against 80.8 at φ = 0.6, n = 10⁵); the stationary-bootstrap constant would give -16 % and is caught. Applying the circular-block length to the moving-block bootstrap is not verified against the source.
+The implementation follows the `arch` package (`optimal_block_length`, which cites both Politis-White papers) for the constants. It follows Politis-White's definition for m̂: the K_N autocorrelations after lag m̂. It is checked against the analytic AR(1) block length (77.3 against 80.8 at φ = 0.6, n = 10⁵); the stationary-bootstrap constant would give -16 % and is caught.
 
 Expectations set before this run that were missed:
 
@@ -601,6 +600,95 @@ Expectations set before this run that were missed:
 - EIV C_gov at m = 1: 0.143, against about 0.18; and EIV was unusable from m = 4, not only at m = 16;
 - the SIMEX ratio at m = 1: 0.88, against 0.9-1.1;
 - OLS false rejection of equal effects: 0.04-0.06, against 0.15-0.35 (m = 1) and 0.3-0.7 (m = 16), because the test has almost no power.
+
+**Estimands across lag structures** (2026-10-13; grid `tests/_estimand_mc.py`, overnight run; components in E15)
+
+The article's lags (government at 3, bloggers at 1) were invented, so an estimand must not be chosen because it wins only there.
+
+- **True shapes for both effects** (weights over lags 1..7 summing to 1): L1 (all at lag 1), L5 (all at lag 5), U (uniform), G (geometric 0.6^(k-1)).
+- **One common truth for every estimand:** the true total effect over lags 1-7. Bias is measured against it for C3 as well.
+- **Cells, at m ∈ {1, 4}:**
+  - same shape for both layers x totals (0.25, 0.25) and (0.25, 0.05) - power;
+  - different shapes at equal totals - the size of the equality test: (gov L5, blog L1), (L1, L5), (U, L1), (G, L5).
+
+  Series are built from documents with q = p; 300 replications; seeds 8000-8299.
+- **Estimands:** C3 and C7 (lag sums of model (g)); LRM = C7 / (1 - Σ own-lag coefficients); Almon C7, i.e. C7 when the S_gov and S_blog lags are constrained to a quadratic polynomial (own lags unconstrained).
+- **Methods:**
+  - OLS with HC3 and a z-test of the difference;
+  - SIMEX with a circular-block-bootstrap percentile test (B = 199). In SIMEX the noise is added to the full lag matrix before the Almon columns are formed, so their noise correlation is kept.
+- **Minimum detectable difference at 80 % power:** MDD80 = (z₀.₉₇₅ + z₀.₈) x the median SE of the difference (HC3 for OLS, bootstrap SD for SIMEX).
+
+Expectations, set before the run (m = 1, OLS unless stated):
+
+| estimand | bias vs the total (gov / blog) | power of the equality test at a difference of -0.20 | MDD80 | size at equal totals, different shapes |
+|---|---|---|---|---|
+| C7 | -40 to -50 % / -20 to -35 % for every shape | 0.08-0.15 | 0.30-0.45 | 0.04-0.10 |
+| C3 | ~ C7 for L1; about -19 % more for G; -57 % more for U; ~ -100 % for L5 | L1 0.20-0.40, G 0.15-0.30, U 0.05-0.12, L5 at size | 0.20-0.30 | (L5, L1): 0.20-0.50; (L1, L5): 0.10-0.30 |
+| LRM | ~ C7 (own lags ~ 0), SD 5-15 % larger | ~ C7 | 0.30-0.50 | ~ C7 |
+| Almon C7 | within ±10 % of C7 for U and G; ±15 % for spikes; SD 20-40 % smaller | 0.10-0.25 | 0.25-0.40 | 0.05-0.15 |
+| SIMEX (all) | gov C7 -20 to -35 % | <= OLS | larger than OLS | 0.03-0.08 |
+
+At m = 4, the MDD80 values are 1.3-1.6 times the m = 1 values.
+
+**Dilution and a persistent common off-topic mood** (2026-10-13; grid `tests/_dilution_mc.py`, overnight run; components in E16)
+
+The p-weighted daily mean mixes on- and off-topic sentiment. Off-topic sentiment that moves all layers together creates spurious cross-layer associations only if it is persistent, because every regressor is lagged by at least one day.
+
+- **The mood process.** Off-topic documents of all layers carry a common mood: AR(1) with ρ ∈ {0.5, 0.8} and SD 0.2, plus episodes of 3-7 days with amplitude ±0.4, starting on average once in 30 days. These imitate mourning or prolonged incidents.
+- **Calibration:** q = p, or the v0 miscalibration in the keyword-rejected region, q = 0.675*p (0.133 / 0.197).
+- **Cells:** β2 ∈ {0 (size), 0.20 (power)}, with the article's lags; m = 1; 300 replications.
+- **Series compared:**
+  - (a) plain p-weighted;
+  - (b) deconvolution of the on-topic mean from the p- and (1 - p)-weighted means under calibrated p: ((1 - b)*R_p - (1 - a)*R_{1-p}) / (a - b), where a = Σp²/Σp and b = Σp(1 - p)/Σ(1 - p). The gap a - b is reported, because the estimator is unstable when it is small;
+  - (c) a high-precision hard threshold, p >= 0.7. Its expected precision is 0.83-0.86 under calibration; it has 4 (government) and 1 (mass) empty days, carried forward;
+  - (d) the plain series plus an off-topic control: the daily mean score of documents with p < 0.05 per layer, at lags 1..7;
+  - (d′) the same control from a daily random sample of min(50, N) off-topic documents per layer-day;
+  - an oracle on the true on-topic series as reference.
+- **Reported:** HC3 blogger test ((g) max|t|), z-tests of C7_blog = 0 and C7_blog - C7_gov = 0, and the bias of C7 and of the difference.
+
+The sentiment model is not validated on off-topic texts. Variant (d) is therefore an **off-topic control, not a measure of mood**.
+
+Expectations, set before the run (size of the blogger test / power at β2 = 0.20):
+
+| series | ρ = 0.5 | ρ = 0.8 | v0 miscalibration |
+|---|---|---|---|
+| (a) plain | 0.06-0.12 / ~ 0.7 | 0.08-0.20 / ~ 0.7 | +0.02 to +0.05 on size |
+| (b) deconvolution | 0.05-0.08; SD of C7 1.5-3 times plain | same | size between (a) and nominal |
+| (c) threshold p >= 0.7 | 0.05-0.10 / 0.4-0.6 | 0.05-0.10 | about the same |
+| (d) off-topic control | 0.05-0.08; power 0.05-0.15 below plain | same | same |
+| (d′) sampled control | within ±0.03 of (d) | same | same |
+
+The gap a - b should be at least 0.2 on every day (median 5th percentile 0.3-0.5).
+
+The sampled control differs from the full one only for mass: the government and blogger pools have fewer than 50 documents on 239 and 206 of 274 days, against 0 days for mass.
+
+**For the specification (record, no action now; author, 2026-10-13):**
+
+- **(b) and (d) need sentiment scores for low-p (off-topic) documents.** That conflicts with a sentiment-scoring floor on p_on_topic (§8).
+- **For (d), a sample may be enough.** A daily random sample of clearly off-topic documents per layer (50 per layer-day, or all where fewer exist, with known inclusion probability) may suffice instead of scoring the whole corpus. The overnight grid reports whether the sampled control performs like the full one.
+- **Scoring time of the whole corpus, by candidate model** (283,093 documents; projections from §6 and the relevance v0 logs):
+
+  | model | time |
+  |---|---|
+  | `tfidf_lr` | ~ 0.08 h |
+  | `e5_lr` | minutes: the e5-small embeddings of all v5 documents already exist (§10) |
+  | `bilstm` | ~ 0.23 h |
+  | `mbert_ft` | ~ 35.6 h |
+  | `xlmr_ft` | ~ 30.4 h |
+
+  Sampling therefore matters only if a fine-tuned transformer is selected.
+- **The series construction and the scoring scope must be decided together.**
+
+**Overnight run (2026-10-13), estimated time from the smoke runs:**
+
+| run | per replication | time |
+|---|---|---|
+| `_dilution_mc.py` (8 cells x 300) | ~ 0.12 s | ~ 5 min |
+| `_correction_mc.py --boot` (24 x 300) | ~ 1.33 s | ~ 2.7 h |
+| `_estimand_mc.py --boot` (24 x 300) | ~ 2.1 s | ~ 4.2 h |
+| **total** | | **~ 7.0 h**, within the 8-hour night with about one hour of margin |
+
+No replication count was reduced.
 
 **Test thresholds changed after the first run (2026-10-12).** Three statistical thresholds in `tests/test_sentiment_estimate.py` failed on the first run and were changed. In each case the independent recomputation and the code were correct; the threshold was the problem. All other thresholds were set before the first run and kept.
 

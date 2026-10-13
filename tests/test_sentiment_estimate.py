@@ -991,10 +991,338 @@ def pw_block_length(x: np.ndarray) -> float:
     return float(min(b, b_max))
 
 
-def mbb_index(n: int, b: int, rng) -> np.ndarray:
-    """Индексы бутстрэпа подвижных блоков (Künsch 1989): блоки длины b подряд, старты равновероятны в 0..n-b."""
-    starts = rng.integers(0, n - b + 1, size=-(-n // b))
-    return (starts[:, None] + np.arange(b)[None, :]).ravel()[:n]
+def cbb_index(n: int, b: int, rng) -> np.ndarray:
+    """
+    Индексы кругового блочного бутстрэпа: ряд замкнут в круг, блоки длины b подряд (по модулю n), старты
+    равновероятны в 0..n-1 - к нему прямо применяется правило длины блока Politis-White (константа D_CB).
+    """
+    starts = rng.integers(0, n, size=-(-n // b))
+    return ((starts[:, None] + np.arange(b)[None, :]) % n).ravel()[:n]
+
+
+# Формы лагов и оцениваемые величины (E15; сетка - tests/_estimand_mc.py)
+ALMON_DEG = 2
+GEO_DECAY = 0.6
+
+
+def lag_shape(name: str, K: int = LAG_RANGE) -> np.ndarray:
+    """Нормированные (сумма 1) веса лагов 1..K: L<k> - всё на лаге k; U - поровну; G - геометрическое 0.6^(k-1)."""
+    if name.startswith("L"):
+        w = np.zeros(K)
+        w[int(name[1:]) - 1] = 1.0
+        return w
+    if name == "U":
+        return np.full(K, 1.0 / K)
+    if name == "G":
+        w = GEO_DECAY ** np.arange(K)
+        return w / w.sum()
+    raise ValueError(name)
+
+
+def dgp_shapes(seed: int, T: int, w_gov: np.ndarray, w_blog: np.ndarray, rho: float = 0.0) -> pd.DataFrame:
+    rng = np.random.default_rng(seed)
+    n = T + BURN
+    eta, nu, eps = rng.normal(0, 0.2, n), rng.normal(0, 0.18, n), rng.normal(0, 0.15, n)
+    gov, blog, mass = np.zeros(n), np.zeros(n), np.zeros(n)
+
+    def lag(a, t, k):
+        return a[t - k] if t >= k else 0.0
+
+    u = 0.0
+    for t in range(n):
+        gov[t] = np.clip(0.6 * lag(gov, t, 1) + eta[t], -1, 1)
+        blog[t] = np.clip(0.3 * lag(blog, t, 1) + 0.35 * lag(gov, t, 2) + nu[t], -1, 1)
+        u = rho * u + eps[t]
+        eff = sum(w_gov[k - 1] * lag(gov, t, k) + w_blog[k - 1] * lag(blog, t, k) for k in range(1, len(w_gov) + 1))
+        mass[t] = np.clip(0.05 + eff + u, -1, 1)
+    idx = pd.period_range(pd.Period(START, "D"), periods=T, freq="D")
+    return pd.DataFrame({"S_gov": gov[BURN:], "S_blog": blog[BURN:], "S_mass": mass[BURN:]}, index=idx)
+
+
+def almon_basis(K: int = LAG_RANGE, deg: int = ALMON_DEG) -> np.ndarray:
+    """Базис полинома Альмона K x (deg+1): столбец j - (k - (K+1)/2)^j, k = 1..K."""
+    k = np.arange(1, K + 1) - (K + 1) / 2
+    return np.column_stack([k ** j for j in range(deg + 1)])
+
+
+def to_almon(X: np.ndarray, names: list[str], K: int = LAG_RANGE) -> tuple[np.ndarray, list[str]]:
+    """Из матрицы модели (g) - матрица Альмона: константа и лаги S_mass без ограничений, лаги S_gov и S_blog
+    заменены на L*B (полином степени ALMON_DEG по лагу), столбцы <ряд>_A<j>."""
+    B = almon_basis(K)
+    keep = [i for i, c in enumerate(names) if not c.startswith(("S_gov_L", "S_blog_L"))]
+    parts, out_names = [X[:, keep]], [names[i] for i in keep]
+    for c in ("S_gov", "S_blog"):
+        parts.append(X[:, [names.index(f"{c}_L{k}") for k in range(1, K + 1)]] @ B)
+        out_names += [f"{c}_A{j}" for j in range(B.shape[1])]
+    return np.hstack(parts), out_names
+
+
+def estimands(b: np.ndarray, V: np.ndarray, names: list[str], model: str, K: int = LAG_RANGE) -> dict:
+    """Оцениваемые величины по коэффициентам и их ковариации: C3 и C7 - суммы лаговых коэффициентов 1..3 и 1..K;"""
+    kk = len(b)
+    own = [names.index(f"S_mass_L{k}") for k in range(1, K + 1)]
+    sel = {}
+    if model == "g":
+        for c in ("S_gov", "S_blog"):
+            sel[c] = [names.index(f"{c}_L{k}") for k in range(1, K + 1)]
+        lagmap = {c: np.eye(K) for c in sel}
+    else:
+        B = almon_basis(K)
+        for c in ("S_gov", "S_blog"):
+            sel[c] = [names.index(f"{c}_A{j}") for j in range(B.shape[1])]
+        lagmap = {c: B for c in sel}
+    out = {}
+    for name, upto in (("C3", 3), ("C7", K)):
+        vec = {}
+        for c in sel:
+            v = np.zeros(kk)
+            v[sel[c]] = lagmap[c][:upto].sum(axis=0)
+            vec[c] = v
+        d = vec["S_blog"] - vec["S_gov"]
+        out[name] = {"gov": float(vec["S_gov"] @ b), "blog": float(vec["S_blog"] @ b), "diff": float(d @ b),
+                     "se_diff": float(np.sqrt(d @ V @ d))}
+    s_own = float(b[own].sum())
+    den = 1 - s_own
+    c7 = {c: np.zeros(kk) for c in sel}
+    for c in sel:
+        c7[c][sel[c]] = lagmap[c].sum(axis=0)
+    d7 = c7["S_blog"] - c7["S_gov"]
+    diff = float(d7 @ b)
+    grad = d7 / den
+    grad[own] += diff / den ** 2
+    out["LRM"] = {"gov": float(c7["S_gov"] @ b) / den, "blog": float(c7["S_blog"] @ b) / den, "diff": diff / den,
+                  "se_diff": float(np.sqrt(grad @ V @ grad))}
+    return out
+
+
+def simex_models(y: np.ndarray, X: np.ndarray, Vx: np.ndarray, rng, transforms: list, B: int = 20,
+                 lambdas: tuple = SIMEX_LAMBDAS) -> list[np.ndarray]:
+    lam = [0.0, *lambdas]
+    est = [[np.linalg.lstsq(f(X), y, rcond=None)[0]] for f in transforms]
+    sd = np.sqrt(Vx)
+    for lm in lambdas:
+        acc = [None] * len(transforms)
+        for _ in range(B):
+            Xn = X.copy()
+            Xn[:, 1:] += np.sqrt(lm) * sd * rng.standard_normal(sd.shape)
+            for i, f in enumerate(transforms):
+                bi = np.linalg.lstsq(f(Xn), y, rcond=None)[0]
+                acc[i] = bi if acc[i] is None else acc[i] + bi
+        for i in range(len(transforms)):
+            est[i].append(acc[i] / B)
+    out = []
+    for e in est:
+        coef = np.polyfit(np.array(lam), np.array(e), 2)
+        out.append(coef[0] - coef[1] + coef[2])
+    return out
+
+
+# Разбавление и общее настроение off-topic (E16; сетка - tests/_dilution_mc.py)
+MOOD_SD, EP_RATE, EP_LEN, EP_AMP = 0.2, 1 / 30, (3, 7), 0.4
+TAU_THR, P_OFF, N_SAMPLE = 0.7, 0.05, 50
+
+
+def mood_series(T: int, rho: float, rng, sd: float = MOOD_SD, ep_rate: float = EP_RATE, ep_len: tuple = EP_LEN,
+                ep_amp: float = EP_AMP, burn: int = 100) -> tuple[np.ndarray, np.ndarray]:
+    """
+    Общее настроение off-topic текстов всех слоёв: AR(1) с ρ и стационарным SD sd плюс эпизоды - в день с
+    вероятностью ep_rate начинается эпизод длиной U{ep_len} дней и амплитудой ±ep_amp (знак случайный).
+    """
+    n = T + burn
+    z = rng.standard_normal(n)
+    x = np.zeros(n)
+    for t in range(1, n):
+        x[t] = rho * x[t - 1] + np.sqrt(1 - rho ** 2) * sd * z[t]
+    x[0] = sd * z[0]
+    ep = np.zeros(n)
+    cover = np.zeros(n, dtype=int)
+    starts = np.flatnonzero(rng.random(n) < ep_rate)
+    lens = rng.integers(ep_len[0], ep_len[1] + 1, size=len(starts))
+    signs = rng.choice([-1.0, 1.0], size=len(starts))
+    for s0, ln, sg in zip(starts, lens, signs):
+        ep[s0:s0 + ln] += sg * ep_amp
+        cover[s0:s0 + ln] += 1
+    return (x + ep)[burn:], cover[burn:]
+
+
+def _carry(arr: np.ndarray) -> np.ndarray:
+    """Пустые (NaN) дни <- последнее непустое значение; ведущие пустые <- первое непустое."""
+    out = arr.copy()
+    ok = np.isfinite(out)
+    if not ok.any():
+        return out
+    idx = np.where(ok, np.arange(len(out)), 0)
+    np.maximum.accumulate(idx, out=idx)
+    out = out[idx]
+    first = np.flatnonzero(ok)[0]
+    out[:first] = arr[first]
+    return out
+
+
+def doc_series_mood(day: np.ndarray, layer: np.ndarray, p: np.ndarray, q: np.ndarray, signal: np.ndarray,
+                    mu: np.ndarray, sigma: np.ndarray, mood: np.ndarray, rng, m: float = 1.0,
+                    tau: float = TAU_THR, p_off: float = P_OFF, n_sample: int = N_SAMPLE) -> dict:
+    """
+    Ряды из документов, когда off-topic тексты несут общее настроение: S_i = μ_слоя + сигнал (on-topic) или
+    mood[день] (off-topic) + √m*σ*e. Варианты (массивы 3 x T):
+    """
+    T = signal.shape[1]
+    n = len(p)
+    on = rng.random(n) < q
+    S = np.where(on, mu[layer] + signal[layer, day], mood[day]) + np.sqrt(m) * sigma[layer] * rng.standard_normal(n)
+    key = layer * T + day
+    size = 3 * T
+
+    def wmean(w, sel=None):
+        if sel is None:
+            return np.bincount(key, w * S, size) / np.bincount(key, w, size)
+        num = np.bincount(key[sel], (w * S)[sel], size)
+        den = np.bincount(key[sel], w[sel], size)
+        with np.errstate(invalid="ignore", divide="ignore"):
+            return num / den
+
+    sp, sp2 = np.bincount(key, p, size), np.bincount(key, p * p, size)
+    s1 = np.bincount(key, 1 - p, size)
+    a_hat = sp2 / sp
+    b_hat = (sp - sp2) / s1
+    R_p, R_1 = wmean(p), wmean(1 - p)
+    deconv = ((1 - b_hat) * R_p - (1 - a_hat) * R_1) / (a_hat - b_hat)
+    ones = np.ones(n)
+    thr = wmean(ones, p >= tau)
+    off = wmean(ones, p < p_off)
+    idx0 = np.flatnonzero(p < p_off)
+    order = np.lexsort((rng.random(len(idx0)), key[idx0]))
+    ks = key[idx0][order]
+    starts = np.r_[0, np.flatnonzero(np.diff(ks)) + 1]
+    rank = np.arange(len(ks)) - np.repeat(starts, np.diff(np.r_[starts, len(ks)]))
+    chosen = np.zeros(n, dtype=bool)
+    chosen[idx0[order][rank < n_sample]] = True
+    off_s = wmean(ones, chosen)
+    shape = (3, T)
+    thr = np.vstack([_carry(r) for r in thr.reshape(shape)])
+    return {"plain": R_p.reshape(shape), "deconv": deconv.reshape(shape), "thr": thr,
+            "off": off.reshape(shape), "off_s": off_s.reshape(shape),
+            "a_true": (np.bincount(key, p * q, size) / sp).reshape(shape), "ab_gap": (a_hat - b_hat).reshape(shape),
+            "n_off": np.bincount(key, (p < p_off).astype(float), size).reshape(shape),
+            "n_off_s": np.bincount(key, chosen.astype(float), size).reshape(shape),
+            "true": mu[:, None] + signal}
+
+
+def blog_test_c7(series: dict, Z: np.ndarray, controls: dict | None = None, K: int = LAG_RANGE) -> dict:
+    """
+    Модель (g) на рядах series (+ лаги 1..K рядов-контролей); HC3: (g) max|t| по лагам S_blog с критическим
+    значением по данным; C7 S_gov и S_blog, z-тест C7_blog = 0 и C7_blog - C7_gov = 0.
+    """
+    X, names = lagged(series, K)
+    if controls:
+        Xc, nc = lagged(controls, K, tuple(controls))
+        X, names = np.hstack([X, Xc[:, 1:]]), names + nc[1:]
+    y = series["S_mass"][K:]
+    b, *_ = np.linalg.lstsq(X, y, rcond=None)
+    V = cov_ols(X, y - X @ b, "HC3")
+    ib = [names.index(f"S_blog_L{k}") for k in range(1, K + 1)]
+    ig = [names.index(f"S_gov_L{k}") for k in range(1, K + 1)]
+    Vb = V[np.ix_(ib, ib)]
+    t = b[ib] / np.sqrt(np.diag(Vb))
+    vb, vg = np.zeros(len(b)), np.zeros(len(b))
+    vb[ib], vg[ig] = 1, 1
+    d = vb - vg
+    return {"gmax": bool(np.abs(t).max() > maxt_cv(Vb, Z)), "C7_gov": float(vg @ b), "C7_blog": float(vb @ b),
+            "z_blog": bool(abs(vb @ b) / np.sqrt(vb @ V @ vb) > 1.959964),
+            "z_diff": bool(abs(d @ b) / np.sqrt(d @ V @ d) > 1.959964)}
+
+
+def e15_estimand_parts() -> None:
+    print("\n[E15] Формы лагов и оцениваемые величины: расчёты теста; сетка — tests/_estimand_mc.py")
+    K = LAG_RANGE
+    sh = {s: lag_shape(s) for s in ("L1", "L5", "U", "G")}
+    check(all(abs(w.sum() - 1) < 1e-12 for w in sh.values()) and sh["L1"][0] == 1 and sh["L5"][4] == 1
+          and np.all(np.diff(sh["G"]) < 0) and np.allclose(sh["U"], 1 / K), "формы лагов: сумма 1, L1/L5 точечные, G убывает, U ровная")
+    wg, wb = 0.25 * lag_shape("L3"), 0.2 * lag_shape("L1")
+    dshape, dbase = dgp_shapes(31, 200, wg, wb), dgp(31, 200, beta_blog=0.2)
+    gap = float(np.abs(dshape.to_numpy() - dbase.to_numpy()).max())
+    check(gap < 1e-12 and dshape.index.equals(dbase.index), f"dgp_shapes с лагами статьи = dgp() (до порядка сложения: {gap:.1e})")
+    rng = np.random.default_rng(5)
+    f = dgp(32, 274)
+    ser = {c: f[c].to_numpy() for c in SERIES_ORDER}
+    X, names = lagged(ser, K)
+    Bm = almon_basis(K)
+    a_true = {"S_gov": np.array([0.05, 0.01, -0.004]), "S_blog": np.array([0.03, -0.02, 0.002])}
+    b_true = np.zeros(X.shape[1])
+    b_true[0] = 0.1
+    b_true[[names.index(f"S_mass_L{k}") for k in range(1, K + 1)]] = rng.normal(0, 0.05, K)
+    for c, a in a_true.items():
+        b_true[[names.index(f"{c}_L{k}") for k in range(1, K + 1)]] = Bm @ a
+    y = X @ b_true
+    XA, nA = to_almon(X, names)
+    bA = np.linalg.lstsq(XA, y, rcond=None)[0]
+    eg = estimands(b_true, np.eye(len(b_true)) * 1e-4, names, "g")
+    ea = estimands(bA, np.eye(len(bA)) * 1e-4, nA, "almon")
+    ok = all(abs(eg[e][k] - ea[e][k]) < 1e-9 for e in ("C3", "C7", "LRM") for k in ("gov", "blog", "diff"))
+    true7 = {c: float((Bm @ a).sum()) for c, a in a_true.items()}
+    true3 = {c: float((Bm @ a)[:3].sum()) for c, a in a_true.items()}
+    check(ok and abs(eg["C7"]["gov"] - true7["S_gov"]) < 1e-12 and abs(eg["C3"]["blog"] - true3["S_blog"]) < 1e-12,
+          f"Альмон: полиномиальные лаги восстановлены точно; C3, C7, LRM совпадают с моделью (g) (C7 gov {true7['S_gov']:.4f})")
+    Arnd = rng.normal(0, 1, (len(b_true), len(b_true)))
+    V = Arnd @ Arnd.T * 1e-3 / len(b_true)                    # общая ковариация: знак членов градиента важен
+    own = [names.index(f"S_mass_L{k}") for k in range(1, K + 1)]
+    b_lrm = b_true.copy()                                     # большая разность - член собственных лагов заметен
+    b_lrm[[names.index(f"S_blog_L{k}") for k in range(1, K + 1)]] += 0.1
+    b_lrm[own] = 0.06
+    e0 = estimands(b_lrm, V, names, "g")
+
+    def lrm_diff(bb):
+        return estimands(bb, V, names, "g")["LRM"]["diff"]
+
+    grad = np.array([(lrm_diff(b_lrm + 1e-6 * np.eye(len(b_lrm))[i]) - lrm_diff(b_lrm - 1e-6 * np.eye(len(b_lrm))[i])) / 2e-6
+                     for i in range(len(b_lrm))])
+    check(abs(e0["LRM"]["se_diff"] / np.sqrt(grad @ V @ grad) - 1) < 1e-6 and abs(e0["LRM"]["diff"] - e0["C7"]["diff"] / (1 - b_lrm[own].sum())) < 1e-12,
+          f"LRM: значение и SE дельта-методом = численный градиент (разность {e0['LRM']['diff']:.3f})")
+    Vx = np.full((X.shape[0], X.shape[1] - 1), 0.01)
+    s1 = simex(y, X, Vx, np.random.default_rng(7), B=3)
+    s2 = simex_models(y, X, Vx, np.random.default_rng(7), [lambda M: M], B=3)[0]
+    check(np.allclose(s1, s2), "simex_models с тождественной моделью = simex")
+
+
+def e16_dilution_parts() -> None:
+    print("\n[E16] Настроение off-topic, деконволюция, порог, контроль: расчёты теста; сетка — tests/_dilution_mc.py")
+    mo, cover = mood_series(200000, 0.8, np.random.default_rng(1), ep_rate=0.0)
+    ac = float(np.corrcoef(mo[1:], mo[:-1])[0, 1])
+    check(abs(mo.std() / MOOD_SD - 1) < 0.03 and abs(ac - 0.8) < 0.01 and cover.max() == 0,
+          f"настроение AR(1): SD {mo.std():.3f} ≈ {MOOD_SD}, автокорреляция {ac:.3f} ≈ 0.8")
+    mo2, cover2 = mood_series(5000, 0.5, np.random.default_rng(2))
+    runs = np.diff(np.flatnonzero(np.diff(np.r_[0, (cover2 > 0).astype(int), 0])))[::2]
+    check(cover2.max() >= 1 and runs.min() >= EP_LEN[0], f"эпизоды: есть, длина ≥ {EP_LEN[0]} дней (минимум {runs.min()})")
+    rng = np.random.default_rng(3)
+    T, n = 40, 12000
+    day, layer = rng.integers(0, T, n), rng.integers(0, 3, n)
+    p = np.where(rng.random(n) < 0.4, rng.uniform(0, 0.04, n), rng.uniform(0.04, 1, n))
+    mu, sigma = np.array([0.4, -0.1, -0.6]), np.array([0.5, 0.3, 0.6])
+    signal = rng.normal(0, 0.2, (3, T))
+    mood = rng.normal(0, 0.3, T)
+    r = doc_series_mood(day, layer, p, p, signal, mu, sigma, mood, np.random.default_rng(4))
+    r0 = doc_series(day, layer, p, p, signal, mu, sigma, np.random.default_rng(4))
+    no_mood = doc_series_mood(day, layer, p, p, signal, mu, sigma, np.zeros(T), np.random.default_rng(4))
+    check(np.allclose(no_mood["plain"], r0["R"]), "без настроения plain = doc_series (тот же порядок случайных чисел)")
+    rng2 = np.random.default_rng(4)
+    on = rng2.random(n) < p
+    S = np.where(on, mu[layer] + signal[layer, day], mood[day]) + sigma[layer] * rng2.standard_normal(n)
+    df = pd.DataFrame({"k": layer * T + day, "S": S, "p": p})
+    thr_ref = df[df["p"] >= TAU_THR].groupby("k")["S"].mean()
+    off_ref = df[df["p"] < P_OFF].groupby("k")["S"].mean()
+    check(np.allclose(r["thr"].ravel()[thr_ref.index], thr_ref.to_numpy()) and np.allclose(r["off"].ravel()[off_ref.index], off_ref.to_numpy()),
+          "порог и контроль off-topic = невзвешенные средние pandas")
+    pool = df[df["p"] < P_OFF].groupby("k").size().reindex(range(3 * T), fill_value=0).to_numpy()
+    check(np.array_equal(r["n_off_s"].ravel(), np.minimum(pool, N_SAMPLE).astype(float)) and np.array_equal(r["n_off"].ravel(), pool.astype(float)),
+          f"выборочный контроль: min({N_SAMPLE}, N) документов слой-дня")
+    th = np.array([np.nan, 1.0, np.nan, np.nan, 2.0, np.nan])
+    check(np.array_equal(_carry(th), np.array([1.0, 1.0, 1.0, 1.0, 2.0, 2.0])), "перенос пустых дней порогового ряда")
+    sims = np.array([doc_series_mood(day, layer, p, p, signal, mu, sigma, mood, np.random.default_rng(100 + i))
+                     ["deconv"][:, 7] for i in range(1500)])
+    target = mu + signal[:, 7]
+    se_ = sims.std(axis=0) / np.sqrt(len(sims))
+    check(np.all(np.abs(sims.mean(axis=0) - target) < 4 * se_),
+          f"деконволюция при калиброванном p: среднее {np.round(sims.mean(axis=0), 3)} ≈ on-topic {np.round(target, 3)}")
 
 
 def e14_correction_parts() -> None:
@@ -1059,13 +1387,16 @@ def e14_correction_parts() -> None:
         ar[t] = phi * ar[t - 1] + eps[t]
     b_theory = (1.5 * (2 * phi / (1 - phi ** 2)) ** 2) ** (1 / 3) * Nn ** (1 / 3)
     b_hat = pw_block_length(ar)
-    # Допуск 10 %: константа стационарного бутстрэпа (2ĝ(0)² вместо 4/3) дала бы -16 %.
-    check(abs(b_hat / b_theory - 1) < 0.10, f"Politis–White: AR(1) φ = 0.6, n = 1e5: {b_hat:.1f} ≈ теория {b_theory:.1f}")
+    # Охраняет константу кругового блочного бутстрэпа D_CB = (4/3)ĝ(0)² (бутстрэп сетки - круговой):
+    # константа стационарного бутстрэпа 2ĝ(0)² дала бы -16 %, допуск 10 %.
+    check(abs(b_hat / b_theory - 1) < 0.10, f"Politis–White (CB): AR(1) φ = 0.6, n = 1e5: {b_hat:.1f} ≈ теория {b_theory:.1f}")
     check(pw_block_length(rng.standard_normal(10000)) < 3, "Politis–White: белый шум → блок < 3")
-    idx = mbb_index(100, 7, np.random.default_rng(3))
-    blocks = idx[:98].reshape(14, 7)
-    check(len(idx) == 100 and (np.diff(blocks, axis=1) == 1).all() and idx.min() >= 0 and idx.max() <= 99,
-          "MBB: длина n, блоки по 7 подряд, индексы в пределах")
+    idx = np.concatenate([cbb_index(100, 7, np.random.default_rng(3 + i)) for i in range(50)])
+    blocks = idx.reshape(-1, 100)[:, :98].reshape(-1, 7)
+    steps = np.diff(blocks, axis=1) % 100
+    wraps = int(((blocks[:, :-1] == 99) & (blocks[:, 1:] == 0)).sum())
+    check(len(idx) == 5000 and (steps == 1).all() and idx.min() >= 0 and idx.max() <= 99 and wraps > 0,
+          f"CBB: блоки по 7 подряд по модулю n, есть переходы через конец ряда ({wraps})")
 
 
 def e7_ljung_box() -> None:
@@ -1239,6 +1570,8 @@ def main(out_dir: Path | None = None) -> None:
             e12_procedure_parts()
             e13_noise_parts()
             e14_correction_parts()
+            e15_estimand_parts()
+            e16_dilution_parts()
             d1_degenerate()
             (OUT_DIR / "monte_carlo.json").write_text(json.dumps(MC, ensure_ascii=False, indent=1), encoding="utf-8")
         print("\n" + "=" * 78)

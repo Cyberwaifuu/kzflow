@@ -126,7 +126,7 @@ def replicate(inp: dict, beta: float, m: float, qs: float, s: int, boot: bool) -
         rng_b = np.random.default_rng([s, 4])
         draws = {e: [] for e in ("ols", "eiv", "simex")}
         for _ in range(B_BOOT):
-            ix = t.mbb_index(n, blen, rng_b)
+            ix = t.cbb_index(n, blen, rng_b)
             yb, Xb = y[ix], X[ix]
             relb = {c: t.split_half_reliability(A[c][ix], Bh[c][ix]) for c in t.SERIES_ORDER}
             varb = {c: float(np.var(Rr[c][ix])) for c in t.SERIES_ORDER}
