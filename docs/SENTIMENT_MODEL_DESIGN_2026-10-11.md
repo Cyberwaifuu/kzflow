@@ -317,6 +317,121 @@ Expectations set before the run that were missed:
 - (g1′) power at β2 = 0.20 under AR(1): 0.853 (T = 200) and 0.957 (T = 274), below the expected 0.90-0.96 and 0.96-1.00;
 - (g) size at T = 274 (C 0.043, HAC 0.060): below the expected ranges, i.e. better than expected.
 
+**Measurement noise in the daily series** (grid, 2026-10-13, T = 274)
+
+Source: `tests/_noise_mc.py`; components checked in E13; summary `logs/estimation_mc/noise_grid.json`. The run took 260 s. Its run identity is HEAD 545c1e8 plus uncommitted code, committed together with this record. No regression was run on real series. Only two kinds of aggregates come from the data: daily counts and label variances.
+
+Inputs from the data:
+
+| layer | n_t = Σ p_on_topic (v0) per day: median / weekend mean | days with n_t < 5 / < 10 | Kish n / Σp, median | σ² of on-topic labels (documents) |
+|---|---|---|---|---|
+| government | 23.3 / 10.1-12.2 | 3 / 43 | 1.73 | 0.291 (52) |
+| blogger | 65.2 / 13.6-17.2 | 0 / 9 | 1.60 | 0.110 (96) |
+| mass | 95.3 / 30.9-41.7 | 0 / 1 | 2.40 | 0.336 (85) |
+
+No layer has an empty day, so S_gov carry-forward is implemented but never triggered. The pooled label variance is 0.390; it exceeds every layer's own variance because the layer means differ (+0.44, -0.07, -0.61).
+
+Both inputs overstate the noise, so the attenuation measured here is an upper bound:
+
+- σ² is the variance of labels; the model score S = P(+1) - P(-1) varies less across documents.
+- Σp is smaller than the Kish effective n of a p-weighted mean.
+
+Design:
+
+- **Days.** The actual sequence of the 274 days from 2025-12-01, with the per-layer n_t of each day (v0, and a sensitivity run with v0 x 0.7). The article's structural process is unchanged.
+- **Noise.** Observed series = true + noise, with Var = m*σ²_layer / n_t, for all three series. The noise multiplier m ∈ {0, 1, 4, 16, 64} is equivalent to a signal scale c = 1/√m. Using m instead of rescaling the signal avoids clipping at ±1. Reliability per layer = Var(true) / (Var(true) + m*σ²*mean(1/n_t)).
+- **Halves.** Each day's documents form two independent halves A and B, each with noise variance 2mσ²/n_t; the full series is their mean.
+- **Model.** All regressions use observed series, including the observed lagged S_mass. The model is (g): own, S_gov and S_blog lags 1..7, n = 267, dependent variable the full observed S_mass. β1 is the S_gov(t-3) coefficient, β2 the S_blog(t-1) coefficient, "own" the S_mass(t-1) coefficient.
+- **Estimators:**
+  - OLS with classical, HC3 and HAC (Newey-West) covariances;
+  - WLS with weights n_mass,t;
+  - 2SLS A|B: half-A lags as regressors, half-B lags as instruments;
+  - symmetric IV, in two forms: "avg" averages A|B and B|A; "stacked" is a single 2SLS on stacked data with a pooled first stage and day-clustered SEs;
+  - 2SLS and OLS with the minimum-n rule;
+  - a weekly model: S_mass(w) on S_mass(w-1), S_gov(w), S_gov(w-1), S_blog(w), S_blog(w-1); 39 rows.
+- **Tests.** (g) is max|t| over the S_blog lags with the data-driven critical value of the matching covariance; (g1) is |t| of S_blog lag 1 against 1.96. The weekly model uses max|t| over its two S_blog terms.
+- **Minimum-n rule, pre-defined:** drop row t if any layer has n < 5 on any day t-7..t.
+- **Grid.** Bias: β2 = 0.20, iid errors, m ∈ {0, 1, 4, 16, 64}. Size and power: β2 ∈ {0, 0.05, 0.20}, iid and AR(1) ρ = 0.3 errors, m ∈ {1, 16}. Both n scenarios; 300 replications per cell on the shared seeds 8000-8299.
+- **Reading IV results.** Just-identified 2SLS has no finite moments, so IV results are read as median and interquartile range (IQR); the means and SDs in the summary are dominated by outliers.
+
+Bias: median [IQR] at β2 = 0.20, iid errors, n = v0. The true values are β1 = 0.25, β2 = 0.20, own = 0.
+
+| m (signal scale c) | reliability gov / blog / mass | OLS β1 | OLS β2 | OLS own | 2SLS A\|B β1 | 2SLS A\|B β2 | symmetric (avg) β1 |
+|---|---|---|---|---|---|---|---|
+| 0 (no noise) | 1 / 1 / 1 | 0.256 [0.22, 0.29] | 0.201 | -0.009 | = OLS | = OLS | = OLS |
+| 1 (c = 1, article scale) | 0.78 / 0.93 / 0.84 | **0.166** [0.13, 0.20] (-34 %) | 0.207 (+3.5 %) | 0.001 | **0.241** [0.16, 0.34] | 0.201 [0.14, 0.26] | 0.252 [0.18, 0.32] |
+| 4 (c = ½) | 0.47 / 0.76 / 0.56 | 0.095 (-62 %) | 0.193 (-3.5 %) | 0.009 | 0.163 [-0.07, 0.38] | 0.240 [0.06, 0.41] | 0.151 [-0.01, 0.31] |
+| 16 (c = ¼) | 0.18 / 0.44 / 0.24 | 0.045 (-82 %) | 0.132 (-34 %) | 0.007 | 0.095 [-0.24, 0.47] | 0.164 [-0.37, 0.64] | 0.087 [-0.23, 0.45] |
+| 64 (c = ⅛) | 0.05 / 0.17 / 0.07 | 0.019 (-92 %) | 0.065 (-68 %) | -0.001 | 0.051 [-0.30, 0.34] | 0.039 [-0.89, 0.77] | 0.021 [-0.25, 0.31] |
+
+With n = v0 x 0.7 the reliabilities at m = 1 are 0.72 / 0.90 / 0.78, and OLS β1 = 0.148 (-41 %). WLS is within 0.01 of OLS everywhere. OLS with the minimum-n rule is within 0.01 of OLS. The stacked symmetric IV at m = 1 gives β1 0.273 [0.19, 0.37], no narrower than A|B.
+
+First-stage strength of 2SLS A|B: Sanderson-Windmeijer conditional F per instrumented regressor. It is independently checked only for one regressor, where it equals the usual first-stage F. Values are medians over lags 1..7, with the share of replications below 10:
+
+| cell | S_mass lags | S_gov lags | S_blog lags |
+|---|---|---|---|
+| n = v0, m = 1 | 56-87 (6 %) | 23-33 (16 %) | 69-93 (7 %) |
+| n = v0 x 0.7, m = 1 | 24-34 (22 %) | 11-15 (42 %) | 27-37 (22 %) |
+| n = v0, m = 4 | 0.9-1.1 (92 %) | 0.7-0.8 (96 %) | 0.8-1.2 (91 %) |
+| m = 16 | ~ 0.06 (100 %) | ~ 0.06 (100 %) | ~ 0.06 (100 %) |
+
+With 21 lagged regressors partialled against each other, each lag's own instrument variation is small, so the first stage collapses as soon as reliability falls below about 0.5.
+
+Rows lost under the minimum-n rule, out of 267:
+
+| | n = v0 | n = v0 x 0.7 |
+|---|---|---|
+| n_min = 5 | 24 | 113 |
+| n_min = 10 | 204 | 262 |
+
+With lags 1..7 almost every 8-day window contains a low government weekend day.
+
+Size / power at β2 = 0.05 / power at β2 = 0.20, n = v0. Cells: m = 1 iid; m = 1 AR(1); m = 16 iid:
+
+| procedure | (g) max\|t\|: m = 1 iid | m = 1 AR(1) | m = 16 iid | (g1) lag 1: m = 1 iid | m = 16 iid |
+|---|---|---|---|---|---|
+| OLS classical | 0.05 / 0.14 / 0.86 | 0.05 / 0.14 / 0.85 | 0.07 / 0.11 / 0.27 | 0.10 / 0.29 / 0.95 | 0.14 / 0.20 / 0.48 |
+| OLS HC3 | 0.05 / 0.11 / 0.83 | 0.03 / 0.12 / 0.79 | 0.06 / 0.07 / 0.21 | 0.08 / 0.26 / 0.94 | 0.10 / 0.16 / 0.39 |
+| OLS HAC | 0.07 / 0.16 / 0.86 | 0.07 / 0.16 / 0.83 | 0.08 / 0.12 / 0.28 | 0.12 / 0.29 / 0.96 | 0.13 / 0.16 / 0.43 |
+| WLS (n_mass) | 0.13 / 0.22 / 0.86 | 0.12 / 0.19 / 0.85 | 0.10 / 0.15 / 0.39 | 0.14 / 0.33 / 0.95 | 0.17 / 0.22 / 0.57 |
+| 2SLS A\|B | 0.02 / 0.03 / 0.36 | 0.02 / 0.04 / 0.33 | 0.00 / 0.00 / 0.00 | 0.03 / 0.08 / 0.62 | 0.00 / 0.00 / 0.00 |
+| 2SLS symmetric (stacked) | 0.06 / 0.07 / 0.49 | 0.05 / 0.07 / 0.46 | 0.00 / 0.00 / 0.00 | 0.06 / 0.12 / 0.72 | 0.00 / 0.00 / 0.00 |
+| 2SLS, minimum-n | 0.02 / 0.02 / 0.28 | 0.02 / 0.03 / 0.29 | 0.00 / 0.00 / 0.00 | 0.02 / 0.06 / 0.57 | 0.00 / 0.00 / 0.00 |
+| OLS, minimum-n | 0.06 / 0.12 / 0.81 | 0.06 / 0.12 / 0.79 | 0.07 / 0.09 / 0.25 | 0.09 / 0.24 / 0.93 | 0.14 / 0.19 / 0.43 |
+| weekly, max\|t\| over 2 terms | 0.17 / 0.27 / 0.64 | 0.14 / 0.20 / 0.51 | 0.12 / 0.17 / 0.34 | 0.23 / 0.34 / 0.71 | 0.18 / 0.23 / 0.44 |
+
+With n = v0 x 0.7 the pattern is the same. The minimum-n rows lose much more power: (g) OLS minimum-n 0.51 against 0.83 at β2 = 0.20, and 2SLS minimum-n 0.03. AR(1) errors change little throughout.
+
+Reading:
+
+- **Attenuation hits the S_gov coefficient hardest.** β1 loses a third (-34 %) already at the article's signal scale, where the government series has reliability 0.78, and -62 % at reliability 0.47. β2 is hardly affected while blogger reliability stays high (>= 0.76): it is +3.5 % at m = 1, pushed up slightly because the noisy S_gov leaves part of the common-driver path to S_blog(t-1). It is attenuated only at lower reliability (-34 % at 0.44). The own-lag coefficient stays at 0 (<= 0.01 in absolute value) in every cell. The β1 here is the coefficient at the true lag only; how much of the effect moves to neighbouring S_gov lags was not measured.
+- **Noise makes the single-lag test oversized; the max|t| test is not.** (g1) rejects falsely in 0.10 at m = 1 and 0.14 at m = 16, against 0.053 without noise in the earlier grid. This is consistent with residual confounding through the noisy S_gov. (g) max|t| stays at 0.05-0.08. HC3 lowers (g1) to 0.08-0.10 but does not remove the excess.
+- **Power:** noise at the article's scale costs almost no power ((g) 0.86, (g1) 0.95 at β2 = 0.20), while at m = 16 power collapses ((g) 0.27, (g1) 0.48).
+- **WLS with weights n_mass,t is oversized (0.12-0.13 for (g))** and is not an option. The residual variance is dominated by the structural error, not by the measurement noise of S_mass, so the weights and their classical SEs are wrong.
+- **Split-half 2SLS removes the attenuation only while the instruments are strong, and it costs a lot.** At m = 1 with n = v0 the median β1 is 0.241 against 0.166 for OLS, with an IQR 2.6 times wider. The tests are conservative (size 0.02) and lose power at β2 = 0.20: (g) 0.36 against 0.86, (g1) 0.62 against 0.95. With n x 0.7 the S_gov first stage is marginal (median F 11-15; 42 % below 10). From m = 4 on (government reliability 0.47) the instruments are weak (F <= 1): the medians move only part of the way to the truth and the IQRs include 0.
+  - The averaged symmetric version narrows the IQR of β1 by about 20 %. The stacked version with a pooled first stage does not, though its tests are less conservative (0.06 / 0.49).
+  - The minimum-n IV adds nothing: it loses rows, and its first stage was not measured separately.
+- **The minimum-n rule has no bias benefit.** OLS with the rule stays within 0.01 of OLS. At n_min = 5 it costs 24 rows (113 with n x 0.7). At n_min = 10 it removes almost the whole sample, because the government weekends fall into every lag window.
+- **Weekly aggregation is not a safe alternative.** Across all cells its size is 0.10-0.18 for the two-term max|t| and 0.15-0.23 for the single term; power at β2 = 0.20 is 0.50-0.64 at m = 1. With 39 rows and the lag structure folded into the week, the S_gov control is coarse.
+
+For the specification (record):
+
+- **Estimate the real reliability of each daily series by split-half** (2026-10-13). Randomly split each day's documents into two halves, correlate the two half-day means across days, and apply the Spearman-Brown correction r_full = 2r / (1 + r). Report it per layer, and separately for weekdays and weekends, because n_t differs by weekday.
+- **That estimate decides how much attenuation matters and whether the split-half IV is usable.** Here the IV needed government reliability near 0.8 to have F above 10 with 21 lagged regressors, and even then cost most of the power. The article's signal scale is arbitrary, so the real reliability, not this simulation, places the study on the table above.
+
+Expectations set before the run that were missed:
+
+- reliability of the blogger series at m = 16: 0.44, against 0.45-0.65;
+- OLS bias at m = 1: β1 -34 %, against -10 to -25 %; β2 +3.5 %, against -2 to -10 % (wrong sign);
+- the own-lag coefficient did not move, against an expected +0.01 to +0.06 (m = 1) and +0.05 to +0.20 (m = 16);
+- size of (g) OLS: 0.05 at m = 1, against 0.06-0.12, and 0.07 at m = 16, against 0.20-0.50, so the max|t| test is far more robust than expected;
+- 2SLS size: 0.02 (m = 1) against 0.04-0.08, and 0.00 (m = 16) against 0.08-0.25; 2SLS (g) power 0.36 against 0.40-0.70;
+- the stacked symmetric IV did not narrow the spread;
+- the weekly model: size 0.10-0.18 against 0.04-0.10, power at m = 1 0.50-0.64 against 0.15-0.45;
+- WLS size 0.12-0.13 against "as OLS";
+- (g) OLS power at m = 1: 0.86, against 0.75-0.85;
+- at m = 16 the first stage was weak for every layer, not only S_gov.
+
 **Test thresholds changed after the first run (2026-10-12).** Three statistical thresholds in `tests/test_sentiment_estimate.py` failed on the first run and were changed. In each case the independent recomputation and the code were correct; the threshold was the problem. All other thresholds were set before the first run and kept.
 
 | check | first version | first run | change and reason | now |

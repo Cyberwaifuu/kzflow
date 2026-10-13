@@ -672,6 +672,233 @@ def e12_procedure_parts() -> None:
     check(ok_ts, "(f) TS = C при проходе Ljung–Box, иначе FB (20 повторений, 4 блока)")
 
 
+# Шум измерения дневных рядов (E13; сетка - tests/_noise_mc.py)
+LAYER_SERIES = {"government": "S_gov", "blogger": "S_blog", "mass": "S_mass"}
+SERIES_ORDER = ("S_mass", "S_gov", "S_blog")
+N_MIN = 5
+
+
+def observe(true: pd.DataFrame, n: dict, sigma2: dict, rng, m: float = 1.0) -> dict:
+    """
+    Наблюдаемые дневные ряды: половины A и B - S_true + независимый шум с Var = 2*m*σ²_слоя / n_t,
+    полный ряд - их среднее (Var = m*σ²/n_t). День с n_t = 0: значения (A, B, полный) переносятся с
+    """
+    out: dict = {"full": {}, "A": {}, "B": {}}
+    for lay, col in LAYER_SERIES.items():
+        s = true[col].to_numpy(dtype=float)
+        nt = np.asarray(n[lay], dtype=float)
+        sd = np.sqrt(2 * m * sigma2[lay] / np.where(nt > 0, nt, 1.0))
+        a = s + rng.standard_normal(len(s)) * sd
+        b = s + rng.standard_normal(len(s)) * sd
+        for arr in (a, b):
+            for t in np.flatnonzero(nt <= 0):
+                arr[t] = arr[t - 1] if t > 0 else np.nan
+        out["A"][col], out["B"][col], out["full"][col] = a, b, (a + b) / 2
+    return out
+
+
+def lagged(series: dict, K: int, cols: tuple = SERIES_ORDER) -> tuple[np.ndarray, list[str]]:
+    """Константа и лаги 1..K рядов cols (порядок как в se.design), строки t = K..T-1."""
+    T = len(series[cols[0]])
+    mats, names = [np.ones(T - K)], ["const"]
+    for c in cols:
+        for j in range(1, K + 1):
+            mats.append(series[c][K - j:T - j])
+            names.append(f"{c}_L{j}")
+    return np.column_stack(mats), names
+
+
+def cov_ols(X: np.ndarray, u: np.ndarray, kind: str) -> np.ndarray:
+    """Ковариация МНК: classic - s²(X'X)⁻¹; HC3; HAC - Newey-West теста (L по правилу модуля, n/(n-k))."""
+    n, k = X.shape
+    XtXi = np.linalg.inv(X.T @ X)
+    if kind == "classic":
+        return (u @ u / (n - k)) * XtXi
+    if kind == "HC3":
+        h = np.einsum("ij,jk,ik->i", X, XtXi, X)
+        Xu = X * (u / (1 - h))[:, None]
+        return XtXi @ (Xu.T @ Xu) @ XtXi
+    if kind == "HAC":
+        return newey_west_cov(X, u, math.floor(4 * (n / 100) ** (2 / 9)))
+    raise ValueError(kind)
+
+
+def tsls(y: np.ndarray, X: np.ndarray, Z: np.ndarray, clusters: np.ndarray | None = None) -> tuple:
+    """2SLS: b = (X'PX)⁻¹X'Py; ковариация σ̂²(X'PX)⁻¹ (σ̂² = u'u/(n-k)) или кластерная по clusters."""
+    Q, _ = np.linalg.qr(Z)
+    Xh = Q @ (Q.T @ X)
+    A = np.linalg.inv(Xh.T @ X)
+    b = A @ (Xh.T @ y)
+    u = y - X @ b
+    if clusters is None:
+        V = (u @ u / (len(y) - X.shape[1])) * A
+    else:
+        S = np.zeros((X.shape[1], X.shape[1]))
+        for c in np.unique(clusters):
+            s = Xh[clusters == c].T @ u[clusters == c]
+            S += np.outer(s, s)
+        V = A @ S @ A.T
+    return b, V
+
+
+def sw_first_stage_f(X: np.ndarray, Z: np.ndarray) -> np.ndarray:
+    """F Сандерсона-Виндмейера по каждому эндогенному регрессору (константа отпартиализована)."""
+    Xc, Zc = X - X.mean(axis=0), Z - Z.mean(axis=0)
+    n, kx = Xc.shape
+    kz = Zc.shape[1]
+    Q, _ = np.linalg.qr(Zc)
+    P = lambda v: Q @ (Q.T @ v)                                   # noqa: E731
+    PX = P(Xc)
+    out = np.empty(kx)
+    for j in range(kx):
+        o = [i for i in range(kx) if i != j]
+        if o:
+            d = np.linalg.solve(Xc[:, o].T @ PX[:, o], PX[:, o].T @ Xc[:, j])
+            e = Xc[:, j] - Xc[:, o] @ d
+        else:
+            e = Xc[:, j]
+        pe = P(e)
+        with np.errstate(divide="ignore"):                       # без шума (m = 0) инструмент точен: F = inf
+            out[j] = (e @ pe / (kz - kx + 1)) / ((e @ e - e @ pe) / (n - kz - 1))
+    return out
+
+
+def min_n_rows(n: dict, K: int, n_min: float) -> np.ndarray:
+    """Строки t = K..T-1, у которых во всех днях t-K..t у всех слоёв n >= n_min."""
+    low = np.zeros(len(next(iter(n.values()))), dtype=bool)
+    for v in n.values():
+        low |= np.asarray(v, dtype=float) < n_min
+    return np.array([not low[t - K:t + 1].any() for t in range(K, len(low))])
+
+
+def weekly(series: dict, n: dict) -> dict:
+    """Недели пн-вс от начала окна: среднее дневных значений слоя с весами n (как недельный ряд модуля)."""
+    out = {}
+    for lay, col in LAYER_SERIES.items():
+        s, w = series[col], np.asarray(n[lay], dtype=float)
+        wk = np.arange(len(s)) // 7
+        out[col] = np.array([np.sum(w[wk == i] * s[wk == i]) / np.sum(w[wk == i]) for i in range(wk.max() + 1)])
+    return out
+
+
+def noise_procedures(obs: dict, n: dict, Z: np.ndarray, K: int = LAG_RANGE, n_min: float = N_MIN) -> dict:
+    """Модель (g) на наблюдаемых рядах (лаги S_mass, S_gov, S_blog 1..K, без выбора); зависимая - полный S_mass."""
+    full, A, B = obs["full"], obs["A"], obs["B"]
+    X, names = lagged(full, K)
+    XA, _ = lagged(A, K)
+    XB, _ = lagged(B, K)
+    y = full["S_mass"][K:]
+    blog = [names.index(f"S_blog_L{j}") for j in range(1, K + 1)]
+    key = {"b1": names.index("S_gov_L3"), "b2": names.index("S_blog_L1"), "own": names.index("S_mass_L1")}
+    z975 = float(stats.norm.ppf(0.975))
+    res: dict = {"est": {}, "g": {}, "g1": {}}
+
+    def record(tag, b, V, idx=blog, coef=key):
+        Vb = V[np.ix_(idx, idx)]
+        t = b[idx] / np.sqrt(np.diag(Vb))
+        res["g"][tag] = bool(np.abs(t).max() > maxt_cv(Vb, Z[:, :len(idx)]))
+        res["g1"][tag] = bool(abs(t[0]) > z975)
+        return {k: float(b[i]) for k, i in coef.items()}
+
+    b, *_ = np.linalg.lstsq(X, y, rcond=None)
+    u = y - X @ b
+    for kind in ("classic", "HC3", "HAC"):
+        est = record(f"ols_{kind}", b, cov_ols(X, u, kind))
+    res["est"]["ols"] = est
+    sw = np.sqrt(np.asarray(n["mass"], dtype=float)[K:])
+    bw, *_ = np.linalg.lstsq(X * sw[:, None], y * sw, rcond=None)
+    res["est"]["wls"] = record("wls", bw, cov_ols(X * sw[:, None], (y - X @ bw) * sw, "classic"))
+    bi, Vi = tsls(y, XA, XB)
+    res["est"]["iv_ab"] = record("iv_ab", bi, Vi)
+    bba, _ = tsls(y, XB, XA)
+    res["est"]["iv_avg"] = {k: (bi[i] + bba[i]) / 2 for k, i in key.items()}
+    day = np.arange(len(y))
+    bs, Vs = tsls(np.concatenate([y, y]), np.vstack([XA, XB]), np.vstack([XB, XA]), clusters=np.concatenate([day, day]))
+    res["est"]["iv_sym"] = record("iv_sym", bs, Vs)
+    keep = min_n_rows(n, K, n_min)
+    res["rows_kept"] = int(keep.sum())
+    if keep.sum() > X.shape[1] + 5:
+        bm, Vm = tsls(y[keep], XA[keep], XB[keep])
+        res["est"]["iv_minn"] = record("iv_minn", bm, Vm)
+        bo, *_ = np.linalg.lstsq(X[keep], y[keep], rcond=None)
+        res["est"]["ols_minn"] = record("ols_minn", bo, cov_ols(X[keep], y[keep] - X[keep] @ bo, "classic"))
+    res["sw_f"] = sw_first_stage_f(XA[:, 1:], XB[:, 1:]).tolist()
+    wk = weekly(full, n)
+    Xw = np.column_stack([np.ones(len(wk["S_mass"]) - 1), wk["S_mass"][:-1], wk["S_gov"][1:], wk["S_gov"][:-1],
+                          wk["S_blog"][1:], wk["S_blog"][:-1]])
+    yw = wk["S_mass"][1:]
+    bwk, *_ = np.linalg.lstsq(Xw, yw, rcond=None)
+    res["est"]["week"] = record("week", bwk, cov_ols(Xw, yw - Xw @ bwk, "classic"), idx=[4, 5],
+                                coef={"b_blog_w": 4, "b_blog_w1": 5, "b_gov_w": 2})
+    return res
+
+
+def e13_noise_parts() -> None:
+    print("\n[E13] Шум измерения: части процедур на синтетических n_t; сетка — tests/_noise_mc.py")
+    se = _se()
+    K = LAG_RANGE
+    T = 120
+    rng = np.random.default_rng(3)
+    n = {"government": rng.uniform(2, 40, T), "blogger": rng.uniform(5, 80, T), "mass": rng.uniform(10, 120, T)}
+    n["government"][[0, 10, 11, 50]] = 0.0
+    sig = {"government": 0.29, "blogger": 0.11, "mass": 0.34}
+    true = dgp(5, T)
+    obs = observe(true, n, sig, np.random.default_rng(4))
+    g = obs["full"]["S_gov"]
+    check(np.isnan(g[0]) and g[10] == g[9] and g[11] == g[9] and g[50] == g[49] and np.isfinite(g[1:]).all(),
+          "n_gov = 0: перенос с последнего непустого дня, до первого — пусто")
+    check(np.allclose(obs["full"]["S_blog"], (obs["A"]["S_blog"] + obs["B"]["S_blog"]) / 2),
+          "полный ряд = среднее половин")
+    draws = np.array([observe(true, n, sig, np.random.default_rng(100 + i))["A"]["S_mass"] for i in range(400)])
+    ratio = (draws - true["S_mass"].to_numpy()).var(axis=0) / (2 * sig["mass"] / n["mass"])
+    check(abs(float(ratio.mean()) - 1) < 0.02, f"дисперсия шума половины / (2σ²/n_t) в среднем {ratio.mean():.3f} ≈ 1")
+    f = dgp(6, T)
+    ser = {c: f[c].to_numpy() for c in SERIES_ORDER}
+    X, names = lagged(ser, K)
+    _, Xd, _ = se.design(f, se.Equation("S_mass", K, {"S_gov": tuple(range(1, K + 1)),
+                                                     "S_blog": tuple(range(1, K + 1))}), hold=K)
+    check(names == list(Xd.columns) and np.array_equal(X, Xd.to_numpy()), "лаговая матрица = se.design модуля")
+    from statsmodels.regression.linear_model import OLS, WLS
+    from statsmodels.sandbox.regression.gmm import IV2SLS
+    y = ser["S_mass"][K:]
+    b, *_ = np.linalg.lstsq(X, y, rcond=None)
+    hc3 = np.asarray(OLS(y, X).fit(cov_type="HC3").cov_params())
+    check(np.allclose(cov_ols(X, y - X @ b, "HC3"), hc3, rtol=1e-8, atol=0), "HC3 = statsmodels")
+    w = n["mass"][K:]
+    wr = WLS(y, X, weights=w).fit()
+    sw_ = np.sqrt(w)
+    bw, *_ = np.linalg.lstsq(X * sw_[:, None], y * sw_, rcond=None)
+    Vw = cov_ols(X * sw_[:, None], (y - X @ bw) * sw_, "classic")
+    check(np.allclose(bw, wr.params, rtol=1e-8) and np.allclose(np.sqrt(np.diag(Vw)), wr.bse, rtol=1e-8),
+          "WLS = statsmodels (коэффициенты и ошибки)")
+    XA, _ = lagged(obs["A"], K)
+    XB, _ = lagged(obs["B"], K)
+    yo = obs["full"]["S_mass"][K:]
+    ok = np.isfinite(XA).all(axis=1) & np.isfinite(XB).all(axis=1)
+    bi, Vi = tsls(yo[ok], XA[ok], XB[ok])
+    ivr = IV2SLS(yo[ok], XA[ok], XB[ok]).fit()
+    check(np.allclose(bi, ivr.params, rtol=1e-8) and np.allclose(np.sqrt(np.diag(Vi)), ivr.bse, rtol=1e-6),
+          "2SLS = statsmodels IV2SLS (коэффициенты и ошибки)")
+    x1 = XA[ok][:, names.index("S_gov_L1")]
+    z = XB[ok][:, 1:]
+    fv = float(OLS(x1, np.column_stack([np.ones(len(x1)), z])).fit().fvalue)
+    check(abs(sw_first_stage_f(x1[:, None], z)[0] / fv - 1) < 1e-8, f"F первого шага, один регрессор = F statsmodels ({fv:.2f})")
+    keep = min_n_rows(n, K, 10.0)
+    low = (n["government"] < 10) | (n["blogger"] < 10) | (n["mass"] < 10)
+    brute = np.array([all(not low[s] for s in range(t - K, t + 1)) for t in range(K, T)])
+    check(np.array_equal(keep, brute) and 0 < keep.sum() < len(keep), f"правило min-n: оставлено {keep.sum()} из {len(keep)}")
+    wk = weekly(ser, n)
+    dfw = pd.DataFrame({"w": np.arange(T) // 7, "n": n["mass"], "s": ser["S_mass"]})
+    ref = (dfw.assign(ns=dfw["n"] * dfw["s"]).groupby("w")[["ns", "n"]].sum().pipe(lambda d: d["ns"] / d["n"])).to_numpy()
+    check(np.allclose(wk["S_mass"], ref), "недельный ряд = взвешенное среднее pandas")
+    flat = {k: np.full(274, 30.0) for k in n}
+    r = noise_procedures(observe(dgp(7, 274), flat, sig, np.random.default_rng(8)), flat,
+                         np.random.default_rng(9).standard_normal((5000, K)))
+    check(set(r["est"]) >= {"ols", "wls", "iv_ab", "iv_avg", "iv_sym", "iv_minn", "ols_minn", "week"}
+          and len(r["sw_f"]) == 3 * K and r["rows_kept"] == 274 - K,
+          f"noise_procedures: все оценки, {len(r['sw_f'])} F первого шага, строк {r['rows_kept']}")
+
+
 def e7_ljung_box() -> None:
     print(f"\n[E7] Ljung–Box, {R_SEL} повторений")
     se = _se()
@@ -841,6 +1068,7 @@ def main(out_dir: Path | None = None) -> None:
             e10_granger_confounding()
             e11_procedures()
             e12_procedure_parts()
+            e13_noise_parts()
             d1_degenerate()
             (OUT_DIR / "monte_carlo.json").write_text(json.dumps(MC, ensure_ascii=False, indent=1), encoding="utf-8")
         print("\n" + "=" * 78)
