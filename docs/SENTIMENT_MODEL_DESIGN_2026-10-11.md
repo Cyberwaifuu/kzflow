@@ -331,10 +331,21 @@ Inputs from the data:
 
 No layer has an empty day, so S_gov carry-forward is implemented but never triggered. The pooled label variance is 0.390; it exceeds every layer's own variance because the layer means differ (+0.44, -0.07, -0.61).
 
-Both inputs overstate the noise, so the attenuation measured here is an upper bound:
+*Correction (2026-10-13): an earlier version said here that both inputs overstate the noise, so the attenuation is an upper bound. That was wrong.* The inputs pull in opposite directions, and their net effect is not known:
 
-- σ² is the variance of labels; the model score S = P(+1) - P(-1) varies less across documents.
-- Σp is smaller than the Kish effective n of a p-weighted mean.
+- **v0 over-estimates p_on_topic in the keyword-rejected region** (mean 0.197 against 0.133 observed in the recall check). Real on-topic counts are therefore lower than Σp of v0, and real noise is higher. The run with n x 0.7 covers this; its results are below.
+- **The relevant count for a p-weighted mean is the Kish effective count (Σp)²/Σp²** (Kish 1965), which is 1.6-2.4 times Σp here. Using Σp overstates the noise.
+- **The label variance σ²_layer misstates the noise of a series built from predicted S** (next paragraph).
+- **The p-weighted mean includes off-topic documents with weight p.** That adds a membership-uncertainty variance term and dilutes the signal (derivation below). The Gaussian σ²/Σp noise of this grid ignores both.
+
+**Which way σ²_layer from discrete labels biases the noise of a series of predicted S.** The daily series averages the predicted score S_i = P(+1) - P(-1). For a calibrated model S_i = E[y_i | text_i], and the law of total variance gives Var(y) = Var(E[y | text]) + E[Var(y | text)]. So the document-to-document variance of S is the label variance minus the average residual uncertainty. **The label variance therefore overstates the sampling noise of a daily mean of S**, by more the weaker the model.
+
+The label variance also omits two errors of the predicted series:
+
+- classifier errors that do not average out within a day (a miscalibration that depends on the day's topic mix, an error that does not shrink with n);
+- under-reaction of a weak model to true daily shifts, which compresses the signal rather than adding noise.
+
+So σ² from labels is an upper bound only for the sampling part.
 
 Design:
 
@@ -364,7 +375,16 @@ Bias: median [IQR] at β2 = 0.20, iid errors, n = v0. The true values are β1 = 
 | 16 (c = ¼) | 0.18 / 0.44 / 0.24 | 0.045 (-82 %) | 0.132 (-34 %) | 0.007 | 0.095 [-0.24, 0.47] | 0.164 [-0.37, 0.64] | 0.087 [-0.23, 0.45] |
 | 64 (c = ⅛) | 0.05 / 0.17 / 0.07 | 0.019 (-92 %) | 0.065 (-68 %) | -0.001 | 0.051 [-0.30, 0.34] | 0.039 [-0.89, 0.77] | 0.021 [-0.25, 0.31] |
 
-With n = v0 x 0.7 the reliabilities at m = 1 are 0.72 / 0.90 / 0.78, and OLS β1 = 0.148 (-41 %). WLS is within 0.01 of OLS everywhere. OLS with the minimum-n rule is within 0.01 of OLS. The stacked symmetric IV at m = 1 gives β1 0.273 [0.19, 0.37], no narrower than A|B.
+Sensitivity n = v0 x 0.7 (this run; median [IQR], same columns):
+
+| m | reliability gov / blog / mass | OLS β1 | OLS β2 | OLS own | 2SLS A\|B β1 | symmetric (avg) β1 |
+|---|---|---|---|---|---|---|
+| 1 | 0.72 / 0.90 / 0.78 | 0.148 (-41 %) | 0.207 (+3.5 %) | 0.004 | 0.238 [0.13, 0.35] | 0.251 [0.15, 0.34] |
+| 4 | 0.39 / 0.69 / 0.47 | 0.080 (-68 %) | 0.180 (-10 %) | 0.009 | 0.123 [-0.15, 0.37] | 0.111 [-0.10, 0.33] |
+| 16 | 0.14 / 0.36 / 0.18 | 0.037 (-85 %) | 0.112 (-44 %) | 0.004 | 0.097 [-0.33, 0.41] | 0.052 [-0.25, 0.35] |
+| 64 | 0.04 / 0.12 / 0.05 | 0.016 (-94 %) | 0.053 (-74 %) | -0.003 | 0.034 [-0.33, 0.46] | 0.004 [-0.23, 0.37] |
+
+WLS is within 0.01 of OLS everywhere. OLS with the minimum-n rule is within 0.01 of OLS. The stacked symmetric IV at m = 1 gives β1 0.273 [0.19, 0.37], no narrower than A|B.
 
 First-stage strength of 2SLS A|B: Sanderson-Windmeijer conditional F per instrumented regressor. It is independently checked only for one regressor, where it equals the usual first-stage F. Values are medians over lags 1..7, with the share of replications below 10:
 
@@ -400,7 +420,29 @@ Size / power at β2 = 0.05 / power at β2 = 0.20, n = v0. Cells: m = 1 iid; m = 
 | OLS, minimum-n | 0.06 / 0.12 / 0.81 | 0.06 / 0.12 / 0.79 | 0.07 / 0.09 / 0.25 | 0.09 / 0.24 / 0.93 | 0.14 / 0.19 / 0.43 |
 | weekly, max\|t\| over 2 terms | 0.17 / 0.27 / 0.64 | 0.14 / 0.20 / 0.51 | 0.12 / 0.17 / 0.34 | 0.23 / 0.34 / 0.71 | 0.18 / 0.23 / 0.44 |
 
-With n = v0 x 0.7 the pattern is the same. The minimum-n rows lose much more power: (g) OLS minimum-n 0.51 against 0.83 at β2 = 0.20, and 2SLS minimum-n 0.03. AR(1) errors change little throughout.
+With n = v0 x 0.7 (size / power at β2 = 0.05 / power at β2 = 0.20):
+
+| procedure | (g): m = 1 iid | m = 1 AR(1) | m = 16 iid | m = 16 AR(1) | (g1): m = 1 iid | m = 16 iid |
+|---|---|---|---|---|---|---|
+| OLS classical | 0.07 / 0.15 / 0.83 | 0.06 / 0.14 / 0.80 | 0.07 / 0.10 / 0.21 | 0.08 / 0.09 / 0.18 | 0.11 / 0.30 / 0.95 | 0.10 / 0.17 / 0.34 |
+| OLS HC3 | 0.05 / 0.13 / 0.79 | 0.04 / 0.13 / 0.76 | 0.06 / 0.07 / 0.13 | 0.06 / 0.07 / 0.13 | 0.09 / 0.28 / 0.93 | 0.07 / 0.12 / 0.27 |
+| OLS HAC | 0.09 / 0.17 / 0.83 | 0.08 / 0.17 / 0.80 | 0.10 / 0.11 / 0.21 | 0.11 / 0.11 / 0.20 | 0.13 / 0.30 / 0.93 | 0.09 / 0.14 / 0.31 |
+| WLS | 0.12 / 0.21 / 0.86 | 0.13 / 0.19 / 0.84 | 0.08 / 0.12 / 0.25 | 0.08 / 0.11 / 0.25 | 0.16 / 0.35 / 0.95 | 0.14 / 0.20 / 0.47 |
+| 2SLS A\|B | 0.01 / 0.02 / 0.21 | 0.01 / 0.01 / 0.18 | 0.00 / 0.00 / 0.00 | 0.00 / 0.00 / 0.00 | 0.02 / 0.05 / 0.42 | 0.00 / 0.00 / 0.00 |
+| OLS, minimum-n | 0.06 / 0.11 / 0.51 | 0.05 / 0.09 / 0.50 | 0.07 / 0.09 / 0.15 | 0.07 / 0.08 / 0.14 | 0.09 / 0.16 / 0.73 | 0.10 / 0.14 / 0.26 |
+| weekly | 0.18 / 0.27 / 0.63 | 0.13 / 0.20 / 0.50 | 0.12 / 0.16 / 0.30 | 0.10 / 0.14 / 0.28 | 0.22 / 0.33 / 0.71 | 0.15 / 0.19 / 0.37 |
+
+The minimum-n rows lose much more power here (0.51 against 0.83 for OLS at β2 = 0.20), because 113 rows are dropped. AR(1) errors change little throughout.
+
+**Standard errors for (g) max|t| under this heteroskedastic noise (for the specification).** Across the eight cells above and in the main table (n x 1 and x 0.7, m = 1 and 16, iid and AR(1)):
+
+| covariance | size range | mean size | power at β2 = 0.20 (m = 1 / m = 16) |
+|---|---|---|---|
+| HC3 | 0.03-0.06 | ~ 0.05 | 0.76-0.83 / 0.13-0.21 |
+| classical | 0.05-0.08 | ~ 0.065 | 0.80-0.86 / 0.18-0.27 |
+| HAC (Newey-West) | 0.07-0.11 | ~ 0.085 | 0.80-0.86 / 0.20-0.28 |
+
+HC3 holds the size closest to nominal, at a power cost of about 0.03-0.08 against classical. (g1) shows the same ordering, but even with HC3 it stays above nominal (0.06-0.10). This was measured under the Gaussian σ²/Σp noise; the document-level grid below re-checks it under the derived noise.
 
 Reading:
 
@@ -418,6 +460,17 @@ For the specification (record):
 
 - **Estimate the real reliability of each daily series by split-half** (2026-10-13). Randomly split each day's documents into two halves, correlate the two half-day means across days, and apply the Spearman-Brown correction r_full = 2r / (1 + r). Report it per layer, and separately for weekdays and weekends, because n_t differs by weekday.
 - **That estimate decides how much attenuation matters and whether the split-half IV is usable.** Here the IV needed government reliability near 0.8 to have F above 10 with 21 lagged regressors, and even then cost most of the power. The article's signal scale is arbitrary, so the real reliability, not this simulation, places the study on the table above.
+- **Measurement noise biases the government-blogger comparison towards "bloggers matter more"** (2026-10-13). The government series is the noisiest, so its coefficients are attenuated much more than the blogger coefficients: β1 -34 % against β2 +3.5 % at m = 1; -82 % against -34 % at m = 16. Comparing government and blogger influence - the core two-step-flow question - is therefore biased towards a stronger blogger role even when the true effects are equal. The specification must correct for this, or state it as a directional bias.
+- **(g1) cannot serve as a secondary confirmatory test without a correction.** Under this noise it rejects falsely in 0.10-0.14 of replications, consistent with residual confounding through the noisy S_gov.
+
+**Estimand, proposed for pre-registration (request, 2026-10-13).** With 7 lags per series, "β1 against β2" is not defined.
+
+- **Primary quantity: the cumulative 7-day direct effect**, i.e. the sum of the lag coefficients 1..7 of a series in model (g): C_gov = Σ_{k=1..7} β_gov,k and C_blog = Σ_{k=1..7} β_blog,k. In the article's process C_gov = 0.25 and C_blog = β2.
+- **Comparison quantity:** the difference C_blog - C_gov, used for the test of equal effects. The ratio C_blog / C_gov is reported, but it is not tested, because a ratio has no finite moments when C_gov can be near 0.
+- **Why not the long-run multiplier** C / (1 - Σ own-lag coefficients): it divides by a quantity that is unstable when own-lag persistence is high, and it equals the cumulative effect when the own lags sum to about 0, as in the article's process. It is a secondary robustness quantity.
+- **Primary scale: raw units.** All three series are on the same S scale in [-1, 1], so C is "the change in mass sentiment within 7 days per unit change in government (blogger) sentiment".
+- **Secondary scale: standardized**, C x sd(x) / sd(y). Its SDs are themselves inflated by noise, so it is secondary. It is reported because it removes layer-specific constant scaling such as the dilution derived below.
+- The grid below reports the estimated ratio across reliabilities when the true ratio is fixed (0.8 at β2 = 0.20, 1.0 at β2 = 0.25).
 
 Expectations set before the run that were missed:
 
@@ -431,6 +484,123 @@ Expectations set before the run that were missed:
 - WLS size 0.12-0.13 against "as OLS";
 - (g) OLS power at m = 1: 0.86, against 0.75-0.85;
 - at m = 16 the first stage was weak for every layer, not only S_gov.
+
+**Variance and expectation of the daily estimate under the planned aggregation rule** (derivation, 2026-10-13)
+
+The rule is R_t = Σ_i p_i S_i / Σ_i p_i over the layer's documents of day t, with weights p_i = p_on_topic.
+
+Assumptions: document i is on-topic with probability q_i (q_i = p_i if p is calibrated). Its predicted score S_i has mean μ_on,t and variance σ²_on if it is on-topic, and mean μ_off and variance σ²_off if not. Documents are independent given p.
+
+- **Expectation:** E[R_t] = a_t μ_on,t + (1 - a_t) μ_off, with a_t = Σ p_i q_i / Σ p_i (= Σp²/Σp when q = p). The p-weighted mean is a mixture: unless off-topic documents carry the same daily sentiment, the on-topic signal is diluted by a_t, which varies by day and by layer.
+- **Variance (linearization of the ratio):** Var(R_t) ~ Σ p_i² v_i / (Σ p_i)², with v_i = q_i σ²_on + (1 - q_i) σ²_off + q_i(1 - q_i)(μ_on,t - μ_off)². The last term is the uncertainty of on-topic membership. With a common v it reduces to v / n_eff, where n_eff = (Σp)² / Σp² is the Kish (1965) effective count.
+- **Plug-in estimator from the day's documents:** V̂_t = [n_t / (n_t - 1)] Σ p_i² (S_i - R_t)² / (Σ p_i)², with n_t the number of documents. It includes the membership term. It is slightly conservative, because documents with different q_i have different means.
+- **One formula throughout.** It is used for the noise of the simulation below (the series are built from simulated documents, so the noise and the dilution arise from the rule itself), for the split-half reliability (half-day means by the same rule) and for SIMEX (V̂_t).
+- **Checks.** E14 confirms the variance and the expectation by simulation: the simulated variance over the derived formula is 0.98, and E[R] matches a*μ_on.
+
+On the real v0 weights the dilution is strong and varies by day. a_t has median 0.58 for government (5-95 %: 0.36-0.72), 0.63 for bloggers (0.43-0.70) and 0.42 for mass (0.31-0.50). The minimum number of documents per day is 34 / 39 / 105.
+
+**Attenuation corrections on series built from documents** (grid, 2026-10-13, T = 274)
+
+Source: `tests/_correction_mc.py`; components checked in E14 (10 mutations caught). Point estimates: summary `logs/estimation_mc/correction_point.json` (510 s). Run identity: HEAD 3364663 plus the uncommitted code, committed together with this record.
+
+Design:
+
+- **Documents.** All 283,093 v5 documents with their day, layer and v0 p_i. Each is on-topic with probability q_i = p_i, or q_i = 0.7*p_i (the v0 over-estimation). On-topic S_i = μ_layer + the article-process signal of that layer and day + √m*σ_layer*e. Off-topic S_i = 0 + √m*σ_layer*e. The off-topic mean μ_off = 0, i.e. no economic sentiment signal, is an **assumption**. μ_layer and σ²_layer are the on-topic label means (+0.442 / -0.073 / -0.612) and variances (0.291 / 0.110 / 0.336).
+- **Series.** The daily series is R_t by the rule above. The estimand is defined on the on-topic series without noise or dilution: C_gov = 0.25, C_blog = β2.
+- **Estimators on model (g):**
+  - OLS;
+  - EIV method of moments (Fuller 1987) with Σ_uu = (1 - r̂_SB)*Var(R) for every lag of each series, including the own lag of S_mass; r̂_SB is the split-half reliability (Spearman-Brown) estimated in the same replication;
+  - SIMEX (Cook and Stefanski 1994): λ ∈ {0.5, 1, 1.5, 2}, 20 pseudo-replicates each, quadratic extrapolant, per-entry noise variance V̂ from the within-day spread.
+- **Cells:** β2 ∈ {0, 0.05, 0.20, 0.25 (equal effects)}, m ∈ {1, 4, 16}, q ∈ {p, 0.7p}, iid errors; 300 replications; seeds 8000-8299.
+- **Tests in this run.**
+  - OLS: z-tests of C_blog = 0 and C_blog - C_gov = 0 (classical and HC3), and (g) max|t|.
+  - Corrected estimators: these need the bootstrap; that run is pending (command below).
+
+Reliability and dilution at m = 1 (gov / blog / mass):
+
+| q | split-half reliability | reliability against the true on-topic series | mean dilution a |
+|---|---|---|---|
+| p | 0.66 / 0.88 / 0.67 | 0.61 / 0.87 / 0.57 | 0.57 / 0.60 / 0.41 |
+| 0.7p | 0.48 / 0.79 / 0.50 | 0.45 / 0.78 / 0.43 | 0.40 / 0.42 / 0.29 |
+
+Split-half reliability overstates the reliability against the on-topic series by 0.01-0.10, most for mass, because a day-varying dilution looks like signal to both halves. At m = 4 the reliabilities are 0.35 / 0.67 / 0.38 (q = p); at m = 16, 0.12 / 0.34 / 0.13.
+
+Estimand at β2 = 0.20 (true C_gov 0.25, C_blog 0.20, ratio 0.80; standardized true ratio 0.70), q = p; median [IQR], with the MC SD of C_gov:
+
+| m | estimator | C_gov | C_blog | ratio C_blog / C_gov | SD of C_gov | standardized ratio |
+|---|---|---|---|---|---|---|
+| 1 | OLS | 0.134 [0.09, 0.18] | 0.150 [0.08, 0.22] | **1.05** [0.44, 1.99] | 0.070 | 0.80 |
+| 1 | EIV (split-half) | 0.143 [0.07, 0.22] | 0.139 [0.04, 0.23] | 0.71 [0.02, 1.74] | 0.414 | 0.62 |
+| 1 | SIMEX (within-day V̂) | 0.148 [0.09, 0.21] | 0.144 [0.07, 0.23] | 0.88 [0.25, 1.99] | 0.091 | 0.78 |
+| 4 | OLS | 0.108 | 0.141 | 1.08 [0.20, 2.33] | 0.079 | 0.71 |
+| 4 | EIV | 0.122 [-0.16, 0.47] | 0.158 | -0.22 [-1.32, 0.75] | 15.6 | -0.20 |
+| 4 | SIMEX | 0.141 | 0.159 | 0.75 [-0.06, 1.92] | 0.123 | 0.65 |
+| 16 | OLS | 0.072 | 0.099 | 0.55 [-0.69, 1.92] | 0.088 | 0.30 |
+| 16 | SIMEX | 0.105 | 0.145 | 0.28 [-0.84, 1.60] | 0.157 | 0.32 |
+
+With q = 0.7p at m = 1 the ratios are: OLS 1.07, EIV 0.07 (unstable), SIMEX 0.83.
+
+The share of replications where Mxx - Σ_uu is not positive definite, so that EIV is not defined:
+
+| | m = 1 | m = 4 | m = 16 |
+|---|---|---|---|
+| q = p | 11 % | 93 % | 100 % |
+| q = 0.7p | 64 % | 100 % | 100 % |
+
+Equal true effects, β2 = 0.25 (true ratio 1.0, standardized 0.88; true difference 0):
+
+| cell | ratio: OLS / EIV / SIMEX | difference C_blog - C_gov: OLS / EIV / SIMEX |
+|---|---|---|
+| q = p, m = 1 | **1.23** / 0.90 / 1.08 | +0.042 / +0.024 / +0.030 |
+| q = p, m = 4 | 1.28 / -0.14 / 0.94 | +0.056 / +0.025 / +0.046 |
+| q = 0.7p, m = 1 | 1.24 / 0.19 / 1.00 | +0.048 / -0.024 / +0.026 |
+
+OLS tests: size at β2 = 0 / power at 0.05 / 0.20 / 0.25. For the difference test, β2 = 0.25 is its size (equal effects), and β2 = 0 and 0.05 are its power (differences -0.25 and -0.20):
+
+| cell | (g) max\|t\| HC3 | (g) max\|t\| classical | (g) max\|t\| HAC | C_blog = 0, HC3 | C_blog - C_gov = 0, HC3 |
+|---|---|---|---|---|---|
+| q = p, m = 1 | 0.06 / 0.13 / 0.68 / 0.86 | 0.06 / 0.14 / 0.73 / 0.88 | 0.09 / 0.17 / 0.74 / 0.89 | 0.05 / 0.06 / 0.33 / 0.41 | 0.11 / 0.07 / 0.05 / **0.04** |
+| q = p, m = 4 | 0.05 / 0.08 / 0.35 / 0.49 | 0.06 / 0.10 / 0.41 / 0.56 | 0.09 / 0.13 / 0.43 / 0.59 | 0.05 / 0.08 / 0.18 / 0.24 | 0.06 / 0.05 / 0.05 / 0.06 |
+| q = p, m = 16 | 0.04 / 0.05 / 0.09 / 0.10 | 0.06 / 0.07 / 0.11 / 0.12 | 0.06 / 0.08 / 0.11 / 0.14 | 0.07 / 0.06 / 0.10 / 0.10 | 0.05 / 0.05 / 0.06 / 0.06 |
+| q = 0.7p, m = 1 | 0.08 / 0.10 / 0.52 / 0.68 | 0.08 / 0.13 / 0.60 / 0.73 | 0.11 / 0.15 / 0.60 / 0.74 | 0.04 / 0.07 / 0.25 / 0.33 | 0.07 / 0.06 / 0.05 / 0.05 |
+
+Reading:
+
+- **The ratio is biased towards "bloggers matter more", as recorded above.** With true ratio 0.80 OLS gives 1.05; with equal effects it gives 1.23. On the standardized scale the bias is smaller (0.80 against 0.70; 0.94 against 0.88), because standardizing removes the layer-specific dilution scale but not the noise.
+- **SIMEX with the estimated within-day variance is the only correction that stays usable.** It moves the ratio most of the way back (0.88 against 0.80; 1.08 against 1.00) at an SD 1.3 times that of OLS at m = 1. At m = 4 and below its IQR spans zero. It corrects noise, not dilution.
+- **The method-of-moments correction is not usable at these reliabilities.** Even at m = 1 its moment matrix is not positive definite in 11 % of replications (64 % with q = 0.7p), with an SD of C_gov six times that of OLS. From m = 4 on it is undefined in 93-100 % of replications. With 21 lagged regressors, subtracting Σ_uu leaves too little signal.
+- **The test of equal effects has almost no power at T = 274.** It rejects a difference of 0.25 in only 0.11 of replications at m = 1. That is why the OLS bias towards bloggers produces few false rejections (0.04): the bias of the point estimate (+0.04) is real, but the cumulative 7-day sums are too imprecise to detect it or the true differences. The blogger test on C_blog also has modest power (0.33 at β2 = 0.20, m = 1), well below (g) max|t| (0.68).
+- **HC3 again holds the size closest to nominal** under the derived noise: max|t| 0.04-0.08, the C_blog test 0.04-0.07; HAC 0.06-0.11.
+- **Dilution is a second, separate distortion.** Raw-unit coefficients are scaled by roughly a_mass / a_layer, which here is 0.72 for government and 0.68 for bloggers. Noise corrections do not remove it. It depends on the off-topic assumption μ_off = 0 and on the calibration of p. A specification that compares layers on the raw scale needs either standardized coefficients or a dilution correction (for example, rescaling each daily series by its estimated a_t). Neither was measured.
+
+**Pending: tests after correction (bootstrap).** This needs the moving-block bootstrap of rows. The block length is the Politis-White rule with the circular-block constant D_CB = (4/3)ĝ(0)², the maximum over the three observed series. B = 199 resamples, with r̂ and V̂ re-estimated in every resample; tests use 95 % percentile intervals. The run takes about 1.3 s per replication, about 2.7 hours for the grid, so it is left for the author:
+
+```
+venv\Scripts\python tests\_correction_mc.py --boot
+```
+
+It writes `logs/estimation_mc/correction_boot.json`.
+
+**References** (bibliographic data verified on 2026-10-13; content notes as stated):
+
+| reference | verified | used for |
+|---|---|---|
+| W. A. Fuller, *Measurement Error Models*, Wiley, 1987 (ISBN 0-471-86187-1) | catalogue record; content not read | method-of-moments correction with known error variance |
+| J. R. Cook and L. A. Stefanski, "Simulation-extrapolation estimation in parametric measurement error models," *JASA* 89, 1314-1328, 1994 | bibliographic; content not read | SIMEX |
+| H. R. Künsch, "The jackknife and the bootstrap for general stationary observations," *Ann. Statist.* 17(3), 1217-1241, 1989, doi 10.1214/aos/1176347265 | Project Euclid record; abstract | moving-block bootstrap |
+| D. N. Politis and H. White, "Automatic block-length selection for the dependent bootstrap," *Econometric Reviews* 23(1), 53-70, 2004, doi 10.1081/ETC-120028836 | RePEc record; content not read | block-length rule |
+| A. Patton, D. N. Politis and H. White, "Correction to 'Automatic block-length selection for the dependent bootstrap' by D. Politis and H. White," *Econometric Reviews* 28(4), 372-375, 2009, doi 10.1080/07474930802459016 | RePEc record and abstract; full text not retrieved (host unreachable); a search-index excerpt states the corrected stationary-bootstrap constant D_SB = 2g²(0) and an unchanged circular-block-bootstrap method | confirms that the circular-block constant used here is unaffected by the correction |
+| L. Kish, *Survey Sampling*, Wiley, 1965 | bibliographic; the formula n_eff = (Σw)²/Σw² is attributed to it by secondary sources | effective count |
+
+The implementation follows the `arch` package (`optimal_block_length`, which cites both Politis-White papers) for the constants. It follows Politis-White's definition for m̂: the K_N autocorrelations after lag m̂. It is checked against the analytic AR(1) block length (77.3 against 80.8 at φ = 0.6, n = 10⁵); the stationary-bootstrap constant would give -16 % and is caught. Applying the circular-block length to the moving-block bootstrap is not verified against the source.
+
+Expectations set before this run that were missed:
+
+- reliability against the true series at m = 1: government 0.61 and bloggers 0.87, slightly above the expected 0.4-0.6 and 0.7-0.85; split-half exceeded it by 0.01 for bloggers, against 0.05-0.15;
+- the OLS ratio at m = 16: 0.55, against 1.5-3 (both sums shrink towards 0 and the ratio becomes unstable);
+- EIV C_gov at m = 1: 0.143, against about 0.18; and EIV was unusable from m = 4, not only at m = 16;
+- the SIMEX ratio at m = 1: 0.88, against 0.9-1.1;
+- OLS false rejection of equal effects: 0.04-0.06, against 0.15-0.35 (m = 1) and 0.3-0.7 (m = 16), because the test has almost no power.
 
 **Test thresholds changed after the first run (2026-10-12).** Three statistical thresholds in `tests/test_sentiment_estimate.py` failed on the first run and were changed. In each case the independent recomputation and the code were correct; the threshold was the problem. All other thresholds were set before the first run and kept.
 

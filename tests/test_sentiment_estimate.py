@@ -899,6 +899,175 @@ def e13_noise_parts() -> None:
           f"noise_procedures: все оценки, {len(r['sw_f'])} F первого шага, строк {r['rows_kept']}")
 
 
+# Ряды из документов, коррекции затухания (E14; сетка - tests/_correction_mc.py)
+LAYER_ORDER = ("government", "blogger", "mass")            # строки массивов 3 x T
+SERIES_ORDER_LAYER = tuple(LAYER_SERIES[lay] for lay in LAYER_ORDER)   # S_gov, S_blog, S_mass
+SIMEX_LAMBDAS = (0.5, 1.0, 1.5, 2.0)
+
+
+def doc_series(day: np.ndarray, layer: np.ndarray, p: np.ndarray, q: np.ndarray, signal: np.ndarray,
+               mu: np.ndarray, sigma: np.ndarray, rng, m: float = 1.0, mu_off: float = 0.0) -> dict:
+    T = signal.shape[1]
+    n = len(p)
+    on = rng.random(n) < q
+    S = np.where(on, mu[layer] + signal[layer, day], mu_off) + np.sqrt(m) * sigma[layer] * rng.standard_normal(n)
+    key = layer * T + day
+    size = 3 * T
+    sp = np.bincount(key, p, size)
+    R = np.bincount(key, p * S, size) / sp
+    res = S - R[key]
+    cnt = np.bincount(key, minlength=size)
+    V = cnt / (cnt - 1) * np.bincount(key, p * p * res * res, size) / sp ** 2
+    kh = key * 2 + (rng.random(n) < 0.5)
+    sph = np.bincount(kh, p, 2 * size)
+    AB = np.bincount(kh, p * S, 2 * size) / np.where(sph > 0, sph, np.nan)
+    a = np.bincount(key, p * q, size) / sp
+    shape = (3, T)
+    return {"R": R.reshape(shape), "A": AB[0::2].reshape(shape), "B": AB[1::2].reshape(shape),
+            "V": V.reshape(shape), "a": a.reshape(shape), "true": mu[:, None] + signal}
+
+
+def as_series(arr: np.ndarray) -> dict:
+    """Массив 3 x T -> словарь S_gov, S_blog, S_mass."""
+    return {LAYER_SERIES[lay]: arr[i] for i, lay in enumerate(LAYER_ORDER)}
+
+
+def split_half_reliability(A: np.ndarray, B: np.ndarray) -> float:
+    """Надёжность ряда по половинам: r = corr(A, B) по дням, поправка Спирмена-Брауна 2r/(1+r)."""
+    ok = np.isfinite(A) & np.isfinite(B)
+    r = float(np.corrcoef(A[ok], B[ok])[0, 1])
+    return 2 * r / (1 + r)
+
+
+def eiv_mom(y: np.ndarray, X: np.ndarray, sigma_uu: np.ndarray) -> np.ndarray:
+    """
+    Метод моментов с известной дисперсией ошибок регрессоров (Fuller 1987): β = (Mxx - Σuu)⁻¹ Mxy по
+    центрированным моментам; X - с константой в столбце 0, sigma_uu - дисперсии ошибок остальных столбцов.
+    """
+    Xc = X[:, 1:] - X[:, 1:].mean(axis=0)
+    yc = y - y.mean()
+    n = len(y)
+    b = np.linalg.solve(Xc.T @ Xc / n - np.diag(sigma_uu), Xc.T @ yc / n)
+    return np.concatenate([[y.mean() - X[:, 1:].mean(axis=0) @ b], b])
+
+
+def simex(y: np.ndarray, X: np.ndarray, Vx: np.ndarray, rng, B: int = 20,
+          lambdas: tuple = SIMEX_LAMBDAS) -> np.ndarray:
+    lam = [0.0, *lambdas]
+    est = [np.linalg.lstsq(X, y, rcond=None)[0]]
+    sd = np.sqrt(Vx)
+    for lm in lambdas:
+        acc = np.zeros(X.shape[1])
+        for _ in range(B):
+            Xn = X.copy()
+            Xn[:, 1:] += np.sqrt(lm) * sd * rng.standard_normal(sd.shape)
+            acc += np.linalg.lstsq(Xn, y, rcond=None)[0]
+        est.append(acc / B)
+    coef = np.polyfit(np.array(lam), np.array(est), 2)        # 3 x k: a*λ² + b*λ + c
+    return coef[0] - coef[1] + coef[2]
+
+
+def pw_block_length(x: np.ndarray) -> float:
+    n = len(x)
+    e = x - x.mean()
+    b_max = np.ceil(min(3 * np.sqrt(n), n / 3))
+    kn = max(5, int(np.log10(n)))
+    m_max = int(np.ceil(np.sqrt(n))) + kn
+    cv = 2 * np.sqrt(np.log10(n) / n)
+    acv = np.zeros(m_max + 1)
+    opt = None
+    small = np.zeros(m_max + 1, dtype=bool)
+    for i in range(m_max + 1):
+        acv[i] = e[i:] @ e[:n - i] / n
+        small[i] = abs(acv[i] / acv[0]) < cv
+        if i >= kn and opt is None and small[i - kn + 1:i + 1].all():
+            opt = i - kn
+    M = min(2 * max(opt, 1), m_max) if opt is not None else m_max
+    k = np.arange(1, M + 1)
+    lam = np.where(k / M <= 0.5, 1.0, 2 * (1 - k / M))
+    G = 2 * np.sum(lam * k * acv[1:M + 1])
+    g0 = acv[0] + 2 * np.sum(lam * acv[1:M + 1])
+    b = (2 * G ** 2 / (4 / 3 * g0 ** 2)) ** (1 / 3) * n ** (1 / 3)
+    return float(min(b, b_max))
+
+
+def mbb_index(n: int, b: int, rng) -> np.ndarray:
+    """Индексы бутстрэпа подвижных блоков (Künsch 1989): блоки длины b подряд, старты равновероятны в 0..n-b."""
+    starts = rng.integers(0, n - b + 1, size=-(-n // b))
+    return (starts[:, None] + np.arange(b)[None, :]).ravel()[:n]
+
+
+def e14_correction_parts() -> None:
+    print("\n[E14] Ряды из документов и коррекции затухания: расчёты теста; сетка — tests/_correction_mc.py")
+    rng = np.random.default_rng(11)
+    T = 30
+    n = 6000
+    day = rng.integers(0, T, n)
+    layer = rng.integers(0, 3, n)
+    p = rng.uniform(0.01, 1.0, n)
+    mu, sigma = np.array([0.4, -0.1, -0.6]), np.array([0.5, 0.3, 0.6])
+    signal = rng.normal(0, 0.2, (3, T))
+    r = doc_series(day, layer, p, p, signal, mu, sigma, np.random.default_rng(1))
+    df = pd.DataFrame({"day": day, "layer": layer, "p": p})
+    rng2 = np.random.default_rng(1)
+    on = rng2.random(n) < p
+    S = np.where(on, mu[layer] + signal[layer, day], 0.0) + sigma[layer] * rng2.standard_normal(n)
+    df["pS"] = df["p"] * S
+    ref = df.groupby(["layer", "day"])[["pS", "p"]].sum()
+    check(np.allclose(r["R"][ref.index.get_level_values(0), ref.index.get_level_values(1)], (ref["pS"] / ref["p"]).to_numpy()),
+          "R = взвешенное p среднее pandas по слою и дню")
+    both = np.isfinite(r["A"]) & np.isfinite(r["B"])
+    lo, hi = np.minimum(r["A"], r["B"]), np.maximum(r["A"], r["B"])
+    check(both.mean() > 0.9 and np.all((lo[both] - 1e-12 <= r["R"][both]) & (r["R"][both] <= hi[both] + 1e-12))
+          and np.mean(r["A"][both] != r["B"][both]) > 0.99,
+          "половины A и B — разные части дня; R (их взвешенное среднее) лежит между ними")
+    sel = (layer == 2) & (day == 5)
+    ps, ss = p[sel], S[sel]
+    Rd = ps @ ss / ps.sum()
+    Vd = len(ps) / (len(ps) - 1) * np.sum(ps ** 2 * (ss - Rd) ** 2) / ps.sum() ** 2
+    check(abs(r["V"][2, 5] / Vd - 1) < 1e-10, "V по разбросу внутри дня = формула, посчитанная отдельно")
+    sims = np.array([doc_series(day, layer, p, p, signal, mu, sigma, np.random.default_rng(100 + i))["R"][2, 5]
+                     for i in range(2000)])
+    q_ = p[sel]
+    v_i = q_ * sigma[2] ** 2 + (1 - q_) * sigma[2] ** 2 + q_ * (1 - q_) * (mu[2] + signal[2, 5]) ** 2
+    v_derived = np.sum(ps ** 2 * v_i) / ps.sum() ** 2
+    a_ = np.sum(ps * q_) / ps.sum()
+    check(abs(sims.var() / v_derived - 1) < 0.08, f"Var(R) по симуляции / выведенная формула = {sims.var() / v_derived:.3f} ≈ 1")
+    check(abs(sims.mean() - a_ * (mu[2] + signal[2, 5])) < 4 * sims.std() / np.sqrt(len(sims)),
+          f"E[R] = a·μ_on + (1−a)·0: {sims.mean():.4f} против {a_ * (mu[2] + signal[2, 5]):.4f} (разбавление a = {a_:.2f})")
+    Ts = 20000
+    xi = rng.normal(0, 1, Ts)
+    Ahalf, Bhalf = xi + rng.normal(0, 1, Ts), xi + rng.normal(0, 1, Ts)
+    check(abs(split_half_reliability(Ahalf, Bhalf) - 2 / 3) < 0.02,
+          f"split-half: SB(r) = {split_half_reliability(Ahalf, Bhalf):.3f} ≈ надёжность полного ряда 2/3")
+    x = xi + rng.normal(0, 1, Ts)
+    yv = 1 + 0.5 * xi + rng.normal(0, 0.5, Ts)
+    X1 = np.column_stack([np.ones(Ts), x])
+    be = eiv_mom(yv, X1, np.array([1.0]))
+    xc, yc = x - x.mean(), yv - yv.mean()
+    fuller = (xc @ yc / Ts) / (xc @ xc / Ts - 1.0)
+    check(abs(be[1] - fuller) < 1e-12 and abs(be[1] - 0.5) < 0.03, f"EIV: β = s_xy/(s_xx − σ²_u) = {be[1]:.3f} (истина 0.5)")
+    bs = simex(yv, X1, np.full((Ts, 1), 1.0), np.random.default_rng(2), B=5)
+    b0 = np.linalg.lstsq(X1, yv, rcond=None)[0][1]
+    check(b0 < bs[1] < 0.5 + 0.02 and abs(bs[1] - 0.5) < abs(b0 - 0.5),
+          f"SIMEX: МНК {b0:.3f} → SIMEX {bs[1]:.3f}, ближе к 0.5")
+    phi, Nn = 0.6, 100000
+    eps = rng.standard_normal(Nn)
+    ar = np.empty(Nn)
+    ar[0] = eps[0]
+    for t in range(1, Nn):
+        ar[t] = phi * ar[t - 1] + eps[t]
+    b_theory = (1.5 * (2 * phi / (1 - phi ** 2)) ** 2) ** (1 / 3) * Nn ** (1 / 3)
+    b_hat = pw_block_length(ar)
+    # Допуск 10 %: константа стационарного бутстрэпа (2ĝ(0)² вместо 4/3) дала бы -16 %.
+    check(abs(b_hat / b_theory - 1) < 0.10, f"Politis–White: AR(1) φ = 0.6, n = 1e5: {b_hat:.1f} ≈ теория {b_theory:.1f}")
+    check(pw_block_length(rng.standard_normal(10000)) < 3, "Politis–White: белый шум → блок < 3")
+    idx = mbb_index(100, 7, np.random.default_rng(3))
+    blocks = idx[:98].reshape(14, 7)
+    check(len(idx) == 100 and (np.diff(blocks, axis=1) == 1).all() and idx.min() >= 0 and idx.max() <= 99,
+          "MBB: длина n, блоки по 7 подряд, индексы в пределах")
+
+
 def e7_ljung_box() -> None:
     print(f"\n[E7] Ljung–Box, {R_SEL} повторений")
     se = _se()
@@ -1069,6 +1238,7 @@ def main(out_dir: Path | None = None) -> None:
             e11_procedures()
             e12_procedure_parts()
             e13_noise_parts()
+            e14_correction_parts()
             d1_degenerate()
             (OUT_DIR / "monte_carlo.json").write_text(json.dumps(MC, ensure_ascii=False, indent=1), encoding="utf-8")
         print("\n" + "=" * 78)
