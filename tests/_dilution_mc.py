@@ -51,8 +51,11 @@ def replicate(inp: dict, rho: float, cal: float, beta: float, s: int) -> dict:
                            np.random.default_rng([s, 2]))
     Z = np.random.default_rng(s).standard_normal((5000, K))
     out = {}
-    for v in ("true", "plain", "deconv", "thr"):
+    for v in ("true", "plain", "deconv"):
         out[v] = t.blog_test_c7(t.as_series(ds[v]), Z)
+    # Порог: пустые дни перенесены только в регрессорах; строки с пустой S_mass (зависимой) выпадают.
+    out["thr"] = t.blog_test_c7(t.as_series(ds["thr"]), Z, y_raw=ds["thr_y"])
+    out["thr_empty"] = ds["thr_empty"].tolist()
     for v, src in (("ctrl", "off"), ("ctrl_s", "off_s")):
         ctrl = {f"O_{c}": ds[src][i] for i, c in enumerate(("gov", "blog", "mass"))}
         out[v] = t.blog_test_c7(t.as_series(ds["plain"]), Z, controls=ctrl)
@@ -78,7 +81,9 @@ def summarize(reps: list[dict], beta: float) -> dict:
     diag = {"ab_gap_min": np.min([rp["ab_gap_min"] for rp in reps], axis=0).round(3).tolist(),
             "ab_gap_q05": np.median([rp["ab_gap_q05"] for rp in reps], axis=0).round(3).tolist(),
             "a_true_mean": np.mean([rp["a_true_mean"] for rp in reps], axis=0).round(3).tolist(),
-            "mass_days_sample_below_pool": int(np.median([rp["mass_offs_lt_pool"] for rp in reps]))}
+            "mass_days_sample_below_pool": int(np.median([rp["mass_offs_lt_pool"] for rp in reps])),
+            "thr_empty_days_gov_blog_mass": reps[0]["thr_empty"],
+            "thr_rows_used": int(np.median([rp["thr"]["n_rows"] for rp in reps]))}
     return {"variants": res, "diagnostics": diag}
 
 

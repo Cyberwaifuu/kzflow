@@ -1199,8 +1199,12 @@ def doc_series_mood(day: np.ndarray, layer: np.ndarray, p: np.ndarray, q: np.nda
     chosen[idx0[order][rank < n_sample]] = True
     off_s = wmean(ones, chosen)
     shape = (3, T)
-    thr = np.vstack([_carry(r) for r in thr.reshape(shape)])
+    thr_raw = thr.reshape(shape)
+    # Перенос пустых дней - только для регрессоров; зависимая S_mass остаётся пустой (строка выпадает),
+    # иначе перенос завысил бы коэффициент собственного лага.
+    thr = np.vstack([_carry(r) for r in thr_raw])
     return {"plain": R_p.reshape(shape), "deconv": deconv.reshape(shape), "thr": thr,
+            "thr_y": thr_raw[LAYER_ORDER.index("mass")].copy(), "thr_empty": np.isnan(thr_raw).sum(axis=1),
             "off": off.reshape(shape), "off_s": off_s.reshape(shape),
             "a_true": (np.bincount(key, p * q, size) / sp).reshape(shape), "ab_gap": (a_hat - b_hat).reshape(shape),
             "n_off": np.bincount(key, (p < p_off).astype(float), size).reshape(shape),
@@ -1208,16 +1212,19 @@ def doc_series_mood(day: np.ndarray, layer: np.ndarray, p: np.ndarray, q: np.nda
             "true": mu[:, None] + signal}
 
 
-def blog_test_c7(series: dict, Z: np.ndarray, controls: dict | None = None, K: int = LAG_RANGE) -> dict:
+def blog_test_c7(series: dict, Z: np.ndarray, controls: dict | None = None, K: int = LAG_RANGE,
+                 y_raw: np.ndarray | None = None) -> dict:
     """
     Модель (g) на рядах series (+ лаги 1..K рядов-контролей); HC3: (g) max|t| по лагам S_blog с критическим
-    значением по данным; C7 S_gov и S_blog, z-тест C7_blog = 0 и C7_blog - C7_gov = 0.
+    значением по данным; C7 S_gov и S_blog, z-тест C7_blog = 0 и C7_blog - C7_gov = 0. y_raw - зависимая
     """
     X, names = lagged(series, K)
     if controls:
         Xc, nc = lagged(controls, K, tuple(controls))
         X, names = np.hstack([X, Xc[:, 1:]]), names + nc[1:]
-    y = series["S_mass"][K:]
+    y = series["S_mass"][K:] if y_raw is None else y_raw[K:]
+    keep = np.isfinite(y)
+    X, y = X[keep], y[keep]
     b, *_ = np.linalg.lstsq(X, y, rcond=None)
     V = cov_ols(X, y - X @ b, "HC3")
     ib = [names.index(f"S_blog_L{k}") for k in range(1, K + 1)]
@@ -1228,6 +1235,7 @@ def blog_test_c7(series: dict, Z: np.ndarray, controls: dict | None = None, K: i
     vb[ib], vg[ig] = 1, 1
     d = vb - vg
     return {"gmax": bool(np.abs(t).max() > maxt_cv(Vb, Z)), "C7_gov": float(vg @ b), "C7_blog": float(vb @ b),
+            "n_rows": int(len(y)),
             "z_blog": bool(abs(vb @ b) / np.sqrt(vb @ V @ vb) > 1.959964),
             "z_diff": bool(abs(d @ b) / np.sqrt(d @ V @ d) > 1.959964)}
 
@@ -1317,6 +1325,14 @@ def e16_dilution_parts() -> None:
           f"выборочный контроль: min({N_SAMPLE}, N) документов слой-дня")
     th = np.array([np.nan, 1.0, np.nan, np.nan, 2.0, np.nan])
     check(np.array_equal(_carry(th), np.array([1.0, 1.0, 1.0, 1.0, 2.0, 2.0])), "перенос пустых дней порогового ряда")
+    p_e = p.copy()
+    p_e[(layer == 2) & (day == 20)] = np.minimum(p_e[(layer == 2) & (day == 20)], TAU_THR - 0.01)
+    re = doc_series_mood(day, layer, p_e, p_e, signal, mu, sigma, mood, np.random.default_rng(4))
+    Kk = LAG_RANGE
+    fit_e = blog_test_c7(as_series(re["thr"]), np.random.default_rng(9).standard_normal((2000, Kk)), y_raw=re["thr_y"])
+    check(np.isnan(re["thr_y"][20]) and re["thr"][2, 20] == re["thr"][2, 19] and re["thr_empty"][2] == 1
+          and fit_e["n_rows"] == T - Kk - 1,
+          f"порог: пустой день S_mass — регрессор перенесён, строка зависимой выпала ({fit_e['n_rows']} из {T - Kk})")
     sims = np.array([doc_series_mood(day, layer, p, p, signal, mu, sigma, mood, np.random.default_rng(100 + i))
                      ["deconv"][:, 7] for i in range(1500)])
     target = mu + signal[:, 7]

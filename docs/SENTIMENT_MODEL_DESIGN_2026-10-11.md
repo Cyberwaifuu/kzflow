@@ -586,7 +586,7 @@ The block length is the maximum of the rule over the three observed series. B = 
 | W. A. Fuller, *Measurement Error Models*, Wiley, 1987 (ISBN 0-471-86187-1) | catalogue record; content not read | method-of-moments correction with known error variance |
 | J. R. Cook and L. A. Stefanski, "Simulation-extrapolation estimation in parametric measurement error models," *JASA* 89, 1314-1328, 1994 | bibliographic; content not read | SIMEX |
 | H. R. Künsch, "The jackknife and the bootstrap for general stationary observations," *Ann. Statist.* 17(3), 1217-1241, 1989, doi 10.1214/aos/1176347265 | Project Euclid record; abstract | block bootstrap for dependent data (background) |
-| D. N. Politis and J. P. Romano, "A circular block-resampling procedure for stationary data," in R. LePage and L. Billard (eds.), *Exploring the Limits of Bootstrap*, New York: Wiley, 1992 | secondary sources only; pages not verified; content not read | circular block bootstrap (used since 2026-10-13) |
+| D. N. Politis and J. P. Romano (1992), in *Exploring the Limits of Bootstrap*, R. LePage and L. Billard, Eds., Wiley | attributed by C. F. Baum and J. Otero, "Bootstrapping time-dependent stationary processes," 2026 Stata Conference, Stata Users Group (RePEc boc:usug26:25). **Chapter title and pages are not verified from a primary source** and are not filled in; the flag stays until a publisher or library record is found | circular block bootstrap (used since 2026-10-13) |
 | D. N. Politis and H. White, "Automatic block-length selection for the dependent bootstrap," *Econometric Reviews* 23(1), 53-70, 2004, doi 10.1081/ETC-120028836 | RePEc record; content not read | block-length rule |
 | A. Patton, D. N. Politis and H. White, "Correction to 'Automatic block-length selection for the dependent bootstrap' by D. Politis and H. White," *Econometric Reviews* 28(4), 372-375, 2009, doi 10.1080/07474930802459016 | RePEc record and abstract; full text not retrieved (host unreachable); a search-index excerpt states the corrected stationary-bootstrap constant D_SB = 2g²(0) and an unchanged circular-block-bootstrap method | confirms that the circular-block constant used here is unaffected by the correction |
 | L. Kish, *Survey Sampling*. New York: Wiley, 1965 | cited by the book (2026-10-13); page of the effective-count formula not verified | effective count (Σw)²/Σw² |
@@ -640,7 +640,7 @@ The p-weighted daily mean mixes on- and off-topic sentiment. Off-topic sentiment
 - **Series compared:**
   - (a) plain p-weighted;
   - (b) deconvolution of the on-topic mean from the p- and (1 - p)-weighted means under calibrated p: ((1 - b)*R_p - (1 - a)*R_{1-p}) / (a - b), where a = Σp²/Σp and b = Σp(1 - p)/Σ(1 - p). The gap a - b is reported, because the estimator is unstable when it is small;
-  - (c) a high-precision hard threshold, p >= 0.7. Its expected precision is 0.83-0.86 under calibration; it has 4 (government) and 1 (mass) empty days, carried forward;
+  - (c) a high-precision hard threshold, p >= 0.7. Its expected precision is 0.83-0.86 under calibration. Empty layer-days at τ = 0.7 on the real v0 weights: government 4, bloggers 0, mass 1. **Empty days are carried forward in the regressors only.** The row whose dependent S_mass is empty is dropped (266 of 267 rows), because carrying the dependent series forward would inflate its own-lag coefficient. The version committed in be80e1d still carried S_mass; this was corrected before the overnight run, and E16 guards it;
   - (d) the plain series plus an off-topic control: the daily mean score of documents with p < 0.05 per layer, at lags 1..7;
   - (d′) the same control from a daily random sample of min(50, N) off-topic documents per layer-day;
   - an oracle on the true on-topic series as reference.
@@ -658,11 +658,14 @@ Expectations, set before the run (size of the blogger test / power at β2 = 0.20
 | (d) off-topic control | 0.05-0.08; power 0.05-0.15 below plain | same | same |
 | (d′) sampled control | within ±0.03 of (d) | same | same |
 
-The gap a - b should be at least 0.2 on every day (median 5th percentile 0.3-0.5).
+The gap a - b should be at least 0.2 on every day (median 5th percentile 0.3-0.5). *Missed before the run:* a and b depend only on p, so the gap is already known. Its minimum is 0.17 / 0.20 / 0.18 (gov / blog / mass) and its 5th percentile 0.26 / 0.31 / 0.25, both below the expectation.
 
 The sampled control differs from the full one only for mass: the government and blogger pools have fewer than 50 documents on 239 and 206 of 274 days, against 0 days for mass.
 
 **For the specification (record, no action now; author, 2026-10-13):**
+
+- **The hard-threshold value τ = 0.7 for series (c) was chosen after looking at the daily counts.** That is acceptable for the simulation. The specification must pre-register the threshold and a sensitivity range before any real results.
+- **A threshold series carries empty days forward only in the regressors, never in S_mass.** This was confirmed after a correction before the overnight run (see (c) above).
 
 - **(b) and (d) need sentiment scores for low-p (off-topic) documents.** That conflicts with a sentiment-scoring floor on p_on_topic (§8).
 - **For (d), a sample may be enough.** A daily random sample of clearly off-topic documents per layer (50 per layer-day, or all where fewer exist, with known inclusion probability) may suffice instead of scoring the whole corpus. The overnight grid reports whether the sampled control performs like the full one.
