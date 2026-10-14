@@ -577,7 +577,7 @@ Reading:
 
 **Pending: tests after correction (bootstrap).** This needs a block bootstrap of rows. **Since 2026-10-13 it is the circular block bootstrap** (Politis and Romano 1992), decision, replacing the moving-block bootstrap before the run. The Politis-White rule with the circular-block constant D_CB = (4/3)ĝ(0)² applies to it directly, and the Patton-Politis-White (2009) correction does not change that constant.
 
-The block length is the maximum of the rule over the three observed series. B = 199 resamples, with r̂ and V̂ re-estimated in every resample; tests use 95 % percentile intervals. E14 guards the constant (the stationary-bootstrap constant is caught) and the circular indexing (blocks wrap around the end of the series). The run (~ 2.7 h) is part of the overnight command below and writes `logs/estimation_mc/correction_boot.json`.
+The block length is the maximum of the rule over the three observed series. B = 199 resamples, with r̂ and V̂ re-estimated in every resample; tests use 95 % percentile intervals. E14 guards the constant (the stationary-bootstrap constant is caught) and the circular indexing (blocks wrap around the end of the series). The run (~ 2.7 h) is part of the overnight command below and writes `logs/estimation_mc/correction_boot.json`. *Done 2026-10-14: results under "Overnight run: results (2026-10-14)" below.*
 
 **References** (bibliographic data verified on 2026-10-13; content notes as stated):
 
@@ -692,6 +692,184 @@ The sampled control differs from the full one only for mass: the government and 
 | **total** | | **~ 7.0 h**, within the 8-hour night with about one hour of margin |
 
 No replication count was reduced.
+
+**Overnight run: results (2026-10-14)**
+
+The transcript `logs/run_overnight_2026-10-13.txt` ends with ALL DONE; only the three summaries were read. Each records run identity HEAD 53725ff (the carry-forward fix) with a clean tree: `git_dirty` false, no dirty or untracked paths. Durations: dilution 259 s, correction bootstrap 9,228 s, estimands bootstrap 14,773 s (6.8 h against the 7.0 h estimated). 300 replications per cell.
+
+Monte Carlo standard errors (MCSE): for a rejection rate at R = 300, √(p(1 - p)/300) is 0.013 at 0.05, 0.023 at 0.80 and 0.029 at 0.50; for a median, about 1.25*SD/√300 = 0.072*SD. Every cell of every grid uses seeds 8000-8299, so cells are paired (common random numbers). They cannot be pooled as independent replications. Differences between cells are more precise than the per-cell MCSE, by an amount the summaries cannot give: they store no per-replication results.
+
+*Dilution and mood* (m = 1, HC3, (g) max|t| blogger test; size at β2 = 0 / power at β2 = 0.20; MCSE 0.010-0.015 for sizes, 0.021-0.029 for power):
+
+| series | ρ 0.5, calibrated | ρ 0.5, v0 | ρ 0.8, calibrated | ρ 0.8, v0 |
+|---|---|---|---|---|
+| oracle (on-topic series without noise) | 0.033 / 0.813 | 0.033 / 0.813 | 0.033 / 0.813 | 0.033 / 0.813 |
+| (a) plain | 0.223 / 0.610 | 0.210 / 0.543 | 0.337 / 0.783 | 0.370 / 0.767 |
+| (b) deconvolution | 0.070 / 0.620 | 0.070 / 0.600 | 0.070 / 0.617 | 0.067 / 0.593 |
+| (c) threshold p >= 0.7 | 0.073 / 0.420 | 0.070 / 0.423 | 0.073 / 0.420 | 0.067 / 0.430 |
+| (d) off-topic control | 0.060 / 0.233 | 0.047 / 0.163 | 0.070 / 0.337 | 0.060 / 0.263 |
+| (d′) sampled control | 0.050 / 0.260 | 0.043 / 0.203 | 0.060 / 0.357 | 0.057 / 0.323 |
+
+Bias of the comparison C7_blog - C7_gov: median minus truth; positive means towards bloggers. The truth is -0.25 at β2 = 0 and -0.05 at β2 = 0.20; MCSE 0.013-0.021.
+
+| series | β2 = 0: ρ 0.5 cal / v0; ρ 0.8 cal / v0 | β2 = 0.20, same order |
+|---|---|---|
+| oracle | -0.002 in all four | +0.001 in all four |
+| (a) plain | +0.279 / +0.294; +0.328 / +0.345 | +0.138 / +0.154; +0.169 / +0.184 |
+| (b) deconvolution | +0.099 / +0.131; +0.099 / +0.138 | +0.057 / +0.076; +0.056 / +0.078 |
+| (c) threshold | +0.158 / +0.194; +0.175 / +0.228 | +0.076 / +0.101; +0.098 / +0.126 |
+| (d) control | +0.144 / +0.126; +0.148 / +0.148 | +0.043 / +0.040; +0.056 / +0.058 |
+| (d′) sampled control | +0.130 / +0.152; +0.154 / +0.171 | +0.044 / +0.047; +0.060 / +0.063 |
+
+Reading:
+
+- **The 0.07 of (b) and (c) is not distinguishable from 0.05.** 21 rejections in 300: the exact one-sided binomial p is 0.078, the Clopper-Pearson 95 % CI 0.044-0.105. The four cells are not four confirmations, because they share seeds; the oracle column is identical in all of them. Detecting 0.07 against 0.05 (one-sided 5 %, power 0.8) would need about 820 independent replications. On the same seeds the oracle series gives 0.033.
+- **(d′) has more power than (d) because it removes less mood, not because it is more precise.** From (d) to (d′) both C7 move towards the plain values: blogger +0.002 to +0.013, government -0.007 to -0.016. Their SDs are equal within 0.002, and the size does not rise (-0.003 to -0.010). The 50-document sample measures the mood with sampling error, so less of it is absorbed. In this process the remaining mood confounding pushes the blogger coefficient up (plain series at β2 = 0: C7_blog +0.11 to +0.16), in the direction of the simulated effect, and that shows as power. On real data its sign is unknown, so this advantage of (d′) is not one to rely on. The max|t| gain (+0.020 to +0.060) cannot be decomposed further: per-lag estimates and paired outcomes are not stored. The z-test of C7_blog moves less (0.000 to +0.020).
+- **(b) keeps its size under the v0 miscalibration, but its comparison is biased more.** The bias towards bloggers rises from +0.056/+0.057 to +0.076/+0.078 at β2 = 0.20, and from +0.099 to +0.131/+0.138 at β2 = 0. C7_gov is -22 % under v0 against -15 to -16 % calibrated; C7_blog is +8 to +11 % in both. The mechanism: with q ≠ p, (b) returns k*(μ + signal) + (1 - k)*mood, with k = [(1 - b)a′ - (1 - a)b′] / (a - b), where a′ = Σpq/Σp and b′ = Σ(1 - p)q/Σ(1 - p) are the true on-topic shares; k = 1 only if q = p. The signal is rescaled by a layer- and day-specific k, and mood leaks in with weight 1 - k, so the raw coefficients scale by about k_mass / k_layer. Calibrated (b) is not unbiased either (+0.06 to +0.10): its S_gov noise is amplified by 1/(a - b).
+- **The simulated mood is as large as the signal.** Its stationary SD is 0.25 (AR part 0.20; episodes cover 15 % of days), with lag-1 autocorrelation 0.61 (ρ = 0.5) and 0.79 (ρ = 0.8). The SDs of the on-topic signal are 0.25 (government), 0.22 (bloggers) and 0.16-0.18 (mass). In the plain series the mood enters with weight 1 - a (a ~ 0.57 / 0.60 / 0.41): about 0.11 / 0.10 / 0.15, against a signal of a*SD ~ 0.14 / 0.13 / 0.07. In S_mass the simulated mood is twice the signal. The grid is a strong-mood scenario, not a calibrated one.
+
+*Attenuation corrections with bootstrap tests* (q = p or 0.7p; split-half reliability of S_gov / S_blog). "Per replication" is the median over replications of C_blog / C_gov, as in the console lines; "of medians" is median C_blog / median C_gov. Difference bias: MCSE 0.010-0.025.
+
+| cell | reliability gov / blog | equal effects (true ratio 1, difference 0): per replication OLS / SIMEX | of medians OLS / SIMEX | difference bias OLS / SIMEX | true ratio 0.8 (difference -0.05): per replication | of medians | difference bias | OLS C_gov, lower quartile, equal effects |
+|---|---|---|---|---|---|---|---|---|
+| q = p, m = 1 | 0.66 / 0.88 | 1.23 / 1.08 | 1.35 / 1.16 | +0.042 / +0.030 | 1.05 / 0.88 | 1.12 / 0.98 | +0.063 / +0.047 | +0.094 |
+| q = 0.7p, m = 1 | 0.48 / 0.79 | 1.24 / 1.00 | 1.45 / 1.21 | +0.048 / +0.026 | 1.07 / 0.83 | 1.26 / 1.04 | +0.073 / +0.046 | +0.080 |
+| q = p, m = 4 | 0.35 / 0.67 | 1.28 / 0.94 | 1.49 / 1.28 | +0.056 / +0.046 | 1.08 / 0.75 | 1.30 / 1.12 | +0.088 / +0.066 | +0.059 |
+| q = 0.7p, m = 4 | 0.21 / 0.50 | 1.09 / 0.72 | 1.51 / 1.39 | +0.058 / +0.057 | 0.82 / 0.55 | 1.33 / 1.22 | +0.091 / +0.081 | +0.039 |
+| q = p, m = 16 | 0.12 / 0.34 | 0.61 / 0.42 | 1.52 / 1.54 | +0.045 / +0.062 | 0.55 / 0.28 | 1.39 / 1.39 | +0.084 / +0.092 | +0.015 |
+| q = 0.7p, m = 16 | 0.05 / 0.19 | 0.36 / 0.33 | 1.63 / 1.42 | +0.025 / +0.034 | 0.20 / 0.24 | 1.54 / 1.29 | +0.064 / +0.073 | -0.002 |
+
+Tests: circular-block-bootstrap percentile tests, OLS / SIMEX. The blogger test is C_blog = 0; the equality test is C_blog - C_gov = 0, whose size is at β2 = 0.25 and whose power is at β2 = 0 (difference -0.25) and 0.05 (-0.20). The last column, for reference, is the HC3 (g) max|t| power at β2 = 0.20.
+
+| cell | blogger: size | power, β2 = 0.20 | power, β2 = 0.25 | equality: size | power at -0.25 | power at -0.20 | (g) max\|t\| |
+|---|---|---|---|---|---|---|---|
+| q = p, m = 1 | 0.063 / 0.037 | 0.380 / 0.220 | 0.503 / 0.287 | 0.087 / 0.043 | 0.120 / 0.103 | 0.097 / 0.077 | 0.683 |
+| q = 0.7p, m = 1 | 0.080 / 0.033 | 0.317 / 0.167 | 0.403 / 0.213 | 0.073 / 0.050 | 0.120 / 0.083 | 0.080 / 0.063 | 0.520 |
+| q = p, m = 4 | 0.067 / 0.053 | 0.253 / 0.117 | 0.317 / 0.170 | 0.083 / 0.057 | 0.100 / 0.063 | 0.070 / 0.053 | 0.353 |
+| q = 0.7p, m = 4 | 0.077 / 0.053 | 0.153 / 0.083 | 0.203 / 0.110 | 0.073 / 0.047 | 0.077 / 0.053 | 0.067 / 0.060 | 0.167 |
+| q = p, m = 16 | 0.077 / 0.053 | 0.137 / 0.083 | 0.140 / 0.083 | 0.083 / 0.057 | 0.067 / 0.053 | 0.060 / 0.050 | 0.087 |
+| q = 0.7p, m = 16 | 0.080 / 0.043 | 0.093 / 0.060 | 0.110 / 0.063 | 0.073 / 0.057 | 0.067 / 0.053 | 0.070 / 0.050 | 0.053 |
+
+The EIV bootstrap tests reject in 0.000-0.007 of replications in every cell.
+
+Reading:
+
+- **The per-replication median ratio is not a usable measure of bias once C_gov approaches 0.** The apparent SIMEX over-correction at reliability 0.21 (0.72 and 0.55 against 1.0 and 0.8) and the apparent reversal of the OLS bias at m = 16 (0.61 and 0.36 against 1.0) appear only in that statistic. At m = 16 the lower quartile of C_gov is at 0, so about a quarter of the denominators are at or below 0. On the ratio of medians and on the difference both estimators stay biased towards bloggers in all 24 cells. This supports testing the difference, not the ratio.
+- **On the difference, SIMEX is less biased than OLS down to reliability 0.21, and more biased below.** At 0.21 SIMEX is ahead in all four β2 cells, but with equal effects only by 0.001 (+0.057 against +0.058). At 0.12 and 0.05 it is behind for β2 >= 0.20. C_gov alone is less attenuated under SIMEX in all 24 cells; C_blog is mixed (slightly further from the truth under SIMEX at m = 1 for β2 >= 0.20, closer at m >= 4).
+- **The leaked blogger effect at a true ratio of 0 does not vanish at higher noise.** C_blog under OLS is 0.029-0.051 in all six cells (MCSE 0.007-0.012). What falls is C_gov (0.128 -> 0.039), so the per-replication ratio collapses towards 0 once its denominator straddles 0. Two forces offset each other: a noisier S_gov loses more of its effect, and a noisier S_blog stands in for S_gov less well. SIMEX removes part of the leak at m = 1 (0.021 and 0.032) but not at higher noise (0.046-0.057).
+- **SIMEX holds the size of both bootstrap tests (0.033-0.057); the OLS bootstrap is slightly oversized** (blogger 0.063-0.080; equality 0.073-0.087, the latter from its bias towards bloggers). The equality test has power <= 0.12 everywhere, at most about twice its size. The C_blog test loses to (g) max|t| (OLS 0.38 against 0.68 at m = 1), because the true blogger effect sits on one lag.
+- **SIMEX costs precision.** Its SD is 1.2-1.8 times that of OLS, and its RMSE for the difference is larger than OLS in all 24 cells. Its case is bias and the size of the tests, not accuracy.
+
+*Estimands with bootstrap* (q = p; OLS: HC3 z-test; SIMEX: circular-block-bootstrap percentile test). Size is over the 8 equal-total cells; power is the equality test at a difference of -0.20. MDD80 = 2.80 x the median SE of the difference (HC3 for OLS, bootstrap SD for SIMEX); in brackets, 2.80 x the Monte Carlo SD. MCSE of the rates 0.010-0.029.
+
+| estimand | m | OLS size | OLS power | OLS MDD80 | SIMEX size | SIMEX power | SIMEX MDD80 | corr(Ĉ_gov, Ĉ_blog), OLS |
+|---|---|---|---|---|---|---|---|---|
+| C3 | 1 | 0.037-0.450 (different shapes 0.147-0.450) | 0.037-0.167 | 0.25-0.26 | 0.037-0.310 | 0.050-0.170 | 0.34-0.35 (0.29-0.30) | -0.10 to -0.15 |
+| C7 | 1 | 0.043-0.067 | 0.073-0.097 | 0.39-0.41 | 0.043-0.060 | 0.080-0.087 | 0.54-0.57 (0.49-0.52) | -0.39 to -0.48 |
+| LRM | 1 | 0.050-0.073 | 0.067-0.090 | 0.42-0.44 | 0.043-0.057 | 0.080-0.087 | 0.63-0.67 (0.55-0.58) | -0.43 to -0.54 |
+| Almon C7 | 1 | 0.047-0.073 | 0.083-0.117 | 0.38-0.40 | 0.053-0.063 | 0.090-0.103 | 0.55-0.58 (0.50-0.53) | -0.40 to -0.48 |
+| C3 | 4 | 0.043-0.280 (different shapes 0.060-0.280) | 0.037-0.070 | 0.29 | 0.040-0.210 | 0.047-0.070 | 0.45-0.46 (0.40-0.41) | -0.10 to -0.14 |
+| C7 | 4 | 0.033-0.067 | 0.050-0.070 | 0.44-0.46 | 0.047-0.063 | 0.060-0.073 | 0.71-0.74 (0.66-0.68) | -0.33 to -0.38 |
+| LRM | 4 | 0.030-0.077 | 0.047-0.077 | 0.45-0.46 | 0.047-0.063 | 0.060-0.070 | 0.88-0.95 (0.73-0.75) | -0.35 to -0.42 |
+| Almon C7 | 4 | 0.043-0.087 | 0.050-0.080 | 0.44-0.45 | 0.043-0.060 | 0.073-0.083 | 0.71-0.75 (0.67-0.69) | -0.33 to -0.37 |
+
+Reading:
+
+- **C3 is excluded.** It measures the effect over lags 1-3 only. When shapes differ at equal totals its difference is a true difference in C3, not in the total effect, so it rejects in 0.15-0.45 of replications at m = 1 and 0.06-0.28 at m = 4; for L5 its bias against the total is -100 %.
+- **C7, LRM and Almon C7 hold the size (0.030-0.087) but have no power for a difference of 0.20** (0.047-0.117, in several cells at the level of the size). HC3 is calibrated (MDD80 ~ 2.80 x MC SD); the SIMEX bootstrap SD exceeds the MC SD by 8-26 %, so the SIMEX tests are conservative.
+- **MDD80 is on the attenuated scale.** A true difference is shrunk first: in the L1/L1 cell (m = 1, OLS C7) a true -0.20 is estimated at -0.087, i.e. by a factor of 0.43. The true difference needed for 80 % power is therefore larger than MDD80. The OLS MDD80 grows only 1.06-1.14 times from m = 1 to m = 4, because attenuation shrinks the estimates and their SEs together.
+- **How the correlation of S_gov and S_blog drives the variance of the difference.** In the noise-free process the 7-day lag sums of S_gov and S_blog correlate at 0.52, because S_blog responds to S_gov at lag 2 (3-day sums 0.33, same day 0.17, S_gov(t-2) with S_blog(t) 0.49; 300 seeds). Positively correlated regressors make the coefficient estimates negatively correlated: corr(Ĉ_gov, Ĉ_blog) is -0.39 to -0.48 for C7 at m = 1. Noise lowers the regressor correlation, so it is -0.33 to -0.38 at m = 4, and -0.57 on the noise-free oracle series of the dilution grid. Since Var(Ĉ_blog - Ĉ_gov) = Var(Ĉ_gov) + Var(Ĉ_blog) - 2*corr*SD_gov*SD_blog, a negative correlation inflates the variance of the difference and deflates that of the sum. In the L1/L1 cell, Var(difference) is 1.44 times Var(Ĉ_gov) + Var(Ĉ_blog), and the SD of the difference is 0.142 against 0.089 for the sum. For two regressors with correlation r, the SD of the difference scales as 1/√(1 - r); at r ~ 0.45 it is about 1.35 times its value for uncorrelated regressors of the same variance.
+- **Approximate decomposition of the lost power** (normal approximation; L1/L1, m = 1, OLS C7, true difference -0.20, the measured SD held fixed): uncorrelated and not attenuated 0.48; correlated, not attenuated 0.29; correlated and attenuated (estimate -0.087) 0.094, against 0.097 observed. Without any measurement noise the limit remains: on the oracle series of the dilution grid the SD of the difference is 0.175, the power 0.34 at a difference of 0.25, and MDD80 ~ 0.49.
+
+Expectations set before the run that were missed:
+
+- Estimands, OLS at m = 1 unless stated:
+  - C7 blogger bias: -39 % for L1 and -18 % for L5, against -20 to -35 % (U -24 % and G -33 % within; government -48 to -49 %, within);
+  - C3: the extra bias over C7 is smaller than expected for G (-12 points against -19) and U (-29 against -57), because truncation and attenuation multiply rather than add; C3 power is 0.167 for L1 against 0.20-0.40, and 0.110 for G against 0.15-0.30;
+  - C7 power at -0.20: 0.077 for L5 and 0.073 for U, against 0.08-0.15;
+  - Almon C7: the SD of the difference is 1-3 % larger than for C7, against 20-40 % smaller; power 0.083 for L5 and 0.093 for U, against 0.10-0.25;
+  - SIMEX: government C7 bias -41 to -45 %, against -20 to -35 %; power above OLS for L5 (0.083 against 0.077) and U (0.087 against 0.073), against <= OLS (within the MCSE); the size of SIMEX C3 is 0.107-0.310 at different shapes, against 0.03-0.08;
+  - MDD80 at m = 4: 1.06-1.14 times the m = 1 values for OLS, against 1.3-1.6 (SIMEX 1.30-1.41, within).
+- Dilution:
+  - (a) plain size: 0.210-0.223 at ρ = 0.5 and 0.337-0.370 at ρ = 0.8, against 0.06-0.12 and 0.08-0.20; the v0 effect on its size is -0.013 at ρ = 0.5, against +0.02 to +0.05 (+0.033 at ρ = 0.8, within); its power at ρ = 0.5 is 0.54-0.61, against about 0.7;
+  - (b): the SD of C7 is 0.72-0.91 times that of plain, against 1.5-3 times. This is consistent with the mood in the plain series adding more coefficient variance than the 1/(a - b) amplification adds to (b);
+  - (d): power 0.38-0.50 below plain, against 0.05-0.15 below; size 0.047 in one cell, against 0.05-0.08;
+  - (d′): power 0.040 and 0.060 above (d) in the v0 cells, against within ±0.03.
+
+**What the simulations imply for the specification** (memo, 2026-10-14; options only, nothing chosen)
+
+*1. Series construction.* Measured at m = 1 under the strong simulated mood:
+
+| option | size / power of the blogger test | bias of the comparison towards bloggers | requires | open risk |
+|---|---|---|---|---|
+| (a) plain p-weighted | 0.21-0.37 / not interpretable | +0.14 to +0.35 | nothing beyond §8 | spurious lagged associations if real off-topic mood is common and persistent; nominal without mood (earlier grids) |
+| (b) deconvolution | 0.07 / 0.59-0.62 (oracle 0.81) | +0.06 to +0.10 calibrated; +0.08 to +0.14 under v0 | p calibrated in every p region; scores for all documents; a - b large on every day | noise ∝ 1/(a - b); miscalibration rescales the layers differently |
+| (c) threshold p >= τ | 0.07 / 0.42-0.43 | +0.08 to +0.23 | τ and a sensitivity range pre-registered; the carry-forward rule; no low-p scoring | discards documents; empty days |
+| (d), (d′) off-topic control | 0.04-0.07 / 0.16-0.36 | +0.04 to +0.17 | scores for low-p documents (all, or a sample of 50 per layer-day) | the model is not validated on off-topic text; (d′) absorbs less mood |
+
+To be measured on real data before choosing, from scores only, with no regression, and with the decision thresholds fixed before the numbers are computed:
+
+- **Mood strength.** O_layer,t = the mean score of documents with p < 0.05 per layer-day (or of the sample). Its between-day variance net of the within-day sampling variance, against the same quantity for the on-topic series (p >= 0.7).
+- **Commonality.** Cross-layer correlations of O, disattenuated by their split-half reliabilities, and the variance share of their first principal component.
+- **Persistence.** The autocorrelations of O and of its common component at lags 1-7 (only persistent mood creates spurious lagged associations), and runs beyond ±2 SD (episodes).
+- **a - b per layer-day under the final relevance classifier, and its calibration in the keyword-rejected region.** The v0 miscalibration caused (b)'s extra bias.
+
+Off-topic gold documents are coded Neutral by the codebook, so labels cannot measure the mood. O measures what the sentiment model does on off-topic text, which is exactly what enters the plain series.
+
+*2. Attenuation.*
+
+- **Option: SIMEX (within-day V̂) for C and for the difference, used only if split-half reliability reaches a pre-registered threshold.** The reliability is either the lower of S_gov and S_blog, or the lowest of the three series; in this grid S_mass is within 0.03 of S_gov, so the choice changes nothing here. Candidate threshold: **0.35**. At every grid point at or above 0.35, SIMEX was less biased than OLS for the difference, held the size of both bootstrap tests and moved the ratio of medians towards the truth. On the difference the crossing lies between 0.12 and 0.21, not between 0.21 and 0.35: that bracket came from the per-replication median ratio.
+- **Pre-registering 0.35 needs no finer grid.** A finer grid is needed only to use SIMEX below 0.35. It would be a point-estimate run (no bootstrap, about 20 s per cell) at m between 4 and 16 that stores paired per-replication estimates. Unpaired, the OLS-SIMEX gaps at 0.21 (0.001-0.040) are within about two MCSE.
+- **SIMEX corrects noise, not dilution, and only part of the noise.** Government C7 is -41 to -45 % under SIMEX against -48 to -49 % under OLS (estimand grid, m = 1).
+- **Below the threshold, options:** (i) OLS-HC3 as the primary estimate, labelled as attenuated, with the measured reliabilities and the direction of the bias, and SIMEX as a sensitivity analysis; (ii) the same, with the comparison reported only descriptively. In neither is there a confirmatory claim about the difference.
+- **Direction of the attenuation bias (record).** It points towards the layer with the higher reliability: bloggers in all 24 cells, because S_gov is the noisiest series. The reversal suggested at very high noise (per-replication ratio 0.61 and 0.36 at a true 1.0, m = 16) is an artifact of the ratio statistic: there the ratio of medians (1.52 and 1.63) and the difference (+0.045 and +0.025) still point towards bloggers. At very high noise the comparison is not reversed but uninformative, because both sums shrink towards 0. If on real data the government series were the more reliable one, the bias would point towards the government.
+
+*3. Primary question: government against bloggers.*
+
+- **The comparison cannot be a confirmatory test at T = 274.** For a difference of 0.20 the equality test has power 0.05-0.12 (C7, LRM, Almon C7; OLS and SIMEX). MDD80 is 0.38-0.46 for OLS and 0.54-0.95 for SIMEX, on the attenuated scale.
+- **Three causes, measured above:**
+  - the collinearity of S_gov and S_blog, which the two-step flow hypothesis itself implies (S_blog follows S_gov): corr(Ĉ_gov, Ĉ_blog) ~ -0.45;
+  - differential attenuation: the noisiest series, S_gov, loses the most, which shrinks a government advantage;
+  - T = 274 with the process's residual variance: the noise-free series still gives MDD80 ~ 0.49.
+
+  Collinearity is a likely cause but not the only one. At m = 1 the attenuation costs more power (0.29 -> 0.09) than the collinearity (0.48 -> 0.29).
+- **Options:**
+  - (i) Confirm each effect separately (≠ 0) and report the comparison descriptively, with its point estimate, CI, MDD80 and the direction of the attenuation bias. The blogger effect can be tested by (g) max|t| (power 0.68 at β2 = 0.20, m = 1) or by C_blog. The government test was not part of these grids.
+  - (ii) A channel-level panel. It changes the estimand: the reaction of a channel's own, self-selected commenters to that channel's posts, not the reaction of the mass layer to the government and blogger layers. Four news channels have no comments. It is therefore not a power fix for the same question.
+  - (iii) Test the two-step chain instead of a contest. Path 1 is government -> bloggers (the planned second equation: S_blog on its own lags and the S_gov lags). Path 2 is bloggers -> mass given government (model (g)). Inference is by the joint significance of both paths and/or the product of the path effects (MacKinnon et al. 2002). That study is cross-sectional, so a lagged time-series version must be simulated first. In a lag model the indirect effect at horizon h is the convolution of the two lag polynomials. The product of the two 7-day sums equals the total indirect effect only over a horizon that covers both windows (up to 14 days), so the horizon is part of the estimand.
+
+  What the (iii) simulation would need (not run):
+  - a DGP with both paths: path 1 as in the article (S_blog = 0.35*S_gov(t-2)), path 2 at β2 ∈ {0, 0.05, 0.20, 0.45};
+  - size under the composite null: path 1 = 0 with path 2 ≠ 0, path 1 ≠ 0 with path 2 = 0, and both 0, with the size taken as the maximum. The cell "path 1 ≠ 0, path 2 = 0" with a noisy S_gov is the critical one: the correction grid shows a spurious C_blog of 0.03-0.05 there;
+  - power at the article's magnitudes and at the smaller β2;
+  - the measurement noise and dilution of these grids (m, q, the chosen series construction, mood if (a)), for OLS and SIMEX. In path 1, the noise of S_blog is in the dependent variable (no attenuation), but the noise of S_gov is in the regressor (attenuation);
+  - the tests: joint significance (both p < 0.05); the product with a circular-block-bootstrap percentile interval; for comparison, the first-order delta-method z of the product; HC3; T = 274.
+
+Reference: D. P. MacKinnon, C. M. Lockwood, J. M. Hoffman, S. G. West and V. Sheets, "A comparison of methods to test mediation and other intervening variable effects," *Psychological Methods*, vol. 7, no. 1, pp. 83-104, 2002, doi 10.1037/1082-989X.7.1.83 (Crossref record; content not read).
+
+**Reference audit (2026-10-14; author's note of 2026-10-13, done after the run)**
+
+Each field was checked against a located record: Crossref API (DOI metadata), zbMATH Open, Open Library, RePEc/IDEAS and the arXiv API. The content of the works was not read. The reference table of 2026-10-13 above is kept as written; this audit supersedes its "verified" column. yes = confirmed by the record named.
+
+| reference | authors | title | venue | volume (issue) | pages | year | identifier | record | not confirmed |
+|---|---|---|---|---|---|---|---|---|---|
+| [1] Lütkepohl | yes | yes | yes *J. Econometrics* | yes 19 (2-3) | yes 367-378 | yes 1982 | doi 10.1016/0304-4076(82)90011-2 (found; not in §11) | Crossref | - |
+| Fuller | yes Wayne A. Fuller | yes | yes Wiley | - | - | yes 1987 | yes ISBN 0-471-86187-1 (978-0-471-86187-4); online edition doi 10.1002/9780470316665 | Crossref; Open Library | - |
+| Cook, Stefanski | yes | yes | yes *JASA* | yes 89; issue **428**, missing in the table above | yes 1314-1328 | yes 1994 | doi 10.1080/01621459.1994.10476871 | Crossref | - |
+| Künsch | yes | yes | yes *Ann. Statist.* | yes 17 (3) | yes 1217-1241 (zbMATH; Crossref gives no pages) | yes 1989 | yes doi 10.1214/aos/1176347265 | Crossref; zbMATH Open | - |
+| Politis, Romano | yes | **"A circular block-resampling procedure for stationary data"** (new) | yes in R. LePage and L. Billard (eds.), *Exploring the Limits of Bootstrap*, New York: Wiley, Wiley Series in Probability and Mathematical Statistics | - | **263-270** (new) | yes 1992 | Zbl 0845.62036; book ISBN 0-471-53631-8 | zbMATH Open (chapter and book records, editors from the book record) | not checked against the publisher or a library catalogue: zbMATH is a bibliographic database. Whether that clears the flag in the table above is the author's call |
+| Politis, White | yes | yes | yes | yes 23 (1) | yes 53-70 | yes 2004 | yes | Crossref | - |
+| Patton, Politis, White | yes | yes | yes | yes 28 (4) | yes 372-375 | yes 2009 | yes | Crossref | - |
+| Kish | yes Leslie Kish | yes | yes New York: J. Wiley | - | - | yes 1965 | - | Open Library | the page of the effective-count formula |
+| Baum, Otero (secondary source for Politis-Romano) | the record gives "Kit Baum; Jesús Otero" | yes | yes 2026 Stata Conference, Stata Users Group | - | - | yes 2026 | yes RePEc boc:usug26:25 | RePEc/IDEAS | the initials "C. F." in the table above are not in the record |
+| MacKinnon et al. (new, memo above) | yes all five | yes | yes *Psychological Methods* | yes 7 (1) | yes 83-104 | yes 2002 | yes doi 10.1037/1082-989X.7.1.83 | Crossref | - |
+| ForeComp (named in the fixed-b note, not cited) | yes Minchul Shin; Nathan Schor | "ForeComp: An R Package for Comparing Predictive Accuracy Using Fixed-Smoothing Asymptotics" | arXiv | - | - | yes 2026 | yes arXiv 2603.07458 | arXiv API | - |
+
+Not audited, because §11 gives no bibliographic fields for them: Kiefer and Vogelsang (2005), named only as cited by ForeComp, and the methods named after their authors (Newey-West, Ljung-Box, Spearman-Brown, Sanderson-Windmeijer, Almon). Any of them cited in the article needs a located record first.
+
+**Deconvolution (b) and the final relevance classifier (record; author's note of 2026-10-13).** The noise of (b) grows as 1/(a - b), and a and b depend only on p, i.e. on the separation of the relevance classifier. Its bias under miscalibration depends on that classifier's calibration (k above). Every conclusion about (b) in this section was computed with the v0 weights: the gap a - b, the size, the power, the bias and the v0 cells. Each must be recomputed with the final relevance classifier before (b) is chosen or rejected. The expectations set before the run stay as written; the missed a - b expectation stays a dated addendum.
+
+**Carry-forward rule for the specification (record; author's note of 2026-10-13).** Empty layer-days are carried forward (last non-empty value) in the regressors, including the own lags of S_mass. A row whose dependent S_mass is empty is dropped; the dependent S_mass is never carried forward. The grids implement this (`_carry`, `blog_test_c7(y_raw=...)`, guarded by E16). The library does not implement it yet. `scripts/sentiment_series.py` carries only S_gov (`CARRY_LAYERS`), and `scripts/sentiment_estimate.py` refuses empty periods inside the window and leaves their treatment to the specification. One point is outside the rule and must be decided in the specification: leading empty days. The grids fill them backwards with the first non-empty value (`_carry`); the library leaves them empty and trims them.
 
 **Test thresholds changed after the first run (2026-10-12).** Three statistical thresholds in `tests/test_sentiment_estimate.py` failed on the first run and were changed. In each case the independent recomputation and the code were correct; the threshold was the problem. All other thresholds were set before the first run and kept.
 
