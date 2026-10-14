@@ -1240,6 +1240,70 @@ def blog_test_c7(series: dict, Z: np.ndarray, controls: dict | None = None, K: i
             "z_diff": bool(abs(d @ b) / np.sqrt(d @ V @ d) > 1.959964)}
 
 
+# Тесты влияния блогеров и правило выбора (E17; сетка - tests/_blogtest_mc.py)
+BLOG_TESTS = ("gmax", "wald", "c7", "almon_c7")    # этот порядок разрешает точное равенство в правиле
+SIZE_MAX, TIE_MCSE, TIE_DEFAULT = 0.075, 2.0, "wald"
+
+
+def blog_tests(series: dict, Z: np.ndarray, K: int = LAG_RANGE, alpha: float = 0.05) -> dict:
+    """Четыре теста H0 «S_blog не влияет на S_mass» в модели (g): константа и лаги 1..K S_mass, S_gov, S_blog;"""
+    n, k = len(series["S_mass"]) - K, 1 + len(SERIES_ORDER) * K
+    if n <= k:
+        raise ValueError(f"строк {max(n, 0)} при {k} регрессорах")
+    X, names = lagged(series, K)
+    y = np.asarray(series["S_mass"][K:], dtype=float)
+    if not (np.isfinite(X).all() and np.isfinite(y).all()):
+        raise ValueError("ряды с пустыми или бесконечными значениями")
+    b, *_ = np.linalg.lstsq(X, y, rcond=None)
+    V = cov_ols(X, y - X @ b, "HC3")
+    ib = [names.index(f"S_blog_L{j}") for j in range(1, K + 1)]
+    bb, Vb = b[ib], V[np.ix_(ib, ib)]
+    t = bb / np.sqrt(np.diag(Vb))
+    wald = float(bb @ np.linalg.solve(Vb, bb))
+    c7, se7 = float(bb.sum()), float(np.sqrt(Vb.sum()))
+    XA, nA = to_almon(X, names, K)
+    bA, *_ = np.linalg.lstsq(XA, y, rcond=None)
+    VA = cov_ols(XA, y - XA @ bA, "HC3")
+    ia = [nA.index(f"S_blog_A{j}") for j in range(ALMON_DEG + 1)]
+    w = almon_basis(K).sum(axis=0)                      # C7 = Σ_k (B*a)_k = (1′B)*a
+    c7a, se7a = float(w @ bA[ia]), float(np.sqrt(w @ VA[np.ix_(ia, ia)] @ w))
+    zc = stats.norm.ppf(1 - alpha / 2)
+    return {"gmax": bool(np.abs(t).max() > maxt_cv(Vb, Z, alpha)), "wald": bool(wald > stats.chi2.ppf(1 - alpha, K)),
+            "c7": bool(abs(c7) / se7 > zc), "almon_c7": bool(abs(c7a) / se7a > zc),
+            "maxt": float(np.abs(t).max()), "wald_stat": wald, "C7_blog": c7, "z_c7": c7 / se7,
+            "C7_blog_almon": c7a, "z_almon": c7a / se7a, "n_rows": int(len(y))}
+
+
+def select_blog_test(size: dict, power: dict, R: int, size_max: float = SIZE_MAX, tie_mcse: float = TIE_MCSE,
+                     default: str = TIE_DEFAULT, order: tuple = BLOG_TESTS) -> dict:
+    """Правило выбора подтверждающего теста влияния блогеров (§11, решения 2026-10-14); применяется механически."""
+    tests = list(size)
+    if not tests or set(tests) != set(power) or R < 1:
+        raise ValueError("пустой набор тестов, разные тесты в size и power или R < 1")
+    cells_s, cells_p = set(size[tests[0]]), set(power[tests[0]])
+    for k in tests:
+        if not cells_s or not cells_p or set(size[k]) != cells_s or set(power[k]) != cells_p:
+            raise ValueError(f"{k}: ячейки пусты или не совпадают")
+        if not all(np.isfinite(v) and 0 <= v <= 1 for v in [*size[k].values(), *power[k].values()]):
+            raise ValueError(f"{k}: доля пустая или вне [0, 1]")
+    rank = {k: order.index(k) if k in order else len(order) for k in tests}
+    max_size = {k: max(size[k].values()) for k in tests}
+    maximin = {k: min(power[k].values()) for k in tests}
+    passing = [k for k in tests if max_size[k] <= size_max + 1e-12]
+    out = {"max_size": max_size, "maximin": maximin, "passing": passing, "size_max": size_max, "R": R}
+    if not passing:
+        sel = min(tests, key=lambda k: (max_size[k], -maximin[k], rank[k]))
+        return {**out, "selected": sel, "size_failed": True, "best": None, "tie_set": [], "tie_width": None,
+                "reason": "ни один тест не прошёл критерий размера: наименьший максимум размера"}
+    best = min(passing, key=lambda k: (-maximin[k], max_size[k], rank[k]))
+    p = maximin[best]
+    width = tie_mcse * math.sqrt(p * (1 - p) / R)
+    tie = [k for k in passing if maximin[k] >= p - width]
+    sel = default if default in tie else best
+    return {**out, "selected": sel, "size_failed": False, "best": best, "tie_set": tie, "tie_width": width,
+            "reason": "в ничьей тест по умолчанию" if sel != best else "наибольший maximin"}
+
+
 def e15_estimand_parts() -> None:
     print("\n[E15] Формы лагов и оцениваемые величины: расчёты теста; сетка — tests/_estimand_mc.py")
     K = LAG_RANGE
@@ -1339,6 +1403,133 @@ def e16_dilution_parts() -> None:
     se_ = sims.std(axis=0) / np.sqrt(len(sims))
     check(np.all(np.abs(sims.mean(axis=0) - target) < 4 * se_),
           f"деконволюция при калиброванном p: среднее {np.round(sims.mean(axis=0), 3)} ≈ on-topic {np.round(target, 3)}")
+
+
+def e17_blogtest_parts() -> None:
+    print("\n[E17] Тесты влияния блогеров, правило выбора, ячейки сетки; сетка — tests/_blogtest_mc.py")
+    import statsmodels.api as sm
+    K = LAG_RANGE
+    f = dgp(41, 274, beta_blog=0.2)
+    ser = {c: f[c].to_numpy() for c in SERIES_ORDER}
+    Z = np.random.default_rng(41).standard_normal((5000, K))
+    r = blog_tests(ser, Z)
+    # Независимый расчёт: statsmodels, HC3; Вальд и контраст суммы строятся здесь, не из модуля.
+    X, names = lagged(ser, K)
+    y = ser["S_mass"][K:]
+    fit = sm.OLS(y, X).fit(cov_type="HC3")
+    ib = [names.index(f"S_blog_L{k}") for k in range(1, K + 1)]
+    Rm = np.zeros((K, X.shape[1]))
+    Rm[np.arange(K), ib] = 1.0
+    wt = fit.wald_test(Rm, use_f=False, scalar=True)
+    tt = fit.t_test(Rm.sum(axis=0))
+    check(abs(r["wald_stat"] / float(wt.statistic) - 1) < 1e-8 and r["wald"] == (float(wt.pvalue) < 0.05)
+          and abs(r["z_c7"] - float(np.ravel(tt.tvalue)[0])) < 1e-8 and abs(r["C7_blog"] - fit.params[ib].sum()) < 1e-12,
+          f"Вальд, C7 и их HC3 = statsmodels (χ² {float(wt.statistic):.2f}, z C7 {r['z_c7']:.2f})")
+    XA, nA = to_almon(X, names, K)
+    fitA = sm.OLS(y, XA).fit(cov_type="HC3")
+    ia = [nA.index(f"S_blog_A{j}") for j in range(ALMON_DEG + 1)]
+    Bm = almon_basis(K)
+    beta = Bm @ fitA.params[ia]                                # лаговые коэффициенты, затем их сумма
+    se_beta = float(np.sqrt(np.ones(K) @ (Bm @ fitA.cov_params()[np.ix_(ia, ia)] @ Bm.T) @ np.ones(K)))
+    check(abs(r["C7_blog_almon"] - beta.sum()) < 1e-10 and abs(r["z_almon"] - beta.sum() / se_beta) < 1e-8,
+          f"C7 Альмона и его HC3 = сумма лаговых коэффициентов statsmodels (z {r['z_almon']:.2f})")
+    same = 0
+    for s in range(30):
+        fs = dgp(4100 + s, 274, beta_blog=0.05)
+        ss = {c: fs[c].to_numpy() for c in SERIES_ORDER}
+        Zs = np.random.default_rng(s).standard_normal((2000, K))
+        a, b = blog_tests(ss, Zs), blog_test_c7(ss, Zs)
+        same += (a["gmax"] == b["gmax"]) and (a["c7"] == b["z_blog"]) and abs(a["C7_blog"] - b["C7_blog"]) < 1e-12
+    check(same == 30, f"max|t| и z-тест C7 совпадают с blog_test_c7 (E16) в {same} из 30 повторений")
+    # Ряды без шума, влияние госорганов ≠ 0 (U, 0.25): размер <= 0.05 + 4 биномиальных SD при R = 300.
+    rej = {k: 0 for k in BLOG_TESTS}
+    mismatch = 0
+    for s in range(R_PROC):
+        fs = dgp_shapes(9000 + s, 274, 0.25 * lag_shape("U"), np.zeros(K))
+        rr = blog_tests({c: fs[c].to_numpy() for c in SERIES_ORDER}, np.random.default_rng(s).standard_normal((2000, K)))
+        for k in BLOG_TESTS:
+            rej[k] += rr[k]
+        # Табличные критические значения: χ²(7; 0.95) = 14.0671, z(0.975) = 1.95996.
+        mismatch += (rr["wald"] != (rr["wald_stat"] > 14.0671)) + (rr["c7"] != (abs(rr["z_c7"]) > 1.95996)) \
+            + (rr["almon_c7"] != (abs(rr["z_almon"]) > 1.95996))
+    check(mismatch == 0, f"решения Вальда и z-тестов = табличные χ²(7) 14.0671 и z 1.960 (расхождений {mismatch} из {3 * R_PROC})")
+    size = {k: v / R_PROC for k, v in rej.items()}
+    bound = 0.05 + 4 * math.sqrt(0.05 * 0.95 / R_PROC)
+    check(all(v <= bound for v in size.values()), f"размер без шума при влиянии госорганов ≤ {bound:.3f}: {size}")
+    # Мощность без шума при β2 = 0.45 на лаге 1 (процесс статьи): SD C7 ~ 0.115 -> z ~ 3.9 -> >= 0.90 у всех.
+    pw = {k: 0 for k in BLOG_TESTS}
+    for s in range(100):
+        fs = dgp(9500 + s, 274, beta_blog=0.45)
+        rr = blog_tests({c: fs[c].to_numpy() for c in SERIES_ORDER}, np.random.default_rng(s).standard_normal((2000, K)))
+        for k in BLOG_TESTS:
+            pw[k] += rr[k]
+    power = {k: v / 100 for k, v in pw.items()}
+    check(all(v >= 0.90 for v in power.values()), f"мощность без шума при β2 = 0.45 ≥ 0.90: {power}")
+    MC["blog_tests_noise_free"] = {"size_gov_U": size, "power_beta045": power, "replications": [R_PROC, 100]}
+    short = {c: ser[c][:K + 10] for c in SERIES_ORDER}
+    empty = {c: np.array([]) for c in SERIES_ORDER}
+    bad = {c: ser[c].copy() for c in SERIES_ORDER}
+    bad["S_blog"][50] = np.nan
+    msgs = [raises(blog_tests, x, Z) for x in (short, empty, bad)]
+    check(all(m is not None and m.startswith("ValueError") for m in msgs), f"короткий, пустой ряд и NaN → ValueError ({msgs})")
+
+    # Правило выбора: ожидаемые исходы записаны здесь вручную.
+    def sel(size_, power_, **kw):
+        return select_blog_test(size_, power_, 1000, **kw)
+
+    a = sel({"gmax": {"n1": .05, "n2": .06, "n3": .07}, "wald": {"n1": .05, "n2": .075, "n3": .05},
+             "c7": {"n1": .05, "n2": .076, "n3": .05}, "almon_c7": {"n1": .04, "n2": .05, "n3": .05}},
+            {"gmax": {"p1": .9, "p2": .2, "p3": .5}, "wald": {"p1": .5, "p2": .45, "p3": .48},
+             "c7": {"p1": .9, "p2": .9, "p3": .9}, "almon_c7": {"p1": .6, "p2": .55, "p3": .7}})
+    check(sorted(a["passing"]) == ["almon_c7", "gmax", "wald"] and a["selected"] == "almon_c7" and not a["size_failed"],
+          "правило: размер 0.075 проходит, 0.076 — нет; выбран лучший maximin вне ничьей с Вальдом (almon_c7)")
+    b = sel({k: {"n1": .05, "n2": .05} for k in BLOG_TESTS},
+            {"gmax": {"p1": .95, "p2": .30}, "wald": {"p1": .50, "p2": .47}, "c7": {"p1": .49, "p2": .49},
+             "almon_c7": {"p1": .40, "p2": .45}})
+    check(b["best"] == "c7" and b["selected"] == "wald" and sorted(b["tie_set"]) == ["c7", "wald"]
+          and abs(b["tie_width"] - 2 * math.sqrt(.49 * .51 / 1000)) < 1e-12,
+          f"правило: Вальд в пределах 2 MCSE от лучшего maximin (0.47 против 0.49, ширина {b['tie_width']:.4f}) → Вальд")
+    c = sel({"gmax": {"n1": .05}, "wald": {"n1": .08}, "c7": {"n1": .05}, "almon_c7": {"n1": .05}},
+            {"gmax": {"p1": .2}, "wald": {"p1": .6}, "c7": {"p1": .49}, "almon_c7": {"p1": .48}})
+    check(c["selected"] == "c7" and "wald" not in c["passing"] and sorted(c["tie_set"]) == ["almon_c7", "c7"],
+          "правило: Вальд не прошёл размер — в ничьей выбран лучший maximin (c7)")
+    d = sel({"gmax": {"n1": .09, "n2": .20}, "wald": {"n1": .08, "n2": .12}, "c7": {"n1": .10, "n2": .11},
+             "almon_c7": {"n1": .13, "n2": .09}},
+            {"gmax": {"p1": .9}, "wald": {"p1": .3}, "c7": {"p1": .3}, "almon_c7": {"p1": .3}})
+    check(d["selected"] == "c7" and d["size_failed"] and d["passing"] == [],
+          "правило: никто не прошёл — наименьший максимум размера (c7, 0.11), флаг size_failed")
+    e = sel({"gmax": {"n1": .06}, "almon_c7": {"n1": .04}}, {"gmax": {"p1": .5}, "almon_c7": {"p1": .5}})
+    check(e["selected"] == "almon_c7", "правило: точное равенство maximin — меньший максимум размера")
+    errs = [raises(select_blog_test, {}, {}, 1000),
+            raises(select_blog_test, {"wald": {"n1": .05}}, {"wald": {"p1": .5}, "c7": {"p1": .5}}, 1000),
+            raises(select_blog_test, {"wald": {"n1": .05}, "c7": {"n2": .05}}, {"wald": {"p1": .5}, "c7": {"p1": .5}}, 1000),
+            raises(select_blog_test, {"wald": {"n1": float("nan")}}, {"wald": {"p1": .5}}, 1000),
+            raises(select_blog_test, {"wald": {"n1": .05}}, {"wald": {"p1": 1.2}}, 1000)]
+    check(all(m is not None and m.startswith("ValueError") for m in errs),
+          "правило: пусто, разные тесты, разные ячейки, NaN, доля > 1 → ValueError")
+
+    import _blogtest_mc as bm
+    cl = {c["key"]: c for c in bm.cells()}
+    shapes, cals = ("L1", "L5", "U", "G"), ("calibrated", "v0_pattern")
+    want = {f"null_gov{s}_{k}" for s in shapes for k in cals} | {f"power_{s}_{k}" for s in shapes for k in cals}
+    nulls = [c for c in cl.values() if c["kind"] == "null"]
+    powers = [c for c in cl.values() if c["kind"] == "power"]
+    check(set(cl) == want and len(cl) == 16
+          and all(c["total_blog"] == 0 and c["total_gov"] == 0.25 for c in nulls)
+          and {(c["shape_gov"], c["calibration"]) for c in nulls} == {(s, k) for s in shapes for k in cals}
+          and all(c["total_blog"] == 0.20 and c["total_gov"] == 0.25 and c["shape_gov"] == c["shape_blog"] for c in powers),
+          "ячейки сетки = решения §11: 4 формы госорганов × 2 калибровки в нуле, форма госорганов = форме блогеров в мощности")
+    check(bm.CALIB["calibrated"] == 1.0 and abs(bm.CALIB["v0_pattern"] - 0.675) < 0.001 and bm.RHO == 0.8
+          and bm.M == 1.0 and bm.REPS == 1000 and bm.T == 274 and bm.SERIES == ("plain", "deconv"),
+          f"параметры сетки: v0 {bm.CALIB['v0_pattern']:.4f}, ρ {bm.RHO}, m {bm.M}, R {bm.REPS}, T {bm.T}")
+    fake = {}
+    for key, c in cl.items():
+        fake[key] = {"kind": c["kind"], "series": {"plain": {k: 0.5 for k in BLOG_TESTS},
+                                                   "deconv": {k: (0.05 if c["kind"] == "null" else 0.4) for k in BLOG_TESTS}}}
+    si, po = bm.rule_inputs(fake)
+    check(set(si) == set(BLOG_TESTS) and all(set(v) == {c["key"] for c in nulls} and set(v.values()) == {0.05} for v in si.values())
+          and all(set(v) == {c["key"] for c in powers} and set(v.values()) == {0.4} for v in po.values()),
+          "входы правила: только ряд deconv, размер — нулевые ячейки, мощность — ячейки мощности; plain не попадает")
 
 
 def e14_correction_parts() -> None:
@@ -1588,6 +1779,7 @@ def main(out_dir: Path | None = None) -> None:
             e14_correction_parts()
             e15_estimand_parts()
             e16_dilution_parts()
+            e17_blogtest_parts()
             d1_degenerate()
             (OUT_DIR / "monte_carlo.json").write_text(json.dumps(MC, ensure_ascii=False, indent=1), encoding="utf-8")
         print("\n" + "=" * 78)

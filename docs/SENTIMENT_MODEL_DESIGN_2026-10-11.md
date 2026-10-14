@@ -868,7 +868,7 @@ The grid (to be built with tests and pre-set expectations; runtime estimated fro
   - the C7 sum;
   - Almon C7.
 - **Blogger lag shapes:** L1, L5, U, G.
-- **Noise and series:** realistic noise (m = 1, q ∈ {1.0, 0.7}); the plain and the deconvolution series.
+- **Noise and series:** realistic noise (m = 1, q ∈ {1.0, 0.7}); the plain and the deconvolution series. *The q scenarios are replaced by decision 3 below.*
 - **Size** under the null with a **nonzero government effect.** The OLS bootstrap C_blog test showed 0.063-0.080 from the leak through the noisy S_gov.
 - **Power** at a total blogger effect of 0.20.
 - **R ~ 1000 per cell,** so that the MCSE of a size of 0.05 is about 0.007. At R = 300 a valid test can exceed 0.075 in some null cell by chance alone.
@@ -890,6 +890,99 @@ Not fixed by the author; to be proposed with the grid code and confirmed before 
   - "minimum power across the four lag shapes": proposed as the minimum over shapes x q on the deconvolution series;
   - "differ by less than 2 Monte Carlo SE": proposed as 2*√(p̂(1 - p̂)/R) with p̂ the best maximin power. The tie set is the passing tests within that distance of the best;
   - the joint Wald test is chosen if it is in the tie set; if it is not (or failed the size criterion), the best maximin test is chosen.
+
+**Decisions for the blogger-test grid** (2026-10-14; recorded before the grid was built; they settle the open points above)
+
+1. **Mood: ρ = 0.8 only,** so that R ~ 1000 stays affordable. On the deconvolution series both ρ gave the same size (0.067-0.070). The mood SD and the episodes are as in the dilution grid.
+2. **Government effect:** a total of 0.25 in all four lag shapes in the null cells. In the power cells the government shape equals the blogger shape.
+3. **Calibration: two scenarios for both series,** calibrated (q = p) and the real v0 pattern (q = 0.675*p in the keyword-rejected region, q = p elsewhere). **The uniform 0.7p stress was considered and dropped.** The author's "q ∈ {1.0, 0.7}" meant the n x 0.7 noise sensitivity of the correction grid. For the deconvolution series it becomes a miscalibration in every p region, and the evidence supports only the v0 pattern: 0.133 observed against 0.197 predicted, in the keyword-rejected region only (recall check).
+4. **Reading of the rule:**
+   - the maximin is taken over the lag shapes x {calibrated, v0 pattern} on the deconvolution series;
+   - 2 MCSE = 2*√(p̂(1 - p̂)/R), with p̂ the best maximin power;
+   - the tie set is all tests (that pass the size criterion) within 2 MCSE of the best maximin. If the joint Wald test is in the tie set, it is chosen; otherwise the best maximin test is chosen;
+   - if no test passes, the test with the smallest maximum size over the deconvolution null cells is chosen.
+
+   This single-test MCSE is wider than the paired SE of a difference (all tests share seeds and replications), so ties are somewhat more likely. That is accepted as a conservative choice.
+5. **One noise level (m = 1) in this grid.** The follow-up is planned but is not part of this run. After the rule selects a test, that test runs once at m = 4 with the same null cells (deconvolution series, four government shapes x {calibrated, v0 pattern}), R ~ 1000.
+   - Pre-set criterion: size <= 0.075 in every null cell. Power is reported descriptively only; it falls at higher noise for any test, through attenuation.
+   - If the size criterion fails at m = 4, it is recorded as a limitation.
+   - If the selected test is not the joint Wald test, the joint Wald test is reported alongside as a robustness check. If it is, only the size distortion is reported.
+   - **The primary test is not changed after seeing these results.**
+
+6. **Reference distributions: the same asymptotic references for all four tests** (2026-10-14; pre-run choice).
+   - The joint Wald test uses χ²(7); C7 and Almon C7 use N(0, 1); max|t| uses the data-driven critical value from the multivariate normal.
+   - This is statsmodels' default for a robust covariance: `use_t` is False unless `cov_type` is nonrobust. That was checked in the installed statsmodels 0.15.0: nonrobust True, HC3 False, HAC False.
+   - It is also the convention of every robust (HC3, HAC) test in the earlier grids, so the results stay comparable. The exceptions in those grids are the VAR Granger tests with classical covariance, which used F (`kind="f"`, which is statsmodels' nonrobust default as well), and the fixed-b rows, which used a simulated critical value.
+   - Finite-sample references (F, t, multivariate t) were considered and not adopted. Mixing references across the four tests is not allowed, because the rule compares the tests with each other.
+
+Resulting grid: 8 process configurations (4 null, 4 power) x 2 calibration scenarios = 16 cells. Each replication builds both the plain and the deconvolution series from the same documents, so there are 32 series cells. R = 1000, seeds 8000-8999, T = 274, m = 1.
+
+Expectations, set before the run and before the smoke run. They are based on the dilution grid (government L3, ρ = 0.8, deconvolution: max|t| size 0.067-0.070, C7 z-test size 0.070-0.073, C7_blog bias at the null +0.055 to +0.071; power at a blogger L1 effect of 0.20: max|t| 0.59-0.62, C7 0.32-0.34) and on the noise-free procedure grid (joint Wald 0.86 against max|t| 0.87 at β2 = 0.20).
+
+| | max\|t\| | joint Wald | C7 | Almon C7 |
+|---|---|---|---|---|
+| size, deconvolution, per null cell | 0.05-0.09 | 0.05-0.09 | 0.06-0.10; highest for government L5 and U, whose lags S_blog proxies most directly | 0.06-0.10, as C7 |
+| size, plain | 0.30-0.40 | 0.30-0.50 | 0.12-0.20 | 0.12-0.20 |
+| power, deconvolution, calibrated: L1 / L5 / U / G | 0.50-0.65 / 0.45-0.65 / 0.10-0.20 / 0.20-0.35 | 0.45-0.62 / 0.40-0.60 / 0.10-0.25 / 0.20-0.35 | 0.28-0.40 in every shape | 0.28-0.40 in every shape |
+| maximin, deconvolution | 0.10-0.20 (U) | 0.10-0.25 (U) | 0.28-0.38 | 0.28-0.40 |
+
+- The v0 pattern changes size by at most ±0.01 and lowers power by 0 to 0.05 against calibrated.
+- C7_blog bias at the null on deconvolution: +0.04 to +0.08, largest for government L5.
+- **Expected outcome of the rule:** C7 or Almon C7 if they pass the size criterion, because U caps the maximin of max|t| and of the Wald test. They are expected to fail it in at least one null cell (leakage at 0.07-0.10 against a limit of 0.075 with MCSE 0.007). In that case the joint Wald test is chosen, either as the best maximin or within the tie.
+- Runtime: about 0.12 s per replication (the dilution grid's rate), i.e. about 0.5 h for 16 x 1000 replications; expected range 0.4-1.0 h.
+
+**Grid built, not run** (2026-10-14)
+
+Code:
+- `tests/_blogtest_mc.py`: the cells, the replication, the summary with sanity counts, and the rule inputs (deconvolution cells only). Summary: `logs/estimation_mc/blogtest.json`.
+- In `tests/test_sentiment_estimate.py`:
+  - `blog_tests`: the four tests on model (g) with HC3;
+  - `select_blog_test`: the rule, which the grid applies mechanically to the deconvolution cells;
+  - group E17: 16 checks.
+
+E17 checks:
+- the Wald statistic, C7 and Almon C7 with their HC3 SEs against statsmodels, with the restriction and contrast built in the test;
+- the max|t| and C7 decisions against `blog_test_c7` (30 replications);
+- every decision against the tabulated χ²(7) 14.0671 and z 1.960 (300 null replications);
+- the size of all four tests on noise-free series with a government effect: <= 0.10, measured 0.05-0.06;
+- the power at β2 = 0.45: >= 0.90, measured 0.95-1.00;
+- short, empty and NaN series -> ValueError;
+- the rule on hand-written cases: 0.075 passes and 0.076 fails; a tie goes to Wald; Wald failing size; no test passing; exact ties; invalid inputs;
+- the grid's cells and parameters against the decisions above;
+- the rule inputs (deconvolution only).
+
+**Negative controls: 15 in-memory mutations, all caught:**
+- Wald df K - 1;
+- classical instead of HC3 in the main and in the Almon model;
+- the C7 SE without covariances;
+- a wrong Almon C7 vector;
+- < instead of <=;
+- the mean instead of the minimum;
+- a tie width of 1 MCSE;
+- the default ignored;
+- the no-pass branch taking the best maximin;
+- the NaN guard and the length guard removed;
+- the power cells' government shape fixed at L3;
+- the rule applied to the plain series;
+- a uniform 0.7 instead of the v0 pattern.
+
+The first version missed the df mutation; the check against the tabulated critical values was added for it.
+
+Implementation details beyond the author's wording, needed for a mechanical rule (agreed by the author, 2026-10-14):
+- an exact tie in the maximin is broken by the lower maximum size, then by the order max|t|, Wald, C7, Almon C7;
+- in the no-pass branch, an exact tie is broken by the higher maximin, then by the same order;
+- a size of exactly 0.075 passes (<=, with a 10⁻¹² floating-point tolerance).
+
+**Smoke run** (5 replications, uncommitted code): 0.10 s per replication, so 1,600 s ~ 0.44 h projected for 16 x 1000, within the expected range. Sanity counts:
+- 283,093 documents, with no nulls in `actor_type`, `language`, `p_on_topic` and `keyword_pass`;
+- counts by layer and language in the summary;
+- 267 rows in every regression.
+
+Its rejection rates come from 5 replications and are not results.
+
+**Full run:** after the commit, on a clean tree, with the approval: `venv\Scripts\python tests\_blogtest_mc.py`, which writes `logs/estimation_mc/blogtest.json`.
+
+Suite: 2,050 checks in both modes (pytest and script mode), up from 2,034 by the 16 E17 checks; ruff clean.
 
 **Reference audit (2026-10-14; author's note of 2026-10-13, done after the run)**
 
