@@ -93,6 +93,14 @@ BLIND_HOTKEYS: dict[str, str] = {
     "y": "btn_w_cs_yes", "n": "btn_w_cs_no", "enter": "nav_save",
 }
 
+# Пресеты off_topic слепого режима (2026-10-15): кнопка (и клавиша) только заполняет
+# форму - тональность, темы, уверенность; сохранение - отдельный Enter. Code-switching
+BLIND_PRESETS: dict[str, dict] = {
+    "A": {"sentiment": 0, "topics": ["off_topic"], "confidence": 3},
+    "B": {"sentiment": 0, "topics": ["off_topic"], "confidence": 2},
+}
+BLIND_PRESET_HOTKEYS: dict[str, str] = {"0": "btn_preset_A", "9": "btn_preset_B"}
+
 
 def hotkeys_js(mapping: dict[str, str]) -> str:
     return (

@@ -75,6 +75,9 @@ except Exception:  # noqa: BLE001 - любой сбой импорта = про�
 SENT_LABELS = {1: "⊕ Позитив (+1)", 0: "○ Нейтрал (0)", -1: "⊖ Негатив (−1)"}
 SAVE_LABEL = "Сохранить и далее →"
 CONF_LABELS = {1: "1 — low", 2: "2 — med", 3: "3 — high"}
+# Подписи кнопок пресетов слепого режима (annotation_helpers.BLIND_PRESETS).
+PRESET_LABELS = {"A": "[0] off_topic · тон 0 · уверенность 3",
+                 "B": "[9] off_topic · тон 0 · уверенность 2"}
 
 # Слепой режим (волна 2)
 # Файл разметки волны 2 (scripts/wave2_labelling.py): doc_id - нейтральный id позиции,
@@ -318,6 +321,15 @@ def _set_choice(state_key: str, value) -> None:
 def _topics_changed() -> None:
     """on_change мульти-выбора тем - только запись в журнал слепой сессии."""
     log_event("set", field="w_topics", value=list(st.session_state.get("w_topics") or []))
+
+
+def _apply_preset(name: str) -> None:
+    """on_click пресета off_topic (слепой режим): заполняет тональность, темы и
+    уверенность. Не сохраняет - сохранение отдельным Enter; code-switching и примечания
+    """
+    for field, value in H.BLIND_PRESETS[name].items():
+        st.session_state[f"w_{field}"] = list(value) if isinstance(value, list) else value
+        log_event("set", field=f"w_{field}", value=value, preset=name)
 
 
 # Навигация / Навигация
@@ -627,6 +639,8 @@ def render_sidebar() -> None:
             st.checkbox("Включить", value=True, key="use_hotkeys_blind",
                         help="1/2/3 — тональность +1/0/−1; 4/5/6 — уверенность 1/2/3; "
                              "y/n — code-switching да/нет; Enter — сохранить. "
+                             "0 — пресет off_topic: тон 0, уверенность 3; 9 — то же, уверенность 2. "
+                             "Пресет только заполняет форму: code-switching — вручную, сохранить — Enter. "
                              "В поле ввода (темы, примечания) клавиши не срабатывают.")
             return
         st.subheader("Hot-keys (β)")
@@ -766,6 +780,11 @@ def render_document() -> None:
         choice_buttons("w_confidence", [1, 2, 3], CONF_LABELS)
 
         if blind:
+            # Пресеты off_topic: только заполняют поля выше; сохранение - Enter.
+            st.caption("Пресет off_topic (только заполняет форму; сохранить — Enter):")
+            for col, name in zip(st.columns(len(H.BLIND_PRESETS)), H.BLIND_PRESETS):
+                col.button(PRESET_LABELS[name], key=f"btn_preset_{name}", use_container_width=True,
+                           on_click=_apply_preset, args=(name,))
             # Слепой режим: actor-type не спрашивается; у комментария - code-switching.
             if bool(row["is_comment"]):
                 st.markdown("**ЕСТЬ CODE-SWITCHING?** (обязательно для комментария)")
@@ -809,7 +828,7 @@ def render_document() -> None:
 
     if blind:
         if st.session_state.get("use_hotkeys_blind", True):
-            st.iframe(H.hotkeys_js(H.BLIND_HOTKEYS), width=1, height=1)
+            st.iframe(H.hotkeys_js({**H.BLIND_HOTKEYS, **H.BLIND_PRESET_HOTKEYS}), width=1, height=1)
         return
 
     # Опциональные hot-keys: связываем клавиши с кнопками по тексту.

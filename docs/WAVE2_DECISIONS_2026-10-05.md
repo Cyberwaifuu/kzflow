@@ -188,3 +188,40 @@ It writes `data/annotation/wave2/kappa_coder2.parquet`, with K2 ids, labels and 
 > 3. Согласен(на) с тем, что моё имя будет указано в благодарностях диссертации и связанных с ней публикаций.
 >
 > Дата: ____________  Подпись: ______________________
+
+## Off-topic preset in the blind interface (2026-10-15)
+
+**What changed.** Two buttons in the blind mode of `annotation_ui.py`, with hotkeys. `0` fills sentiment 0, topic `["off_topic"]` and confidence 3. `9` fills the same with confidence 2. The keys are listed in the sidebar help.
+
+**Convenience only; the labelling rules are unchanged.**
+- The off_topic rules (§3.5: off_topic is the only topic, sentiment 0) and their validation are unchanged.
+- The preset only fills the form. Saving is still a separate Enter.
+- The preset never sets code-switching: for comments that field stays required and is answered by hand. Notes are untouched too.
+- Storage format, schema and save logic are unchanged.
+
+**Change point.** At the time of the code change (2026-10-15, 23:16 local), 211 of 1,502 items were labelled with no gaps. The next unlabelled item was **W2-0212**. Items W2-0001...W2-0211 were labelled without the preset.
+- The event log marks every preset fill: it is logged as an ordinary `set` event with an extra key `preset` (`A` = confidence 3, `B` = confidence 2).
+- The first such event is the exact first use. It also covers a session that was already open during the change.
+
+**Labelling order is random (checkpoint B record).**
+- The sampling report `data/annotation/wave2/wave2_sampling_report.json` (draw at clean commit `2d6e0b0`) records the order seed `seeds.order = 20261008` (`ORDER_SEED`). It also records two passed checks: `order_is_permutation` and `kappa_spread_one_per_block`.
+- The order is one random sequence of the 1,482 documents. Kappa documents sit one per block, at a random place in each block; all other places are filled in random order.
+- The 20 drift documents are inserted one per block. Their positions come from seed `20261010` (`wave2_preregistration.json`, `drift.seeds.positions`).
+
+**The interface follows that order.** The interface walks the labelling file row by row and resumes at the first unlabelled row. Verified read-only on 2026-10-16:
+- The 1,470 wave-2 rows with a unique text appear in strictly increasing sample order.
+- The 12 rows with duplicated texts fill exactly the 12 remaining orders.
+- The 20 remaining rows are drift, by design.
+- The event log shows the 211 saved items are positions 1-211. They were saved in ascending order, except one skipped item that was saved later.
+
+**To check after labelling.** Compare the off_topic share and the off_topic confidence mix before and after W2-0212. A one-key off_topic path could pull borderline items towards off_topic. The order is random, so the two parts are random parts of the same sample. A difference beyond chance points to the preset or to a change over time; the drift check measures the second.
+
+**Known limitation: keyboard layout.** Streamlit hotkeys match the typed character, not the physical key.
+- In the Kazakh layout the digit keys 2-0 type Kazakh letters, so those hotkeys do not fire. This includes the presets `9` and `0`.
+- In the Russian layout Y and N type «н» and «т», so `y`/`n` do not fire.
+- **Workaround:** label with the English layout.
+- A physical-key fix for the Streamlit interface is a separate task, not done now. The kappa HTML tool already falls back to the physical key for 1-6, y, n and Enter.
+
+**Second coder.** The kappa tool (`coder2-tool 1.1`, built separately by `scripts/coder2_package.py` from `scripts/coder2_tool.html`) does not have the preset yet. It is not changed here.
+- **Decided (2026-10-16):** the same preset goes into the kappa tool when the kappa package is rebuilt, not before.
+- The rebuild will produce `coder2-tool 1.2`, take its hotkeys from one source (`BLIND_HOTKEYS` plus `BLIND_PRESET_HOTKEYS`), add a physical-key fallback for 9 and 0, and rebuild the calibration and kappa packages together, so that both coders use the same keys and behaviour.
