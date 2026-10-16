@@ -264,8 +264,11 @@ def guard_output(out_path: Path, protected: tuple[Path, ...] | None = None) -> N
         raise SystemExit(f"{out_path}: уже есть — не перезаписывается")
 
 
-def run_import(export_path: Path, package_path: Path, out_path: Path) -> dict:
+def run_import(export_path: Path, package_path: Path, out_path: Path, frozen_ok=None) -> dict:
     """Проверить экспорт и записать kappa_coder2.parquet + сводку. Замечания - отказ."""
+    if not (frozen_ok or wl.verify_frozen)():
+        raise SystemExit("метки волны 2 не заморожены (wave2_labelling.py freeze) или снимок изменён: "
+                         "метки второго разметчика не импортируются")
     guard_output(out_path)
     package = load_package(package_path)
     raw = export_path.read_bytes()

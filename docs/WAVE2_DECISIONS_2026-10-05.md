@@ -225,3 +225,369 @@ It writes `data/annotation/wave2/kappa_coder2.parquet`, with K2 ids, labels and 
 **Second coder.** The kappa tool (`coder2-tool 1.1`, built separately by `scripts/coder2_package.py` from `scripts/coder2_tool.html`) does not have the preset yet. It is not changed here.
 - **Decided (2026-10-16):** the same preset goes into the kappa tool when the kappa package is rebuilt, not before.
 - The rebuild will produce `coder2-tool 1.2`, take its hotkeys from one source (`BLIND_HOTKEYS` plus `BLIND_PRESET_HOTKEYS`), add a physical-key fallback for 9 and 0, and rebuild the calibration and kappa packages together, so that both coders use the same keys and behaviour.
+
+## Codebook v1.2.3, coder2-tool 1.2, post-wave recheck (2026-10-16)
+
+**Status:**
+- Codebook v1.2.3 is a draft. The decisions on the first draft are applied (below), and the final diff awaits approval before the PDF.
+- Tool 1.2 is committed (`aa937d0`).
+- The calibration and kappa packages are not rebuilt yet. The author fills the 8 glossary reasons marked «уточнить» first; the snapshot is taken after that.
+
+### Post-wave recheck list
+
+After wave 2 the author re-checks these items against codebook v1.2.3: W2-0005, W2-0007, W2-0008, W2-0018, W2-0038, W2-0045, W2-0070, W2-0073, W2-0128, W2-0166, W2-0236, W2-0484, W2-0509, W2-0551.
+
+### Codebook v1.2.3: the wave-2 agreements
+
+The author's 21 agreements go into the codebook where an existing section covers the case; new sections only where none does.
+
+| agreements | codebook |
+|---|---|
+| 1 only visible text; 5 indirect evaluation of government action; 6 «правильно» / «дұрыс», «нормально» | §2.1 |
+| 7 tag `OFFICIAL_QUOTE:+1` / `OFFICIAL_QUOTE:-1`, with the list of who is tagged | §3.3 (rule (e) paragraph extended; new paragraph and list) |
+| 21 informational question -> 0 | §3.4 (example) |
+| 2 short text without a visible subject | §3.5 |
+| 4 government reports | §3.6 |
+| 14 correction to a media outlet with its own economic content | §3.7 (third bullet) |
+| 19 advertising, optional note | §3.9 |
+| 8, 9, 10, 11, 12, 15 off_topic / other boundaries | §3.10 (new table) |
+| 18 duplicates and one story in two languages | §3.11 (new) |
+| 20 unsuitable content, note `#неприемлемо` | §3.12 (new) |
+| 13 utilities; 16 fuel; 17 pensioners as borrowers | §4 table (`tariffs`, `fuel`, `pensions` rows) |
+| 3 confidence scale | §6 table; irony stays in §3.2 (not repeated) |
+
+- **No W2 ids in the codebook.** Its PDF goes into the kappa package, and the second coder sees only K2 ids. Agreement 21 cites W2-0174 as its example, and the glossary row «собственная русская речь автора с «деп»» cites W2-0703. Both references are kept here only. The build checks the codebook text for W2 ids (`coder2_package.free_of_item_ids`).
+- **Constructed examples.** Of 12 distinctive example phrases in the agreements, 1 occurs in a kappa text. This is a count only; which phrase was not checked. A codebook example taken from a kappa document would give the second coder the answer for that document. So v1.2.3 uses constructed examples. Lexical markers of the rules stay as the author wrote them, for example «успешно», «стабильно», «правильно» / «дұрыс», «қолдаймын», «распил бюджета», «обсудили торгово-экономическое сотрудничество».
+- **Gold labels are not changed.**
+
+**Decisions on the first draft (2026-10-16).**
+
+1. **Rule (e) is extended; a change from v1.2.**
+   - Before: v1.2 applied rule (e) only to the direct speech of an official of the channel's own body.
+   - Now: OFFICIAL_QUOTE covers direct speech, or indirect speech explicitly attributed to a named person, of any Kazakhstani official on the list in item 8.
+   - Reason: the annotator is blind to the channel, and post-processing applies rule (e) only in the government layer, by metadata.
+2. **Digests.**
+   - One economic item in one line -> `off_topic`.
+   - Two or more economic items of any length, or one item with content -> topic by those items. Two one-line economic items -> topic.
+3. **`fuel` keeps the v1.1 scope:** domestic fuel prices — retail, wholesale and discounted fuel for farmers. Quality, production or volumes without a price -> `other`. Agreement 16 is rewritten this way; the first draft's «цена на заправке» is withdrawn.
+4. **§3.7.** The example «…цены выросли вдвое, хватит врать» stays -1. Agreement 14 is clarified:
+   - the reproach to the outlet neither sets nor adds to the sentiment;
+   - the author's own economic claim is evaluated as presented: a protest that prices doubled is presented as harm (-1), unlike a neutral report of a figure (0).
+5. `#неприемлемо` is a fixed tag.
+6. «Неполный контекст» is removed from the reasons for confidence 1.
+7. The note «тот же сюжет, что …» (agreement 18) is optional.
+8. **OFFICIAL_QUOTE is decided by who speaks, not by the channel.**
+   - Tagged: executive state bodies (President's administration, Government, ministries, akimats, National Bank, state agencies) and heads of state holdings and national companies (Samruk-Kazyna, KTZ, KMG, etc.).
+   - Not tagged: deputies, ombudsmen and appointed commissioners, judges, experts, private persons, foreign officials.
+   - The codebook writes the first group as «Президент и Администрация Президента»; the author confirmed on 2026-10-16 that the President himself is included.
+
+**Decisions on the second draft (2026-10-16).**
+- §3.2: `#ирония` is set only on on-topic documents, because the sentiment of an off_topic document is not evaluated.
+- §3.10: agreement 12 gets a composed digest pair, because the corpus has no example (see the calibration section).
+- The diff is approved with these additions; the PDF is made from this version.
+
+**Composed examples vs the kappa sample.** Every composed example in v1.2.3 was checked against the 100 kappa texts:
+- the six §2.1, §3.4 and §3.6 examples of the first draft;
+- the digest pair;
+- the calibration pairs for agreements 10 and 11.
+
+Each was checked whole and by clauses of three words or more (casefold, ё = е). **0 of 13** were found; counts only.
+
+**Rule (e): gold and wave 2 store different things (known difference until the gold recheck).**
+- Gold was labelled with the channel visible. In the government layer, rule (e) of v1.2 is already inside `label_sentiment`: the direct speech of the body's own official set the label. There is no raw label and no tag.
+- Wave 2 is labelled blind. `label_sentiment` is the author's own evaluation (raw). Rule (e) of v1.2.3 is applied in post-processing from the `OFFICIAL_QUOTE` tag and the layer.
+- **Plan (2026-10-16):** in the post-wave gold recheck the author adds `OFFICIAL_QUOTE` tags to gold. The candidates come from the same fixed marker list (`wave2_recheck_markers.py official` lists wave 2, then gold). Wherever the official's speech set the gold label, the author also records the raw sentiment (the author's own evaluation). Then gold and wave 2 store the same two quantities: raw, and post-processed. Field names are decided at the recheck.
+- How rule (e) can enter S_gov is an open specification decision: `docs/SENTIMENT_MODEL_DESIGN_2026-10-11.md`, §11.
+
+**Irony boundary.** At 2026-10-16 20:29 (Astana) 717 items were labelled without gaps; the next unlabelled item is **W2-0718**. From W2-0718 on, the primary annotator tags `#ирония` consistently. Candidates before it are listed after the wave (below); during the recheck the author decides whether to tag them or to record the boundary as a limitation.
+
+**Notes and tags.** Only 2 of the 717 labelled items have notes. So no OFFICIAL_QUOTE tag exists yet, and rule (e) cannot be applied to wave 2 until the recheck adds the tags. In the recheck pass the author adds tags without changing the sentiment, unless a clear error is found.
+
+### Recheck candidate lists (prepared, not run)
+
+`scripts/wave2_recheck_markers.py` builds three lists for the recheck.
+- Each list holds ids only: W2 ids, and gold uuids for the gold part. No layer, kappa or drift information is printed.
+- Every command refuses to run until wave 2 is complete. Gold holds the drift documents, and no list may show the author one of them before it is reached blind.
+- Matching uses Python `re` (`wave2_labelling.matches`), not pandas or pyarrow string methods (RE2 lesson).
+- The marker lists are fixed in the script before any run:
+
+| list | rule |
+|---|---|
+| `irony` | labelled items before W2-0718 (`--all`: every labelled item) with any of: three or more closing brackets «)))»; 🤣 😂 😆 😅 🙃 😏 🤡 👏; «ну конечно», «ну да», «конечно же», «ага», «как же», «браво», «гениальн-», «молодцы», «вот это да», «спасибо родному / нашему / любимому / дорогому»; «әрине», «иә, иә», «керемет», «жарайсыңдар», «рахмет үкіметке / әкімге / министрге / депутаттарға»; an evaluative word in quotation marks («успешн-», «стабильн-», «рекордн-», «эффективн-», «забот-», «реформ-», «честн-», «прозрачн-», «справедлив-», «развит-», «улучшен-», «доступн-», «социальн-», «модернизац-», «оптимизац-», «народн-», «тұрақты», «табысты», «тиімді», «әділ») |
+| `official` | items labelled **on-topic**, any layer, ids only, with a marker of attributed speech **or any quotation mark** (choice 2026-10-17, below): wave 2, then gold (gold recheck: `OFFICIAL_QUOTE` tags and raw sentiment). Russian: «заявил(а/и)», «отметил», «подчеркнул», «сообщил», «сказал», «пояснил», «добавил», «указал», «напомнил», «акцентировал», «считает / считают», «уверен(а/ы)», «по (его / её / их) словам / мнению». Kazakh: «мәлімдеді», «атап өтті», «атап көрсетті», «баса айтты», «деді», «дейді», «айтты», «айтады», «сөзінше», «пікірінше», «жеткізді», «түсіндірді», «мәлім етті», «хабарлады». Or a title (министр, вице-министр, аким, әкім, премьер, президент, председатель, төраға) followed by a colon or dash and a quotation mark. The Russian and Kazakh verbs of drift criterion (e) are all included. |
+| `fuel` | labelled items with topic `other` whose text has a fuel term (дизтопливо, дизельное топливо, ГСМ, бензин, солярка, жанармай, отын) and a price or discount term (forms of «цена», «стоимость», «льготн-», «удешевл-», «тенге за литр», «баға», «арзан-», «жеңілдік-»): wave 2, then gold. The gold run reports how many of the v1.1 recheck candidates 4130947f, d6835092, 05bd6ed8 it finds. |
+
+### coder2-tool 1.2 (code ready; the packages are not built yet)
+
+- **Hotkeys from one source.** `BLIND_HOTKEYS` plus `BLIND_PRESET_HOTKEYS`; the help line under the form is generated from the same configuration.
+- **Presets as in the blind interface.** `0` fills sentiment 0, `["off_topic"]` and confidence 3; `9` does the same with confidence 2. The button labels are those of `annotation_ui.py`. A preset fills the form only: it does not save and does not touch code-switching or notes.
+- **Physical-key fallback for every hotkey.** If the typed character `e.key` is not a hotkey, the physical key (`e.code`: `Digit<d>`, `Key<X>`, `Enter`) decides. A build with a hotkey that has no physical code is refused.
+  - **Finding:** tool 1.1 fell back to the physical key only when `e.key` was not printable ASCII. Under the Windows Kazakh layout the keys 1 and 6 type «"» and «,», so those two hotkeys did not fire.
+- **Saving.**
+  - Enter saves the document and opens the next one. The labels and timestamps go to the browser's localStorage at that moment; nothing else needs to be pressed.
+  - «Сохранить прогресс в файл» is the former export button, with the same JSON format. A reminder appears at every 25 saved documents: a break, and the file at the end of the session.
+  - «Восстановить из файла» replaces the browser progress with a saved file.
+  - The export format and the importer are unchanged; the importer accepts only exports of tool 1.2 against a 1.2 package.
+- **Storage limitations.**
+  - Field changes before Enter live only in the open page.
+  - Chromium shares localStorage across `file://` pages, and the key is the package hash. So in Chromium a copy of the HTML moved to another folder sees the same progress.
+  - Safari: for websites, Safari deletes script-written storage after 7 days of browser use without a visit to that site. Its behaviour for local files is not documented, so it is treated as a risk; Safari was not tested. The instructions require Chrome.
+  - In every browser, clearing browsing data deletes the progress; the file saved at the end of each session is the backup.
+- **Not logged:** a preset press is not marked in the export. Only the field timestamps are recorded, while the blind interface's event log marks preset fills.
+- **Verified 2026-10-16 in headless Chromium** (synthetic 30-document package, no corpus data):
+  - every hotkey under four layouts (English; Russian; Windows Kazakh; an arbitrary non-Latin character on every key), presets, and the negatives (Ctrl/Cmd, notes field, other keys);
+  - Enter by real key presses;
+  - progress kept after a page reload and in a moved copy;
+  - the reminder exactly once at 25 of 30;
+  - the progress file, made in the browser, accepted by `coder2_import` with 0 problems; restore from a partial and from a complete file;
+  - **negative control:** the same layout test against tool 1.1 from HEAD gives 13 failures (presets, Kazakh 1 and 6).
+
+### Unsuitable content in the kappa sample (screen 2026-10-16)
+
+**Method.** A lexicon fixed before the run, matched case-insensitive with Python `re` on the 100 kappa texts as the package shows them. Only counts were printed; no ids, texts or matched words.
+- **S, sexual content involving minors:** a minor term together with a sexual term in the same text, or a term for child sexual abuse.
+- **V, calls to violence:** imperative or infinitive forms of killing, execution or burning, and Kazakh equivalents.
+
+**Result:**
+- kappa documents flagged: **0** (S 0, V 0);
+- the whole labelling file of 1,502 items: 5 flagged.
+
+**Limitation:** a lexicon misses forms it does not list, so a 0 is not a guarantee.
+
+**Replacement rule (approved by the author on 2026-10-16, with three added conditions).** Nothing has been replaced; the kappa build applies the rule (`coder2_package.replace_unsuitable`).
+- **Flagged:** a kappa document is flagged if the lexicon below matches its text, or if the note on its W2 item contains `#неприемлемо`. Nobody reads the flagged texts.
+- **Replacement:** the first document in a permutation drawn with seed **20261016** (wave-2 documents ordered by doc_id) from the **same block** of the labelling sequence. This keeps one kappa document per block and the K2 order. The replacement must not be:
+  - a kappa document;
+  - a flagged document;
+  - a drift document;
+  - a calibration document;
+  - a text duplicate of another kappa document (same text, ignoring case and spacing).
+- Flagged documents are replaced in labelling order. If a block has no eligible document, the build refuses.
+- **Record:** the pairs, the seed and the SHA-256 of the final list (same nonce and scheme as the registered list) go to `sealed/wave2_kappa_replacements.json`. They are committed with the kappa list after labelling. The manifest and the printed output hold only the number of replacements.
+- **Limitation:** a replaced document's kappa inclusion probability is conditional on content, so the kappa population is the wave-2 sample without flagged content.
+
+```text
+MINOR    \b(реб[её]н\w*|дет(и|ей|ям|ьми|ях|ск\w*)|малолет\w*|несовершеннолет\w*|школьни\w*|подрост\w*|девоч\w*|мальчик\w*|малыш\w*|бала(лар\w*|ны|ға|сы|ның|мен)?|сәби\w*|оқушы\w*|жасөспірім\w*|кәмелетке)\b
+SEXUAL   \b(секс\w*|сексуал\w*|интим\w*|эрот\w*|порн\w*|изнасил\w*|насилов\w*|растл\w*|домогат\w*|похот\w*|голая|голые|голую|обнаж\w*|трах\w*|жыныстық|зорла\w*|педофил\w*)\b
+CSA      \b(педофил\w*|растлен\w*|растлил\w*|детск\w*\s+порн\w*)\b
+VIOLENCE \b(убить|убейте|убей|убивать\s+(их|всех|таких)|расстрел\w*|повесить|перевешать|вешать\s+(их|всех)|сжечь|сожгите|зарезать|перерезать|казнить|казнь|на\s+вилы|гильотин\w*|замочить|уничтожить\s+(их|всех)|смерть\s+(им|всем|предателям|чиновникам)|өлтір\w*|атып\s+таста\w*|асып\s+таста\w*|ату\s+керек|асу\s+керек)\b
+S = (MINOR and SEXUAL) or CSA;  V = VIOLENCE
+```
+
+### Calibration set from wave 2 (rule approved by the author on 2026-10-16)
+
+It replaces the gold calibration of 2026-10-11 (T-01...T-10 from gold); the three codebook examples stay. EX-1 now has the v1.2.3 answer: sentiment 0, with `OFFICIAL_QUOTE:+1` in the notes.
+
+**Pool.** Labelled wave-2 items, drift items excluded, minus:
+- kappa documents (sealed list, hash checked);
+- documents flagged as unsuitable (lexicon or `#неприемлемо`);
+- the post-wave recheck list;
+- confidence 1;
+- texts that repeat the text of a kappa document.
+
+The selection is checked again against each list directly (`check_wave2_calibration`). Pool size is not printed: together with the labelled count it would hint at kappa membership.
+
+**Selection.** Command `coder2_package.py calibration-draw`, seed **20261016**.
+- For each of agreements 4, 5, 8, 9 and 12: the first candidate in a seeded permutation (fixed text patterns `CALIB_AGREEMENTS`), unless skipped for a recorded reason.
+- Then simple random sampling for the rest of the 10 slots.
+- The display order is a permutation from the same generator.
+- Skips and an uncovered agreement do not shift the permutations: the first draw and the final one share every random pick, and the final one adds W2-0180 in the slot of agreement 12.
+
+**Skipped candidates** (do not illustrate the agreement):
+
+| item | agreement | reason |
+|---|---|---|
+| W2-0004 | 4 | a meeting announcement, not a report; the pattern matched «тұрақты бақылауында» |
+| W2-0423 | 4 | a nature story, not a report |
+| W2-0565 | 5 | direct evaluation («безобразие», «издёвка»), not indirect |
+| W2-0441 | 5 | direct evaluation («өтірік», «бастары жасамайтын») |
+| W2-0627 | 5 | direct evaluation («жемқорлар») |
+| W2-0049 | 5 | direct evaluation («хорошо») |
+| W2-0163 | 5 | irony (§3.2), not indirect evaluation |
+
+**Agreement 12 is not covered by a corpus document.** The pool has no Kazakhstan news digest. The 46 pattern candidates are posts with bulleted lines (road closures, quotes introduced by dashes, government announcements). The closest are a digest of foreign economic news, where §3.8 decides, and a bulletin of one indicator (PMI).
+- Agreement 12's slot went to a random document.
+- The author then added a composed digest pair to the codebook (§3.10) and to the calibration instructions.
+- The calibration instructions also carry composed contrast pairs for agreements 10 (personnel) and 11 (diplomacy). None of these is a corpus document.
+
+**First draw (shown to the author):**
+
+| slot | item | role |
+|---|---|---|
+| T-01 | W2-0420 | random |
+| T-02 | W2-0505 | random |
+| T-03 | W2-0665 | random |
+| T-04 | W2-0180 | random (slot of agreement 12) |
+| T-05 | W2-0338 | agreement 4 |
+| T-06 | W2-0246 | agreement 8 |
+| T-07 | W2-0244 | random |
+| T-08 | W2-0122 | agreement 5 |
+| T-09 | W2-0710 | agreement 9 |
+| T-10 | W2-0170 | random |
+
+**Author's check of the first draw (2026-10-16).**
+- **W2-0420 and W2-0180:** the primary annotator's labels change from confidence 3 to **2** (agreement 2: short text without a visible subject).
+  - Done on the author's instruction at 2026-10-16 21:46:44 in the labelling file. Only `label_confidence` and `labeled_at` changed in these two rows. The previous `labeled_at` values were 2026-10-16T02:32:24 (W2-0420) and 2026-10-15T01:53:41 (W2-0180).
+  - Backup: `labelling/backups/wave2_for_labeling_before_conf2_fix_20261016_214644.parquet`.
+  - The file was written with `annotation_helpers.atomic_save`, so the schema is pinned and the disk is merged. An Arrow comparison with the backup shows these 2 rows x 2 columns as the only difference; the schema and the null counts are unchanged.
+  - The two changes are **not in the interface event log**, so an integrity check over the event log must exclude them by this record.
+- **W2-0246 (T-06):** no `#ирония`. §3.2 now limits the tag to on-topic documents.
+- **Composition:** the author kept W2-0420 (agreement 2), W2-0338 (4), W2-0246 (8), W2-0122 (5) and W2-0710 (9). The five random slots are redrawn from the **on-topic** documents of the pool (by the primary annotator's label), with the same exclusions, by simple random sampling, seed **20261017** (`coder2_package.py calibration-redraw`). The record keeps the first draw as `previous`.
+
+**Final composition** (`data/annotation/wave2/coder2_calibration_draw.json`):
+
+| slot | item | role |
+|---|---|---|
+| T-01 | W2-0358 | random on-topic |
+| T-02 | W2-0710 | agreement 9 |
+| T-03 | W2-0338 | agreement 4 |
+| T-04 | W2-0246 | agreement 8 |
+| T-05 | W2-0706 | random on-topic |
+| T-06 | W2-0122 | agreement 5 |
+| T-07 | W2-0615 | random on-topic |
+| T-08 | W2-0585 | random on-topic |
+| T-09 | W2-0420 | agreement 2 |
+| T-10 | W2-0343 | random on-topic |
+
+**Answers.** The annotator sees the codebook answer with a one-line explanation, not simply the primary annotator's label. The primary annotator's wave-2 labels predate v1.2.3 and carry no tags, so the author checks each selected item against v1.2.3 before the answers are written. Any label the author changes is recorded here.
+
+**Author's check of the redrawn documents (2026-10-17).**
+- **Kept:** W2-0358 (+1 / inflation / 2), W2-0706 (0 / other / 3), W2-0585 (-1 / other / 2), and W2-0343 (+1 / other / 2, provisionally, until the primary annotator sees the full text).
+- **W2-0615 changed:** the label stays -1 / other / 3, and `#ирония` is added to the notes. The text is on-topic, so §3.2 applies: sentiment by the real stance, irony does not lower confidence, the tag is set.
+  - Done at 2026-10-17 00:52:01 in the labelling file. Only `notes` (empty -> «#ирония») and `labeled_at` (2026-10-16T04:20:46 -> 2026-10-17T00:52:01) changed.
+  - Written with `atomic_save`. The Arrow comparison with `labelling/backups/wave2_for_labeling_before_irony_tag_20261017_005201.parquet` shows only this row; the schema is unchanged.
+  - The change is not in the interface event log.
+
+**Story overlap between calibration and kappa (criterion fixed by the author on 2026-10-17, before any check).** A calibration document must not share its story with a kappa document. The second coder would otherwise discuss in the call a story that reappears among the documents they must label independently.
+
+Counted as overlap:
+- (a) named private persons;
+- (b) named specific projects, schemes or cases.
+
+Not counted:
+- public officials (President, ministers, akims);
+- state bodies;
+- large companies and holdings (Samruk-Kazyna, KTZ, KMG, banks).
+
+These appear across the corpus and would match almost everything.
+
+Operationalised here before the check:
+- names count only as proper names in the text, not generic descriptions («строительство АЭС» is not a name);
+- nationwide state programmes and campaigns («Адал азамат», «Таза Қазақстан») are treated like state bodies, for the same reason;
+- toponyms count only as part of a named object (a reservoir named after a town is matched together with «су қоймасы / водохранилище»);
+- channel signatures and author handles are not stories.
+
+**Matching.** Word stems cover Russian and Kazakh case endings; Python `re`, case-insensitive, never pandas or pyarrow string methods. A kappa text overlaps a calibration document if every pattern of one of that document's groups matches it. The output is counts per calibration slot only: no kappa ids, no texts. The stems are in `coder2_package.CALIB_OVERLAP`:
+
+| item | stems (groups) |
+|---|---|
+| W2-0358, W2-0585, W2-0420 | none: no named person, project or case |
+| W2-0710 | Есимхан-; Жанабыл-; Суюншал- / Сүйіншәл- |
+| W2-0338 | Қызылағаш- / Кызылагаш-; Албарбөгет-; Қарақуыс-; Андас-3; Найман + су арна- / канал-; Қонаев су арна- / канал Конаев-; Биопруд-; TALSIM; Қазсушар- / Казсушар- / Казводхоз-; Мөлдір бұлақ; Болашақтың қайнар-; Бәйдібек- + су қойма- / водохранилищ-; Ақтөбе- / Актобе- / Актюбин- + су қойма- / водохранилищ-; Шар су қойма- / Шарск- водохранилищ-; Киров- + су қойма- / водохранилищ-; Қапшағай- / Капшагай- + су қойма- / водохранилищ-; Жабай- + тоған- / пруд- / водохранилищ- |
+| W2-0246 | LRT / ЛРТ / легкорельс- + Алмат- |
+| W2-0706 | Бакал (with case endings, not «бакалея»); Aster Auto / Астер Авто. Shinhan is left out: it is a bank group (excluded category). |
+| W2-0122 | Асар- |
+| W2-0615 | КАЭС / «Казахстанские атомные электрические станции» (named project company). The agency is a state body and Rosatom a large company, so both are excluded; the author's handle is not counted. |
+| W2-0343 | Нурбол- |
+
+**Result (2026-10-17, `coder2_package.py calibration-overlap`):** **0 overlaps in every slot**, so no calibration document was replaced.
+- Positive control: for each of the seven documents with stems, the stems match the document's own text.
+- The three documents without names have no stems.
+- The author saw the full text of W2-0343 (25 words, nothing beyond what was shown).
+
+**Answers** are in `data/annotation/wave2/coder2_calibration_answers.json`: the codebook answer and a one-line explanation per document, worded by the author where the author gave one.
+- Each answer equals the author's current label: sentiment, topics, confidence, code-switching and the tag in the notes.
+- The build refuses if they differ (`answers_mismatch`). So any later label change must be made in the labelling file and recorded here.
+- The explanation for W2-0343 mentions nothing outside the text.
+
+**Final slot -> document mapping.** T-numbers are the display order, a permutation drawn in the redraw. So the kept documents carry new T-numbers; for example W2-0420, T-01 in the first draw, is T-09 now.
+
+| slot | item | role | answer (sentiment / topic / confidence) |
+|---|---|---|---|
+| T-01 | W2-0358 | random on-topic | +1 / inflation / 2 |
+| T-02 | W2-0710 | agreement 9 | 0 / off_topic / 2 |
+| T-03 | W2-0338 | agreement 4 | +1 / other / 3 |
+| T-04 | W2-0246 | agreement 8 | 0 / off_topic / 3 |
+| T-05 | W2-0706 | random on-topic | 0 / other / 3 |
+| T-06 | W2-0122 | agreement 5 | -1 / other / 2 |
+| T-07 | W2-0615 | random on-topic | -1 / other / 3, #ирония |
+| T-08 | W2-0585 | random on-topic | -1 / other / 2 |
+| T-09 | W2-0420 | agreement 2 | 0 / off_topic / 2 |
+| T-10 | W2-0343 | random on-topic | +1 / other / 3 |
+
+**Decisions on the answers (2026-10-17).**
+- **W2-0343, confidence 2 -> 3.** The full text is unambiguous praise with named benefits (people satisfied, loans closed, tuition paid). By v1.2.3 any attentive annotator gives the same label. The author's 2 came from context outside the text, which agreement 1 excludes.
+  - The label is now +1 / other / 3, and the answer follows it.
+  - Changed at 2026-10-17 01:42:25: only `label_confidence` and `labeled_at` (2026-10-16T01:26:55 -> 2026-10-17T01:42:25). Backup `labelling/backups/wave2_for_labeling_before_conf3_fix_20261017_014225.parquet`; the Arrow comparison shows only this row; the schema is unchanged.
+  - The change is not in the interface event log.
+- **W2-0710:** confidence stays 2. Only the explanation changes: «Договорённость 9: деньги частных лиц, бюджетных денег нет -> off_topic. Уверенность 2: совет о легальном доходе от рекламы можно прочитать как экономический предмет.»
+
+### Official-speech marker list: variants before the first run (counts only, 2026-10-17)
+
+The author chooses before the first run; the choice is recorded here. «+ quotes» adds any quotation mark (« » " " " ").
+
+| documents | current list | list + quotes |
+|---|---:|---:|
+| gold, all 500 | 88 | 183 |
+| gold on-topic (214) | 44 | 97 |
+| gold on-topic government (47) | 15 | 41 |
+| wave-2 sample, all 1,482 | 280 | 487 |
+| wave-2 government (302) | 106 | 188 |
+
+The «+ quotes» count of gold on-topic government documents (41) equals drift criterion (e).
+
+**Choice (2026-10-17): the list with quotation marks.** In gold it recovers all 41 government on-topic documents of drift criterion (e).
+- The recheck lists only documents the primary annotator labelled on-topic: off_topic sentiment is not evaluated, so a tag there has no use.
+- The list covers all layers and gives ids only, without layer information. This keeps sentiment-design option (c) open and the layer hidden.
+- Counts before the first run (2026-10-17):
+  - wave 2: 75 of the 717 items labelled so far (10.5 %); projection for all 1,502 items about 157 (95 % interval about 133-181), since the labelling order is random;
+  - gold: 97.
+
+### Kappa computation (pre-registered by the author on 2026-10-17, before any second-coder label exists)
+
+- **Frozen snapshot.** The primary annotator's wave-2 labels are frozen when wave 2 is complete.
+  - This happens before any post-wave recheck changes a label, and in any case before the primary annotator sees any second-coder label.
+  - `wave2_labelling.py freeze` copies the labelling file and its event log to `labelling/frozen/` once, and writes their SHA-256 to `wave2_frozen_labels.json`. The hashes are recorded here at that time.
+  - Kappa and drift are computed on the snapshot.
+  - `coder2_import.py` refuses to read a second-coder export until the snapshot exists and its copies match the recorded hashes.
+- **Time of first labelling.** It is the time of the item's **first `save` event** in the frozen event log, not `labeled_at`: `labeled_at` is overwritten by re-saves and by edits outside the interface.
+  - The event log stores `t` as Unix epoch seconds (`time.time()`), which is UTC.
+  - Checked on 2026-10-17: every labelled kappa document has a save event (0 missing).
+  - If a kappa document has no save event at computation time, the count is reported. Such a document is not silently timed by `labeled_at`.
+- **Re-saves** (yes/no, 2026-10-17): **yes**. At least one kappa or drift document was saved more than once in the interface. No edit outside the interface touched a kappa or drift document. The snapshot holds the last saved labels.
+- **Primary kappa:** on all kappa documents.
+- **Secondary kappa:** on the kappa documents whose first save is strictly later than the committer time of the commit that adds codebook v1.2.3 to `docs/annotation_guidelines.md`.
+  - That commit carries this definition.
+  - The next commit records that commit's hash and committer timestamp.
+  - The cutoff is computed from the hash (`git show -s --format=%ct <hash>`, Unix seconds) and compared with the event times in UTC.
+  - No per-agreement dates.
+- **Reporting:** no ids, dates or per-document counts are shown to the author. Only the two kappa totals are reported, after the second coder's labels arrive.
+**Kappa statistics (pre-registered by the author on 2026-10-17, together with codebook v1.2.3).**
+
+All statistics are computed on the frozen snapshot against the second coder's import. The primary kappa uses all kappa documents, the secondary only those after the v1.2.3 cutoff; both use the same statistics.
+
+1. **Relevance** (on-topic vs `off_topic`, binary): Cohen's κ.
+2. **Sentiment** (-1 / 0 / +1): Cohen's κ, unweighted.
+   - Only documents that **both** coders labelled on-topic count: `off_topic` carries a sentinel 0, which is not a sentiment judgement.
+   - Linear-weighted κ is a secondary statistic.
+3. **Code-switching** (yes / no): Cohen's κ, comments only.
+4. **Topics:** κ per topic, only for topics with at least 10 positive labels by either coder; the rest are reported descriptively.
+5. **Secondary statistics:**
+   - one Cohen's κ over the four classes {-1, 0, +1, off_topic} on all kappa documents, which captures relevance and sentiment disagreements together;
+   - Gwet's AC1 alongside κ for relevance and code-switching, because it is robust to skewed prevalence.
+   - Reference, verified on Crossref on 2026-10-17: Gwet, K. L. (2008). Computing inter-rater reliability and its variance in the presence of high agreement. *British Journal of Mathematical and Statistical Psychology*, 61(1), 29-48. doi:10.1348/000711006X126600. Crossref gives the print year 2008 and online publication 2010.
+
+**For each statistic report:**
+- percent agreement;
+- the prevalence of each category for each coder;
+- the number of documents;
+- a 95 % bootstrap CI over documents (2,000 resamples, recorded seed).
+
+The statistics are **not** weighted by inclusion probabilities: this is reliability on the sample, not a population estimate. Confidence is reported descriptively only.
+
+6. **Interpretation**, pre-registered, applied to the **point estimates** of the primary κ for relevance (1) and sentiment (2):
+   - >= 0.8 good;
+   - 0.6-0.8 acceptable;
+   - < 0.6: review the disagreements and revise the codebook as a new recorded version.
+
+   Report whether each CI lower bound clears 0.6, but the decision follows the point estimate. Kappa documents are never relabelled toward the second coder's labels. If the codebook is revised after a low κ, any new agreement estimate uses new documents, not the same 100.

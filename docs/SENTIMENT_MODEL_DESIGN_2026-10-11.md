@@ -1020,3 +1020,34 @@ Not audited, because §11 gives no bibliographic fields for them: Kiefer and Vog
 | E6 Granger, size of the true-null directions | R = 100, rejection <= 0.12 | S_mass -> S_gov 0.13 | Over 1,000 replications the same test rejects at 0.054, and the single-equation F at 0.051, so 0.13 was a sampling fluctuation. Changed to R = 300, <= 0.10 (nominal + about 4 binomial SD) | 0.047, 0.077, 0.043 |
 | E5 VAR order | modal BIC order = 3 | BIC: order 1 in 83, order 2 in 17 of 100 | This is a property of BIC here (penalty of k² = 9 parameters per lag), not a code error. Replaced by an independent recomputation of the AIC/BIC/HQIC choice (log det Σ on a common sample). The BIC distribution is reported as an observation | 100 of 100 agree |
 | E7 Ljung-Box power | S_blog without its own lag rejected >= 0.80 | 0.74 | The 0.80 had no derivation. Replaced by a residual with known strong autocorrelation (S_gov without its own lag, ρ₁ ~ 0.6, n*Σρ_k² ~ 110 at χ²(14), power ~ 1): >= 0.95. The S_blog case is reported as an observation | 1.00; S_blog 0.74 |
+
+**Open specification decision: rule (e) and the training target** (2026-10-16; recorded, nothing decided)
+
+Rule (e) of the codebook says: in a government channel, the evaluative speech of a listed Kazakhstani official is the channel's position. From v1.2.3 it covers direct speech and indirect speech explicitly attributed to a named person (codebook §3.3; `docs/WAVE2_DECISIONS_2026-10-05.md`).
+
+**What the current design trains on.** §1 trains on `label_sentiment` of on-topic documents from gold, recall and wave 2. In the government layer these are not the same quantity:
+- **gold:** labelled with the channel visible. Rule (e) of v1.2 (direct speech of the body's own official) is already inside the label. There is no raw label and no tag.
+- **wave 2:** labelled blind. The label is the author's own evaluation (raw). Rule (e) of v1.2.3 is to be applied in post-processing, from the `OFFICIAL_QUOTE` tag and the layer.
+
+So the planned training set mixes post-processed gold labels with raw wave-2 labels. The series is built from model predictions on the whole corpus, not from labels, so rule (e) can enter S_gov only through the model.
+
+**Candidates.** Markers of attributed speech or any quotation mark, `scripts/wave2_recheck_markers.py`; the author chose the list with quotation marks on 2026-10-17. Counts only, 2026-10-17:
+
+| documents | government | blogger | mass |
+|---|---|---|---|
+| gold, on-topic (214) | 41 of 47 | 51 of 85 | 5 of 82 |
+| wave-2 sample, all 1,482 (on-topic not known until labelled) | 188 of 302 | 252 of 347 | 47 of 833 |
+
+- A marker is not a tag: these counts are upper bounds, and the recheck decides each document.
+- The recheck lists only documents the primary annotator labelled on-topic, in all layers, without layer information. On-topic candidates are 97 in gold. In wave 2 they are 75 among the 717 items labelled so far; the projection for all 1,502 is about 157 (95 % interval about 133-181). The labelling order is random, so the labelled part is a random subsample.
+- No wave-2 document has a tag yet: 2 of the 717 labelled items have any note.
+
+**Options.**
+
+| option | what the series measures | tagged examples needed | what can be checked on gold and wave 2 |
+|---|---|---|---|
+| (a) train on raw labels; rule (e) stays out of the series | the authors' own evaluation in every layer, including government channels | none for training. Gold needs a raw label wherever the official's speech set the gold label (gold recheck; at most 41 government on-topic candidates) | how many government labels differ between raw and post-processed, in gold and in wave 2: the size of what (a) leaves out of S_gov |
+| (b) train on post-processed labels, with the layer as a model input, or a separate government-layer model | rule (e) inside S_gov, learned from text and layer | a tag decision for every government on-topic training document with a marker (gold <= 41; wave 2 <= 188 of all sampled government documents, on-topic share not known yet) and raw labels in gold. A government-only model trains on government on-topic documents only: gold 47 plus wave-2 government on-topic (302 sampled, on-topic count not known yet) | CV within the government layer; on tagged documents, whether the predictions follow the post-processed label rather than the raw one |
+| (c) a second target: the sign of the official's quoted evaluation, predicted for every document and applied in post-processing to government-layer predictions | rule (e) applied explicitly, as in the codebook | tags with a sign from all layers, since the tag depends on who speaks, not on the channel: on-topic candidates gold 97, wave 2 about 157 (projection). The number of tags of each sign is known only after the recheck, and both signs must occur | CV accuracy of the sign classifier on gold and wave-2 tags; agreement of the post-processed prediction with the post-processed label in the government layer |
+
+How many tags are enough for (b) or (c) is not set here. It depends on the tag counts after the recheck, which are not known yet.

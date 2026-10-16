@@ -105,9 +105,11 @@ def i1_good() -> None:
         exp = Path(tmp) / "export.json"
         exp.write_text(export_text(payload), encoding="utf-8")
         out = Path(tmp) / "out" / "kappa_coder2.parquet"
-        report = ci.run_import(exp, pkg, out)
+        blocked = raises(lambda: ci.run_import(exp, pkg, out, frozen_ok=lambda: False), SystemExit) and not out.exists()
+        report = ci.run_import(exp, pkg, out, frozen_ok=lambda: True)
         frame = pd.read_parquet(out)
         schema = pq.read_schema(out)
+    check(blocked, "метки владельца не заморожены → импорт отказывает до чтения экспорта, файл не записан")
     check([(f.name, str(f.type)) for f in schema] == SCHEMA_LITERAL, f"Arrow-схема = литералу: {schema.names}")
     check(frame["doc_id"].tolist() == [it["id"] for it in items], "строки в порядке пакета, id K2-NNN")
     check(frame["label_sentiment"].tolist() == [1, 0, -1, 0, 0, -1]
@@ -156,7 +158,7 @@ def i3_protect() -> None:
         exp.write_text(export_text(good_payload(items, sha)), encoding="utf-8")
         existing = Path(tmp) / "kappa_coder2.parquet"
         existing.write_bytes(b"old")
-        refused = raises(lambda: ci.run_import(exp, pkg, existing), SystemExit)
+        refused = raises(lambda: ci.run_import(exp, pkg, existing, frozen_ok=lambda: True), SystemExit)
         check(refused and existing.read_bytes() == b"old", "существующий файл не перезаписывается")
         for target, name in ((cp.H.SAMPLE_PARQUET, "золотой набор"), (wl.LABELLING_DIR / "x.parquet", "labelling/"),
                              (cp.bws.WAVE2_DIR / cp.bws.SEALED_DIRNAME / "x.parquet", "sealed/")):

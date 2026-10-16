@@ -5,6 +5,9 @@ HTML T-01...T-10 и HTML кодбука для PDF.
   venv\\Scripts\\python scripts\\coder2_package.py guidelines --out <файл.html>
   venv\\Scripts\\python scripts\\coder2_package.py kappa --guidelines-pdf <PDF> [--replace]
   venv\\Scripts\\python scripts\\coder2_package.py calibration --guidelines-pdf <PDF> [--replace]
+  venv\\Scripts\\python scripts\\coder2_package.py calibration-draw [--skip W2-NNNN:причина] [--uncovered N:причина]
+  venv\\Scripts\\python scripts\\coder2_package.py calibration-redraw --keep W2-NNNN:договорённость ... [--n 5]
+  venv\\Scripts\\python scripts\\coder2_package.py calibration-overlap
 """
 from __future__ import annotations
 
@@ -82,14 +85,14 @@ R2_WITHOUT_SMI = re.compile(r"опечат|ошиб|исправьте|непр�
 # В пуле калибровки нет +1 и нет on-topic документов government, поэтому они даны здесь.
 CODEBOOK_EXAMPLES: tuple[dict, ...] = (
     {"id": "EX-1", "text": 'Министр: "Новый закон даст 2000 рабочих мест"',
-     "context": "Пример кодбука (не документ корпуса). Пост в канале госоргана; в кавычках — прямая речь "
-                "должностного лица этого органа.",
-     "sentiment": 1, "topics": None, "topic_note": "Тема для этого примера в кодбуке не задана.",
-     "section": "§3.3 (v1.2), §2.1",
-     "explanation": "В канале госоргана прямая речь его должностного лица — позиция самого канала; она "
-                    "размечается по оценке, выраженной в речи. Названа польза для людей («даст 2000 рабочих "
-                    "мест») → +1. Речь экспертов, депутатов, бизнеса и иностранных должностных лиц в таком "
-                    "канале — по общему правилу: без оценки автора поста → 0."},
+     "context": "Пример кодбука (не документ корпуса). В кавычках — прямая речь должностного лица (министр). "
+                "Канал в слепой разметке не виден; в канале госоргана правило (e) применит постобработка.",
+     "sentiment": 0, "topics": None, "topic_note": "Тема для этого примера в кодбуке не задана.",
+     "section": "§3.3 (v1.2.3), §2.1",
+     "explanation": "Автор поста своей оценки не добавляет → 0. Оценочная речь министра, явно приписанная ему "
+                    "(названа польза — «даст 2000 рабочих мест»), → в примечании OFFICIAL_QUOTE:+1; в канале "
+                    "госоргана постобработка даст +1. Депутаты, эксперты, частные и иностранные лица тегом не "
+                    "отмечаются."},
     {"id": "EX-2", "text": "Правительство поручило построить завод",
      "context": "Пример кодбука (не документ корпуса). Пост в канале госоргана: поручение.",
      "sentiment": 0, "topics": None, "topic_note": "Тема для этого примера в кодбуке не задана.",
@@ -104,6 +107,228 @@ CODEBOOK_EXAMPLES: tuple[dict, ...] = (
      "section": "§2.1, §4",
      "explanation": "«Дұрыс шешім» (правильное решение) — одобрение меры → +1."},
 )
+
+# Неприемлемый контент и замена в каппе (правило автора 2026-10-16)
+# Словарь зафиксирован до первого прогона и дословно записан в WAVE2_DECISIONS
+# (раздел «Unsuitable content»): S = (MINOR и SEXUAL) или CSA; V = VIOLENCE. Тексты
+UNSUITABLE_MINOR = re.compile(r"\b(реб[её]н\w*|дет(и|ей|ям|ьми|ях|ск\w*)|малолет\w*|несовершеннолет\w*|школьни\w*|"
+                              r"подрост\w*|девоч\w*|мальчик\w*|малыш\w*|бала(лар\w*|ны|ға|сы|ның|мен)?|сәби\w*|"
+                              r"оқушы\w*|жасөспірім\w*|кәмелетке)\b", re.I)
+UNSUITABLE_SEXUAL = re.compile(r"\b(секс\w*|сексуал\w*|интим\w*|эрот\w*|порн\w*|изнасил\w*|насилов\w*|растл\w*|"
+                               r"домогат\w*|похот\w*|голая|голые|голую|обнаж\w*|трах\w*|жыныстық|зорла\w*|"
+                               r"педофил\w*)\b", re.I)
+UNSUITABLE_CSA = re.compile(r"\b(педофил\w*|растлен\w*|растлил\w*|детск\w*\s+порн\w*)\b", re.I)
+UNSUITABLE_VIOLENCE = re.compile(r"\b(убить|убейте|убей|убивать\s+(их|всех|таких)|расстрел\w*|повесить|перевешать|"
+                                 r"вешать\s+(их|всех)|сжечь|сожгите|зарезать|перерезать|казнить|казнь|на\s+вилы|"
+                                 r"гильотин\w*|замочить|уничтожить\s+(их|всех)|"
+                                 r"смерть\s+(им|всем|предателям|чиновникам)|өлтір\w*|атып\s+таста\w*|"
+                                 r"асып\s+таста\w*|ату\s+керек|асу\s+керек)\b", re.I)
+UNSUITABLE_TAG = "#неприемлемо"
+REPLACE_SEED = 20261016
+REPLACEMENTS_SEALED_NAME = "wave2_kappa_replacements.json"
+
+
+def unsuitable(texts: list[str], notes: list[str] | None = None) -> np.ndarray:
+    """Словарь S или V (модуль re) или тег автора #неприемлемо в примечаниях."""
+    texts = ["" if H.is_missing(t) else str(t) for t in texts]
+    s = (wl.matches(texts, UNSUITABLE_MINOR) & wl.matches(texts, UNSUITABLE_SEXUAL)) | wl.matches(texts, UNSUITABLE_CSA)
+    flags = s | wl.matches(texts, UNSUITABLE_VIOLENCE)
+    if notes is not None:
+        flags |= np.array([not H.is_missing(n) and UNSUITABLE_TAG in str(n) for n in notes], dtype=bool)
+    return flags
+
+
+def norm_text(text) -> str:
+    """Текст для сравнения дублей: без регистра и лишних пробелов."""
+    return " ".join(("" if H.is_missing(text) else str(text)).casefold().split())
+
+
+def block_of(order: np.ndarray, k: int) -> np.ndarray:
+    """Номер блока каппы по позиции в последовательности (как build_wave2_sample.labelling_order)."""
+    bounds = [b[-1] for b in np.array_split(np.arange(len(order)), k)]
+    return np.searchsorted(bounds, order)
+
+
+def replace_unsuitable(key: pd.DataFrame, kappa_ids: list[str], flagged: set[str], drift_ids: set[str],
+                       calib_ids: set[str], texts: dict[str, str], seed: int = REPLACE_SEED
+                       ) -> tuple[list[str], list[tuple[str, str]]]:
+    """Замена отмеченных документов каппы (правило автора 2026-10-16). Документы"""
+    key = key.sort_values("doc_id").reset_index(drop=True)
+    order = dict(zip(key["doc_id"], key["order"]))
+    blocks = dict(zip(key["doc_id"], block_of(key["order"].to_numpy(), len(kappa_ids))))
+    missing = [d for d in kappa_ids if d not in order]
+    if missing:
+        raise ValueError(f"документов каппы нет в выборке волны 2: {len(missing)}")
+    current = list(kappa_ids)
+    rng = np.random.default_rng(seed)
+    pairs: list[tuple[str, str]] = []
+    for old in sorted((d for d in kappa_ids if d in flagged), key=lambda d: order[d]):
+        others = {norm_text(texts.get(d)) for d in current if d != old}
+        cands = key.loc[[blocks[d] == blocks[old] for d in key["doc_id"]], "doc_id"].tolist()
+        pick = next((c for c in (cands[i] for i in rng.permutation(len(cands)))
+                     if c not in current and c not in flagged and c not in drift_ids and c not in calib_ids
+                     and norm_text(texts.get(c)) not in others), None)
+        if pick is None:
+            raise ValueError(f"в блоке {blocks[old]} нет документа для замены")
+        current[current.index(old)] = pick
+        pairs.append((old, pick))
+    return current, pairs
+
+
+# Калибровка из волны 2 (правило автора 2026-10-16)
+CALIB_W2_SEED = 20261016
+CALIB_W2_RANDOM = 5
+POST_WAVE_RECHECK: tuple[str, ...] = ("W2-0005", "W2-0007", "W2-0008", "W2-0018", "W2-0038", "W2-0045", "W2-0070",
+                                      "W2-0073", "W2-0128", "W2-0166", "W2-0236", "W2-0484", "W2-0509", "W2-0551")
+DIGEST_LINE = re.compile(r"^\s*([•▪▫◾◽➖➡▶🔹🔸🔺🔻📌📍✅❗️⚡️*–—-]|\d{1,2}[.)])", re.M)
+CALIB_AGREEMENTS: dict[str, dict] = {
+    "4": {"what": "отчёт власти (§3.6)", "comment": False,
+          "pattern": re.compile(r"\b(стабильн\w*|без\s+сбоев|положительн\w*\s+динамик\w*|успешн\w*|рекордн\w*|"
+                                r"рабочих\s+мест|жұмыс\s+орн\w*|тұрақты|табысты)\b", re.I)},
+    "5": {"what": "косвенная оценка действия власти (§2.1)", "comment": True, "nonzero": True,
+          "pattern": re.compile(r"\b(власт\w*|правительств\w*|акимат\w*|аким\w*|министр\w*|закон\w*|депутат\w*|"
+                                r"үкімет\w*|әкім\w*|билік\w*|заң\w*)\b", re.I)},
+    "8": {"what": "транспорт и инфраструктура (§3.10)",
+          "pattern": re.compile(r"\b(рейс\w*|маршрут\w*|авиа\w*|аэропорт\w*|железнодорож\w*|вокзал\w*|трасс\w*|"
+                                r"автобус\w*|поезд\w*|ұшақ\w*|теміржол\w*|әуежай\w*)\b", re.I)},
+    "9": {"what": "преступления и коррупция (§3.10)",
+          "pattern": re.compile(r"\b(хищени\w*|коррупц\w*|взятк\w*|мошенни\w*|пирамид\w*|контрабанд\w*|ущерб\w*|"
+                                r"распил\w*|тендер\w*|сыбайлас\w*|алаяқ\w*)\b", re.I)},
+    "12": {"what": "дайджест (§3.10)", "min_lines": 3,
+           "pattern": re.compile(r"\b(главное\s+за|дайджест\w*|коротко\s+о\s+главном|итоги\s+(дня|недели)|"
+                                 r"негізгі\s+жаңалық\w*)\b", re.I)},
+}
+
+
+def agreement_candidates(pool: pd.DataFrame, spec: dict) -> np.ndarray:
+    """Кандидаты договорённости: шаблон текста (для дайджеста - или >= min_lines пунктов) и фильтры."""
+    texts = ["" if H.is_missing(t) else str(t) for t in pool["text"]]
+    hit = wl.matches(texts, spec["pattern"])
+    if "min_lines" in spec:
+        hit |= np.array([len(DIGEST_LINE.findall(t)) >= spec["min_lines"] for t in texts], dtype=bool)
+    if "comment" in spec:
+        hit &= pool["is_comment"].astype(bool).to_numpy() == spec["comment"]
+    if spec.get("nonzero"):
+        hit &= (pool["label_sentiment"].astype("Int64") != 0).fillna(False).to_numpy(dtype=bool)
+    return hit
+
+
+def wave2_calibration_pool(labelling: pd.DataFrame, items: pd.DataFrame, kappa_ids: set[str]) -> pd.DataFrame:
+    """Пул калибровки из волны 2 (строки файла разметки); исключения - в шапке раздела."""
+    kind = items.set_index("item_id")["kind"]
+    source = items.set_index("item_id")["source_id"]
+    lab = labelling[labelling["label_sentiment"].notna()].copy()
+    lab["source_id"] = lab["doc_id"].map(source)
+    kappa_texts = {norm_text(t) for t in labelling.loc[labelling["doc_id"].map(source).isin(kappa_ids), "text"]}
+    keep = ((lab["doc_id"].map(kind) == "wave2") & ~lab["source_id"].isin(kappa_ids)
+            & ~unsuitable(lab["text"].tolist(), lab["notes"].tolist())
+            & ~lab["doc_id"].isin(POST_WAVE_RECHECK) & (lab["label_confidence"].astype("Int64") != 1).fillna(True)
+            & ~lab["text"].map(norm_text).isin(kappa_texts))
+    return lab[keep.to_numpy(dtype=bool)].sort_values("doc_id").reset_index(drop=True)
+
+
+def select_wave2_calibration(pool: pd.DataFrame, skip: set[str] = frozenset(), seed: int = CALIB_W2_SEED,
+                             n_random: int = CALIB_W2_RANDOM, uncovered: set[str] = frozenset()
+                             ) -> list[tuple[str, str]]:
+    """[(договорённость или «random», W2-id)] в порядке показа. По каждой договорённости -"""
+    unknown = set(uncovered) - set(CALIB_AGREEMENTS)
+    if unknown:
+        raise ValueError(f"нет таких договорённостей: {sorted(unknown)}")
+    rng = np.random.default_rng(seed)
+    chosen: list[tuple[str, str]] = []
+    taken: set[str] = set()
+    for name, spec in CALIB_AGREEMENTS.items():
+        cands = pool.loc[agreement_candidates(pool, spec), "doc_id"].tolist()
+        perm = rng.permutation(len(cands))
+        if name in uncovered:
+            continue
+        pick = next((cands[i] for i in perm if cands[i] not in skip | taken), None)
+        if pick is None:
+            raise ValueError(f"договорённость {name}: в пуле нет кандидата")
+        chosen.append((name, pick))
+        taken.add(pick)
+    n_random += len(uncovered)
+    rest = pool["doc_id"].tolist()
+    picks = [rest[i] for i in rng.permutation(len(rest)) if rest[i] not in skip | taken][:n_random]
+    if len(picks) < n_random:
+        raise ValueError(f"пул мал: случайных {len(picks)} < {n_random}")
+    chosen += [("random", p) for p in picks]
+    return [chosen[i] for i in rng.permutation(len(chosen))]
+
+
+CALIB_REDRAW_SEED = 20261017
+
+_RESERVOIR = r"су\s+қойма\w*|водохранилищ\w*"
+CALIB_OVERLAP: dict[str, list[list[str]]] = {
+    "W2-0358": [], "W2-0585": [], "W2-0420": [],
+    "W2-0710": [[r"есимхан\w*"], [r"жанабыл\w*"], [r"суюншал\w*|сүйіншәл\w*"]],
+    "W2-0338": [[r"қызылағаш\w*|кызылагаш\w*"], [r"албарбөгет\w*|албарбогет\w*"], [r"қарақуыс\w*|каракуыс\w*"],
+                [r"андас\w*\W*3"], [r"найман\w*", r"су\s+арна\w*|канал\w*"],
+                [r"қонаев\w*\s+су\s+арна\w*|конаев\w*\s+канал\w*|канал\w*\s+(им\w*\.?\s+)?(д\.\s*)?конаев\w*"],
+                [r"биопруд\w*"], [r"\btalsim\b"], [r"қазсушар\w*|казсушар\w*|казводхоз\w*"],
+                [r"мөлдір\s+бұлақ\w*|молдир\s+булак\w*"], [r"болашақтың\s+қайнар\w*"],
+                [r"бәйдібек\w*|байдибек\w*", _RESERVOIR], [r"ақтөбе\w*|актобе\w*|актюбин\w*", _RESERVOIR],
+                [r"\bшар\s+су\s+қойма\w*|шарск\w*\s+водохранилищ\w*"], [r"киров\w*", _RESERVOIR],
+                [r"қапшағай\w*|капшагай\w*", _RESERVOIR], [r"жабай\w*", r"тоған\w*|пруд\w*|водохранилищ\w*"]],
+    "W2-0246": [[r"\blrt\b|\bлрт\b|легкорельс\w*", r"алмат\w*"]],
+    "W2-0706": [[r"\bбакал(а|у|ом|е|ды|дың|ға|мен)?\b"], [r"aster\s*auto|астер\s*авто"]],
+    "W2-0122": [[r"\bасар\w*"]],
+    "W2-0615": [[r"\bкаэс\b|казахстанск\w*\s+атомн\w*\s+электрическ\w*\s+станц\w*|"
+                 r"қазақстан\w*\s+атом\w*\s+электр\w*\s+станс\w*"]],
+    "W2-0343": [[r"нурбол\w*"]],
+}
+
+
+def overlap_count(texts: list, groups: list[list[str]]) -> int:
+    """Сколько текстов пересекаются с документом: все шаблоны одной из групп (модуль re)."""
+    if not groups or not texts:
+        return 0
+    clean = ["" if H.is_missing(t) else str(t) for t in texts]
+    hit = np.zeros(len(clean), dtype=bool)
+    for group in groups:
+        both = np.ones(len(clean), dtype=bool)
+        for pattern in group:
+            both &= wl.matches(clean, re.compile(pattern, re.I))
+        hit |= both
+    return int(hit.sum())
+
+
+def on_topic_mask(frame: pd.DataFrame) -> np.ndarray:
+    """On-topic по метке основного разметчика: off_topic нет среди тем."""
+    return np.array(["off_topic" not in H.parse_topics(v) for v in frame["label_topic"]], dtype=bool)
+
+
+def redraw_on_topic(pool: pd.DataFrame, keep: dict[str, str], n: int, seed: int = CALIB_REDRAW_SEED
+                    ) -> list[tuple[str, str]]:
+    outside = [d for d in keep if d not in set(pool["doc_id"])]
+    if outside:
+        raise ValueError(f"оставленные документы не из пула: {len(outside)}")
+    cands = pool.loc[on_topic_mask(pool) & ~pool["doc_id"].isin(keep).to_numpy(), "doc_id"].tolist()
+    if len(cands) < n:
+        raise ValueError(f"on-topic в пуле {len(cands)} < {n}")
+    rng = np.random.default_rng(seed)
+    picks = [cands[i] for i in sorted(rng.choice(len(cands), n, replace=False))]
+    chosen = [(a, d) for d, a in keep.items()] + [("random-on-topic", d) for d in picks]
+    return [chosen[i] for i in rng.permutation(len(chosen))]
+
+
+def check_wave2_calibration(selected: list[str], labelling: pd.DataFrame, items: pd.DataFrame,
+                            kappa_ids: set[str]) -> None:
+    """Проверка после отбора - заново по каждому списку, не по пулу. Нарушение - только счётчики."""
+    rows = labelling.set_index("doc_id").loc[selected]
+    meta = items.set_index("item_id").loc[selected]
+    kappa_texts = {norm_text(t) for t in labelling.loc[labelling["doc_id"].map(
+        items.set_index("item_id")["source_id"]).isin(kappa_ids), "text"]}
+    counts = {"каппа": int(meta["source_id"].isin(kappa_ids).sum()), "дрейф": int((meta["kind"] != "wave2").sum()),
+              "не размечен": int(rows["label_sentiment"].isna().sum()),
+              "перепроверка": int(pd.Index(selected).isin(POST_WAVE_RECHECK).sum()),
+              "уверенность 1": int((rows["label_confidence"].astype("Int64") == 1).fillna(False).sum()),
+              "неприемлемый": int(unsuitable(rows["text"].tolist(), rows["notes"].tolist()).sum()),
+              "дубль текста каппы": int(rows["text"].map(norm_text).isin(kappa_texts).sum()),
+              "повторы": len(selected) - len(set(selected))}
+    bad = {k: v for k, v in counts.items() if v}
+    if bad:
+        raise RuntimeError(f"калибровка задевает исключённые документы: {bad}")
 
 
 # Кодбук и глоссарий
@@ -401,6 +626,55 @@ def calibration_payload(gold: pd.DataFrame, selected: list[str]) -> tuple[list[d
     return items, answers
 
 
+CALIB_ANSWERS_NAME = "coder2_calibration_answers.json"
+TAGS_RE = re.compile(r"#ирония|#неприемлемо|OFFICIAL_QUOTE:[+\-−]1")
+
+
+def notes_tags(notes) -> set[str]:
+    """Теги кодбука в примечаниях: #ирония, #неприемлемо, OFFICIAL_QUOTE:±1 (минус любой)."""
+    return {t.replace("−", "-") for t in TAGS_RE.findall("" if H.is_missing(notes) else str(notes))}
+
+
+def answers_mismatch(labelling: pd.DataFrame, answers: dict) -> list[str]:
+    """W2-id, где ответ калибровки расходится с текущей меткой основного разметчика (поля и теги)."""
+    rows = labelling.set_index("doc_id")
+    out = []
+    for item, a in answers.items():
+        r = rows.loc[item]
+        cs = None if H.is_missing(r["label_codeswitching"]) else str(r["label_codeswitching"])
+        same = (not H.is_missing(r["label_sentiment"]) and int(r["label_sentiment"]) == a["sentiment"]
+                and sorted(H.parse_topics(r["label_topic"])) == sorted(a["topics"])
+                and not H.is_missing(r["label_confidence"]) and int(r["label_confidence"]) == a["confidence"]
+                and cs == a["codeswitching"] and notes_tags(r["notes"]) == ({a["tag"]} if a["tag"] else set()))
+        if not same:
+            out.append(item)
+    return out
+
+
+def wave2_calibration_payload(labelling: pd.DataFrame, selected: list[dict], answers: dict
+                              ) -> tuple[list[dict], dict]:
+    """
+    Документы калибровки волны 2: примеры кодбука, затем T-NN в порядке слотов записи
+    отбора; текст, дата и длина - из файла разметки, как в слепом интерфейсе. Ответ -
+    """
+    items, out = calibration_payload(pd.DataFrame(columns=["doc_id"]), [])
+    rows = labelling.set_index("doc_id")
+    for s in selected:
+        a = answers.get(s["item_id"])
+        if a is None:
+            raise ValueError(f"{s['slot']}: нет ответа для документа калибровки")
+        r = rows.loc[s["item_id"]]
+        if H.is_missing(r["text"]) or not str(r["text"]).strip():
+            raise ValueError(f"{s['slot']}: нет текста")
+        items.append({"id": s["slot"], "text": str(r["text"]), "date": "" if H.is_missing(r["date"]) else str(r["date"]),
+                      "word_count": int(r["word_count"]), "is_comment": bool(r["is_comment"]), "kind": "doc",
+                      "context": ""})
+        out[s["slot"]] = {"source": "codebook_doc", "sentiment": a["sentiment"], "topics": list(a["topics"]),
+                          "confidence": a["confidence"], "codeswitching": a["codeswitching"], "tag": a["tag"],
+                          "topic_note": "", "section": a["section"], "explanation": a["explanation"]}
+    return items, out
+
+
 # Кодбук для PDF
 GUIDELINES_CSS = """
 @page { size: A4; margin: 16mm 14mm; }
@@ -416,6 +690,14 @@ blockquote { margin: 0.6em 0; padding: 0.2em 0.9em; border-left: 3px solid #999;
 code { font-family: Consolas, monospace; font-size: 9.5pt; background: #f2f2f2; padding: 0 2px; }
 hr { border: 0; border-top: 1px solid #bbb; }
 """
+
+
+RAW_HTML_RE = re.compile(r"<[A-Za-zА-Яа-яЁё/!]")
+
+
+def raw_html_free(md_text: str) -> bool:
+    """В markdown нет сырого HTML: markdown-it пропускает его как тег, и текст пропадает из PDF."""
+    return RAW_HTML_RE.search(md_text) is None
 
 
 def guidelines_html(md_text: str) -> str:
@@ -494,6 +776,42 @@ def write_package(page: str, folder: Path, html_name: str, pdf: Path, replace: b
             "guidelines_pdf": pdf_name, "guidelines_pdf_sha256": pdf_sha}
 
 
+CALIB_DRAW_NAME = "coder2_calibration_draw.json"
+
+
+def calibration_item_ids(out_dir: Path) -> list[str]:
+    """W2-id документов калибровки из записи отбора; без неё - отказ (калибровка собирается первой)."""
+    path = out_dir / CALIB_DRAW_NAME
+    if not path.is_file():
+        raise SystemExit(f"{path.name}: нет записи отбора калибровки — сначала calibration-draw")
+    return [s["item_id"] for s in json.loads(path.read_text(encoding="utf-8"))["selected"]]
+
+
+def kappa_with_replacements(out_dir: Path, kappa: dict, labelling: pd.DataFrame, items: pd.DataFrame
+                            ) -> tuple[list[str], list[tuple[str, str]], dict]:
+    """Список каппы после правила замены и независимая проверка каждой замены (счётчики)."""
+    key = pd.read_parquet(out_dir / bws.SAMPLE_PATH.name, columns=["doc_id", "order"])
+    w2 = items[items["kind"] == "wave2"]
+    lab = labelling.set_index("doc_id").loc[w2["item_id"]]
+    flags = unsuitable(lab["text"].tolist(), lab["notes"].tolist())
+    flagged = set(w2["source_id"].to_numpy()[flags])
+    texts = dict(zip(w2["source_id"], lab["text"]))
+    drift = set(items.loc[items["kind"] != "wave2", "source_id"])
+    calib = set(items.set_index("item_id").loc[calibration_item_ids(out_dir), "source_id"])
+    final, pairs = replace_unsuitable(key, list(kappa["doc_ids"]), flagged, drift, calib, texts)
+    blocks = dict(zip(key.sort_values("doc_id")["doc_id"],
+                      block_of(key.sort_values("doc_id")["order"].to_numpy(), len(final))))
+    new = [p[1] for p in pairs]
+    others = {p[1]: {norm_text(texts[d]) for d in final if d != p[1]} for p in pairs}
+    checks = {f"замены: {len(pairs)}; остальной список = зарегистрированному":
+                  len(final) == len(kappa["doc_ids"]) and set(final) - set(new) == set(kappa["doc_ids"]) - {p[0] for p in pairs},
+              "каждая замена — из блока заменённого, не отмечена, не дрейф, не калибровка, не дубль текста каппы":
+                  all(blocks[a] == blocks[b] and b not in flagged and b not in drift and b not in calib
+                      and norm_text(texts[b]) not in others[b] for a, b in pairs),
+              "в итоговом списке нет отмеченных документов": not set(final) & flagged}
+    return final, pairs, checks
+
+
 def run_kappa(out_dir: Path, pdf: Path, replace: bool, glossary_path: Path = GLOSSARY_PATH) -> int:
     """Пакет каппы в sealed/coder2_package/ со снимком глоссария. Печатает только счётчики."""
     sealed_dir = out_dir / bws.SEALED_DIRNAME
@@ -503,7 +821,8 @@ def run_kappa(out_dir: Path, pdf: Path, replace: bool, glossary_path: Path = GLO
     items = pd.read_parquet(sealed_dir / wl.ITEMS_SEALED_NAME)
     glossary = glossary_snapshot(glossary_path)
     snapshot_at = datetime.now().astimezone().isoformat(timespec="seconds")
-    rows, mapping = kappa_rows(labelling, items, kappa["doc_ids"])
+    final_ids, pairs, replace_checks = kappa_with_replacements(out_dir, kappa, labelling, items)
+    rows, mapping = kappa_rows(labelling, items, final_ids)
     pkg = package_items(rows)
     page = render_html("kappa", pkg, glossary=glossary.rows)
     block = extract_block(page, "items")
@@ -514,7 +833,8 @@ def run_kappa(out_dir: Path, pdf: Path, replace: bool, glossary_path: Path = GLO
     lang = lang.loc[mapping["source_id"]]
     is_comment = np.array([it["is_comment"] for it in pkg])
     checks = {
-        f"список каппы = зарегистрированному, n = {prereg['kappa']['n']}": len(pkg) == prereg["kappa"]["n"] == 100,
+        f"документов каппы n = {prereg['kappa']['n']}": len(pkg) == prereg["kappa"]["n"] == 100,
+        **replace_checks,
         "id K2-001…K2-100 подряд": [it["id"] for it in pkg] == [wl.PASS2_FORMAT.format(i) for i in range(1, 101)],
         "порядок = относительному порядку разметки волны 2": bool((np.diff(pos) > 0).all()),
         "текст, дата, длина = файлу разметки": (
@@ -532,6 +852,10 @@ def run_kappa(out_dir: Path, pdf: Path, replace: bool, glossary_path: Path = GLO
     report_checks(checks)
     written = write_package(page, sealed_dir / PACKAGE_DIRNAME, KAPPA_HTML_NAME, pdf, replace)
     write_map(mapping, sealed_dir / wl.PASS2_MAP_NAME.format(coder=PASS2_CODER))
+    final_sha = bws.commitment(kappa["nonce"], sorted(final_ids))
+    atomic_write_json({"rule": "docs/WAVE2_DECISIONS_2026-10-05.md (замена неприемлемых документов каппы)",
+                       "seed": REPLACE_SEED, "pairs": [list(p) for p in pairs], "final_sha256": final_sha,
+                       "scheme": kappa.get("scheme")}, sealed_dir / REPLACEMENTS_SEALED_NAME)
     counts = {"language": {str(k): int(v) for k, v in lang["language"].value_counts().items()},
               "comments": int(is_comment.sum()), "posts": int((~is_comment).sum())}
     html_path = written.pop("html_path")
@@ -539,6 +863,8 @@ def run_kappa(out_dir: Path, pdf: Path, replace: bool, glossary_path: Path = GLO
                        "package_sha256": block_sha256(block), "html_file": html_path.name, **written, "n": len(pkg),
                        "built_at": datetime.now().astimezone().isoformat(timespec="seconds"),
                        "run_identity": rv.run_identity(), "kappa_registration_sha256": prereg["kappa"]["sha256"],
+                       "replacements": {"n": len(pairs), "seed": REPLACE_SEED, "final_sha256": final_sha,
+                                        "sealed_file": REPLACEMENTS_SEALED_NAME},
                        "pass2_map": wl.PASS2_MAP_NAME.format(coder=PASS2_CODER),
                        "codebook_version": codebook_version(), "guidelines_md_sha256": file_sha256(GUIDELINES_MD),
                        "glossary": {"snapshot_at": snapshot_at, "source": glossary_path.name, "rows": glossary.n,
@@ -547,47 +873,166 @@ def run_kappa(out_dir: Path, pdf: Path, replace: bool, glossary_path: Path = GLO
                        "counts": counts, "checks": checks}, sealed_dir / KAPPA_MANIFEST_NAME)
     print(json.dumps({"html": f"{shown_path(html_path)} ({written['html_status']})",
                       "pdf": written["guidelines_pdf"], "removed": written["removed_files"],
+                      "replaced_unsuitable": len(pairs),
                       "glossary_rows": glossary.n, "glossary_sha256": glossary.sha256[:16] + "…",
                       "package_sha256": block_sha256(block)[:16] + "…", **counts}, ensure_ascii=False, indent=2))
     return 0
 
 
-def run_calibration(out_dir: Path, pdf: Path, replace: bool) -> int:
-    """Калибровочный HTML в wave2/coder2_calibration/ (без снимка глоссария); манифест рядом."""
-    drift = read_sealed(out_dir, wl.DRIFT_SEALED_NAME, "lines", "drift")
+def parse_skips(values: list[str]) -> dict[str, str]:
+    """«W2-0123:причина» -> {W2-0123: причина}; причина обязательна."""
+    out = {}
+    for v in values:
+        item, _, reason = v.partition(":")
+        if not re.fullmatch(r"W2-\d{4}", item.strip()) or not reason.strip():
+            raise SystemExit(f"--skip {v!r}: ожидается W2-NNNN:причина")
+        out[item.strip()] = reason.strip()
+    return out
+
+
+def parse_uncovered(values: list[str]) -> dict[str, str]:
+    """«12:причина» -> {12: причина}; договорённость из CALIB_AGREEMENTS, причина обязательна."""
+    out = {}
+    for v in values:
+        name, _, reason = v.partition(":")
+        if name.strip() not in CALIB_AGREEMENTS or not reason.strip():
+            raise SystemExit(f"--uncovered {v!r}: ожидается <{'|'.join(CALIB_AGREEMENTS)}>:причина")
+        out[name.strip()] = reason.strip()
+    return out
+
+
+def run_calibration_draw(out_dir: Path, skips: dict[str, str], uncovered: dict[str, str] | None = None) -> int:
+    """
+    Отбор калибровки из волны 2 для проверки автором: печатает выбранные документы с
+    метками основного разметчика и пишет запись отбора (W2-id, договорённость, пропуски с причинами).
+    """
     kappa = read_sealed(out_dir, bws.KAPPA_SEALED_NAME, "doc_ids", "kappa")
-    drift_ids = {line.split("\t")[0] for line in drift["lines"]}
-    gold = wl.load_gold()
-    listed = wl.listed_gold_ids()
-    flags = calibration_flags(gold, drift_ids, listed)
-    selected = checked_calibration(gold, drift_ids, listed, set(kappa["doc_ids"]))
-    items, answers = calibration_payload(gold, selected)
-    page = render_html("calibration", items, answers)
-    sel = gold.set_index("doc_id").loc[selected]
-    on = (sel["label_topic"].map(wl.gold_topic) != "off_topic").to_numpy()
-    checks = {f"«СМИ»-текстов в золоте = {SMI_RECORDED} (RE2_AUDIT)": int(flags["smi_only"].sum()) == SMI_RECORDED,
-              f"документов дрейфа найдено в золоте = {len(drift_ids)}": int(flags["drift"].sum()) == len(drift_ids),
-              "5 on-topic + 5 off-topic": int(on.sum()) == CALIB_N_ON and int((~on).sum()) == CALIB_N_OFF,
-              "в HTML нет uuid и doc_id_v3 золота": not any(s in page for s in [*selected, *sel["doc_id_v3"]]),
+    labelling = pd.read_parquet(out_dir / "labelling" / wl.LABELLING_NAME)
+    items = pd.read_parquet(out_dir / bws.SEALED_DIRNAME / wl.ITEMS_SEALED_NAME)
+    uncovered = uncovered or {}
+    pool = wave2_calibration_pool(labelling, items, set(kappa["doc_ids"]))
+    chosen = select_wave2_calibration(pool, set(skips), uncovered=set(uncovered))
+    selected = [c[1] for c in chosen]
+    check_wave2_calibration(selected, labelling, items, set(kappa["doc_ids"]))
+    atomic_write_json({"rule": "docs/WAVE2_DECISIONS_2026-10-05.md (калибровка из волны 2)", "seed": CALIB_W2_SEED,
+                       "selected": [{"slot": CALIB_FORMAT.format(i + 1), "agreement": a, "item_id": d}
+                                    for i, (a, d) in enumerate(chosen)],
+                       "skipped": [{"item_id": k, "reason": v} for k, v in skips.items()],
+                       "uncovered": [{"agreement": k, "reason": v} for k, v in uncovered.items()],
+                       "drawn_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                       "run_identity": rv.run_identity()}, out_dir / CALIB_DRAW_NAME)
+    rows = labelling.set_index("doc_id")
+    for i, (a, d) in enumerate(chosen):
+        r = rows.loc[d]
+        what = CALIB_AGREEMENTS[a]["what"] if a in CALIB_AGREEMENTS else "случайный"
+        print(f"\n=== {CALIB_FORMAT.format(i + 1)} · {d} · договорённость {a}: {what}")
+        print(f"метки: тональность {r['label_sentiment']}, темы {r['label_topic']}, уверенность {r['label_confidence']}, "
+              f"code-switching {r['label_codeswitching']}, комментарий {bool(r['is_comment'])}, слов {r['word_count']}")
+        print(str(r["text"]))
+    return 0
+
+
+def parse_keep(values: list[str]) -> dict[str, str]:
+    """«W2-0420:2» -> {W2-0420: «2»}: оставленный документ и договорённость, которую он показывает."""
+    out = {}
+    for v in values:
+        item, _, agreement = v.partition(":")
+        if not re.fullmatch(r"W2-\d{4}", item.strip()) or not agreement.strip():
+            raise SystemExit(f"--keep {v!r}: ожидается W2-NNNN:договорённость")
+        out[item.strip()] = agreement.strip()
+    return out
+
+
+def run_calibration_redraw(out_dir: Path, keep: dict[str, str], n: int, seed: int) -> int:
+    """Оставить выбранные документы и перетянуть n случайных слотов из on-topic пула;"""
+    kappa = read_sealed(out_dir, bws.KAPPA_SEALED_NAME, "doc_ids", "kappa")
+    labelling = pd.read_parquet(out_dir / "labelling" / wl.LABELLING_NAME)
+    items = pd.read_parquet(out_dir / bws.SEALED_DIRNAME / wl.ITEMS_SEALED_NAME)
+    pool = wave2_calibration_pool(labelling, items, set(kappa["doc_ids"]))
+    chosen = redraw_on_topic(pool, keep, n, seed)
+    check_wave2_calibration([d for _, d in chosen], labelling, items, set(kappa["doc_ids"]))
+    record = out_dir / CALIB_DRAW_NAME
+    previous = json.loads(record.read_text(encoding="utf-8")) if record.is_file() else None
+    atomic_write_json({"rule": "docs/WAVE2_DECISIONS_2026-10-05.md (калибровка из волны 2, перебор on-topic)",
+                       "seed": seed, "selected": [{"slot": CALIB_FORMAT.format(i + 1), "agreement": a, "item_id": d}
+                                                  for i, (a, d) in enumerate(chosen)],
+                       "kept": [{"item_id": d, "agreement": a} for d, a in keep.items()], "n_redrawn": n,
+                       "drawn_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                       "run_identity": rv.run_identity(), "previous": previous}, record)
+    rows = labelling.set_index("doc_id")
+    for i, (a, d) in enumerate(chosen):
+        print(f"{CALIB_FORMAT.format(i + 1)} · {d} · {a}")
+    for i, (a, d) in enumerate(chosen):
+        if a != "random-on-topic":
+            continue
+        r = rows.loc[d]
+        print(f"\n=== {CALIB_FORMAT.format(i + 1)} · {d} · новый on-topic")
+        print(f"метки: тональность {r['label_sentiment']}, темы {r['label_topic']}, уверенность {r['label_confidence']}, "
+              f"code-switching {r['label_codeswitching']}, комментарий {bool(r['is_comment'])}, слов {r['word_count']}")
+        print(str(r["text"]))
+    return 0
+
+
+def run_calibration_overlap(out_dir: Path) -> int:
+    """Пересечение сюжетов каждого документа калибровки с текстами каппы: только счётчики по слотам."""
+    kappa = read_sealed(out_dir, bws.KAPPA_SEALED_NAME, "doc_ids", "kappa")
+    labelling = pd.read_parquet(out_dir / "labelling" / wl.LABELLING_NAME)
+    items = pd.read_parquet(out_dir / bws.SEALED_DIRNAME / wl.ITEMS_SEALED_NAME)
+    rows, _ = kappa_rows(labelling, items, kappa["doc_ids"])
+    texts = rows["text"].tolist()
+    own = labelling.set_index("doc_id")["text"]
+    for s in json.loads((out_dir / CALIB_DRAW_NAME).read_text(encoding="utf-8"))["selected"]:
+        groups = CALIB_OVERLAP.get(s["item_id"])
+        if groups is None:
+            raise SystemExit(f"{s['slot']}: для документа не записаны основы (CALIB_OVERLAP)")
+        # Положительный контроль: основы документа обязаны найти его собственный текст.
+        self_hit = "нет основ" if not groups else ("да" if overlap_count([own[s["item_id"]]], groups) == 1 else "НЕТ")
+        print(f"{s['slot']} · {s['item_id']} · {s['agreement']}: пересечений с каппой {overlap_count(texts, groups)}; "
+              f"основы находят свой текст: {self_hit}")
+    return 0
+
+
+def run_calibration(out_dir: Path, pdf: Path, replace: bool) -> int:
+    """
+    Калибровочный HTML в wave2/coder2_calibration/ из волны 2 (запись отбора + ответы,
+    решения 2026-10-16/17; без снимка глоссария); манифест рядом. Прежняя
+    """
+    kappa = read_sealed(out_dir, bws.KAPPA_SEALED_NAME, "doc_ids", "kappa")
+    labelling = pd.read_parquet(out_dir / "labelling" / wl.LABELLING_NAME)
+    items = pd.read_parquet(out_dir / bws.SEALED_DIRNAME / wl.ITEMS_SEALED_NAME)
+    draw_path, answers_path = out_dir / CALIB_DRAW_NAME, out_dir / CALIB_ANSWERS_NAME
+    draw = json.loads(draw_path.read_text(encoding="utf-8"))
+    answers = json.loads(answers_path.read_text(encoding="utf-8"))["answers"]
+    selected = draw["selected"]
+    ids = [s["item_id"] for s in selected]
+    check_wave2_calibration(ids, labelling, items, set(kappa["doc_ids"]))       # отказ - только счётчики
+    rows, _ = kappa_rows(labelling, items, kappa["doc_ids"])
+    overlaps = {d: overlap_count(rows["text"].tolist(), CALIB_OVERLAP[d]) for d in ids if d in CALIB_OVERLAP}
+    cal_items, cal_answers = wave2_calibration_payload(labelling, selected, answers)
+    page = render_html("calibration", cal_items, cal_answers)
+    source = items.set_index("item_id").loc[ids, "source_id"].tolist()
+    lab = labelling.set_index("doc_id").loc[ids]
+    checks = {"10 документов, T-01…T-10 по слотам записи отбора":
+                  [s["slot"] for s in selected] == [CALIB_FORMAT.format(i) for i in range(1, 11)] and len(set(ids)) == 10,
+              "ответ = текущей метке владельца (поля и теги)": not answers_mismatch(labelling, {d: answers[d] for d in ids}),
+              "основы пересечения записаны для каждого документа": set(overlaps) == set(ids),
+              "пересечений сюжетов с каппой: 0": not any(overlaps.values()),
+              "в HTML нет W2-id": free_of_item_ids(page),
+              "в HTML нет корпусных doc_id": not any(s in page for s in source),
               "в кодбуке (из него PDF калибровки) нет W2-id": free_of_item_ids(GUIDELINES_MD.read_text(encoding="utf-8"))}
     report_checks(checks)
     written = write_package(page, out_dir / CALIB_DIRNAME, CALIB_HTML_NAME, pdf, replace)
     html_path = written.pop("html_path")
-    pool = ~flags.any(axis=1).to_numpy()
-    pool_on = (gold["label_topic"].map(wl.gold_topic) != "off_topic").to_numpy() & pool
-
-    def counts(series) -> dict:
-        return {str(k): int(v) for k, v in series.value_counts().items()}
-    summary = {"pool": int(pool.sum()), "pool_on_topic": int(pool_on.sum()), "selected": len(selected),
-               "on_topic": int(on.sum()), "layer": counts(sel["actor_type"]), "language": counts(sel["language"]),
-               "sentiment": counts(sel["label_sentiment"]), "comments": int(sel["doc_id_v3"].str.startswith(
-                   "tgcomment_").sum()), "codebook_examples": len(CODEBOOK_EXAMPLES)}
+    on = on_topic_mask(lab)
+    summary = {"selected": len(ids), "on_topic": int(on.sum()), "comments": int(lab["is_comment"].astype(bool).sum()),
+               "roles": {str(k): int(v) for k, v in pd.Series([s["agreement"] for s in selected]).value_counts().items()},
+               "codebook_examples": len(CODEBOOK_EXAMPLES)}
     atomic_write_json({"tool_version": TOOL_VERSION, "package_id": PACKAGE_IDS["calibration"],
                        "package_sha256": block_sha256(extract_block(page, "items")), "html_file": html_path.name,
-                       **written, "seed": CALIB_SEED,
-                       "rule": "docs/WAVE2_DECISIONS_2026-10-05.md (калибровка второго разметчика)",
-                       "excluded": {c: int(flags[c].sum()) for c in flags.columns},
-                       "selected_gold_uuid_in_T_order": selected,
+                       **written, "rule": "docs/WAVE2_DECISIONS_2026-10-05.md (калибровка из волны 2)",
+                       "draw_file": draw_path.name, "draw_sha256": file_sha256(draw_path),
+                       "answers_file": answers_path.name, "answers_sha256": file_sha256(answers_path),
+                       "selected_wave2_items_in_T_order": ids,
                        "built_at": datetime.now().astimezone().isoformat(timespec="seconds"),
                        "run_identity": rv.run_identity(), "codebook_version": codebook_version(),
                        "summary": summary, "checks": checks}, out_dir / CALIB_MANIFEST_NAME)
@@ -612,17 +1057,38 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                        help="заменить записанный пакет другим содержимым и удалить устаревший PDF")
         if name == "kappa":
             c.add_argument("--glossary", type=Path, default=GLOSSARY_PATH, help="cs_glossary.csv для снимка")
+    d = sub.add_parser("calibration-draw", help="отбор калибровки из волны 2 для проверки владельцем")
+    d.add_argument("--out-dir", type=Path, default=bws.WAVE2_DIR)
+    d.add_argument("--skip", action="append", default=[], help="W2-NNNN:причина, кандидат не иллюстрирует правило")
+    d.add_argument("--uncovered", action="append", default=[],
+                   help="N:причина, в пуле нет документа для договорённости N; её слот, случайный")
+    r = sub.add_parser("calibration-redraw", help="оставить выбранные и перетянуть случайные слоты из on-topic пула")
+    r.add_argument("--out-dir", type=Path, default=bws.WAVE2_DIR)
+    r.add_argument("--keep", action="append", required=True, help="W2-NNNN:договорённость, оставить")
+    r.add_argument("--n", type=int, default=CALIB_W2_RANDOM)
+    r.add_argument("--seed", type=int, default=CALIB_REDRAW_SEED)
+    o = sub.add_parser("calibration-overlap", help="пересечение сюжетов калибровки с каппой: счётчики по слотам")
+    o.add_argument("--out-dir", type=Path, default=bws.WAVE2_DIR)
     return p.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if args.command == "guidelines":
-        write_once(guidelines_html(GUIDELINES_MD.read_text(encoding="utf-8")), args.out)
+        md_text = GUIDELINES_MD.read_text(encoding="utf-8")
+        if not raw_html_free(md_text):
+            raise SystemExit("в кодбуке сырой HTML (например, «<id>»): в PDF он пропадёт, уберите угловые скобки")
+        write_once(guidelines_html(md_text), args.out)
         print(args.out)
         return 0
     if args.command == "kappa":
         return run_kappa(args.out_dir, args.guidelines_pdf, args.replace, args.glossary)
+    if args.command == "calibration-draw":
+        return run_calibration_draw(args.out_dir, parse_skips(args.skip), parse_uncovered(args.uncovered))
+    if args.command == "calibration-redraw":
+        return run_calibration_redraw(args.out_dir, parse_keep(args.keep), args.n, args.seed)
+    if args.command == "calibration-overlap":
+        return run_calibration_overlap(args.out_dir)
     return run_calibration(args.out_dir, args.guidelines_pdf, args.replace)
 
 

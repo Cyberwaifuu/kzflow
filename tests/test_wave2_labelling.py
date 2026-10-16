@@ -166,6 +166,40 @@ def l5_pass2() -> None:
           and list(rows.columns) == wl.LABELLING_COLUMNS, "второй проход: метки пусты, колонки как в первом")
 
 
+def raises(fn, exc=Exception) -> bool:
+    try:
+        fn()
+    except exc:
+        return True
+    return False
+
+
+def l6_freeze() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        lab, events = tmp / "lab.parquet", tmp / "lab.events.jsonl"
+        frozen, record = tmp / "frozen", tmp / "frozen.json"
+        full = pd.DataFrame({"doc_id": ["W2-0001", "W2-0002"], "label_sentiment": pd.array([0, 1], dtype="Int64")})
+        part = full.assign(label_sentiment=pd.array([0, None], dtype="Int64"))
+        part.to_parquet(lab, index=False)
+        events.write_text('{"t": 1.0, "item": "W2-0001", "event": "save"}\n', encoding="utf-8")
+        refused = raises(lambda: wl.freeze_labels(lab, events, frozen, record), SystemExit) and not record.exists()
+        check(refused, "заморозка до конца волны 2 (есть неразмеченные) → отказ, ничего не записано")
+        full.to_parquet(lab, index=False)
+        rec = wl.freeze_labels(lab, events, frozen, record)
+        on_disk = json.loads(record.read_text(encoding="utf-8"))
+        check(rec["labels_sha256"] == hashlib.sha256(lab.read_bytes()).hexdigest() == on_disk["labels_sha256"]
+              and rec["events_sha256"] == hashlib.sha256(events.read_bytes()).hexdigest() and rec["n_items"] == 2
+              and (frozen / wl.FROZEN_NAME).read_bytes() == lab.read_bytes(),
+              "заморозка: копия файла разметки и журнала, SHA-256 = hashlib, запись на диске")
+        check(wl.verify_frozen(frozen, record), "проверка заморозки: копии совпадают с записанными хэшами")
+        check(raises(lambda: wl.freeze_labels(lab, events, frozen, record), SystemExit),
+              "повторная заморозка → отказ (снимок пишется один раз)")
+        (frozen / wl.FROZEN_NAME).write_bytes(b"tampered")
+        check(not wl.verify_frozen(frozen, record), "отр. контроль: изменённая копия → проверка не проходит")
+        check(not wl.verify_frozen(tmp / "nothing", tmp / "no.json"), "нет записи заморозки → проверка не проходит")
+
+
 def r1_real() -> None:
     gold = wl.load_gold()
     flags = wl.drift_touched(gold, wl.listed_gold_ids())
@@ -226,6 +260,7 @@ def main() -> None:
         raise AssertionError("провалено проверок / тексеру сәтсіз: 1")
     for title, fn in (("L1 правило «затронут»", l1_rule), ("L2 отбор", l2_select), ("L3 сборка файла", l3_build),
                       ("L4 запечатывание дрейфа", l4_seal), ("L5 второй проход каппы", l5_pass2),
+                      ("L6 заморозка меток", l6_freeze),
                       ("R1 реальный золотой набор", r1_real), ("D1 вырожденный ввод", d1_degenerate),
                       ("N1 отрицательный контроль", n1_negative)):
         print(f"\n[{title}]")

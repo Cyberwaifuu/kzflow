@@ -309,6 +309,52 @@ def run_pass2(coder: str, out_dir: Path) -> int:
     return 0
 
 
+# Заморозка меток основного разметчика
+# Решение 2026-10-17: снимок меток волны 2 и журнала событий - после конца
+# волны, до любой правки при перепроверке и до показа меток второго разметчика. Каппа и
+FROZEN_DIRNAME = "frozen"
+FROZEN_NAME = "wave2_for_labeling_frozen.parquet"
+FROZEN_EVENTS_NAME = "wave2_for_labeling_frozen.events.jsonl"
+FROZEN_RECORD_PATH: Path = bws.WAVE2_DIR / "wave2_frozen_labels.json"
+
+
+def _sha256(path: Path) -> str:
+    import hashlib
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def freeze_labels(labelling_path: Path = LABELLING_DIR / LABELLING_NAME,
+                  events_path: Path = LABELLING_DIR / "wave2_for_labeling.events.jsonl",
+                  frozen_dir: Path = LABELLING_DIR / FROZEN_DIRNAME, record_path: Path = FROZEN_RECORD_PATH) -> dict:
+    """Снимок меток: копии файла разметки и журнала событий (один раз) и запись их SHA-256."""
+    labels = pd.read_parquet(labelling_path, columns=["doc_id", "label_sentiment"])
+    left = int(labels["label_sentiment"].isna().sum())
+    if left or labels.empty:
+        raise SystemExit(f"волна 2 не закончена (не размечено {left}) — снимок только после неё")
+    if record_path.exists() or (frozen_dir / FROZEN_NAME).exists():
+        raise SystemExit(f"{record_path.name}: снимок уже есть — пишется один раз")
+    frozen_dir.mkdir(parents=True, exist_ok=True)
+    (frozen_dir / FROZEN_NAME).write_bytes(labelling_path.read_bytes())
+    (frozen_dir / FROZEN_EVENTS_NAME).write_bytes(events_path.read_bytes())
+    record = {"rule": "docs/WAVE2_DECISIONS_2026-10-05.md (снимок меток для каппы и дрейфа)",
+              "frozen_at": pd.Timestamp.now(tz="UTC").isoformat(timespec="seconds"),
+              "labels_file": FROZEN_NAME, "labels_sha256": _sha256(frozen_dir / FROZEN_NAME),
+              "events_file": FROZEN_EVENTS_NAME, "events_sha256": _sha256(frozen_dir / FROZEN_EVENTS_NAME),
+              "n_items": len(labels), "events_time": "Unix epoch seconds (time.time()), UTC"}
+    record_path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return record
+
+
+def verify_frozen(frozen_dir: Path = LABELLING_DIR / FROZEN_DIRNAME, record_path: Path = FROZEN_RECORD_PATH) -> bool:
+    """Снимок есть, и его копии совпадают с записанными SHA-256."""
+    if not record_path.is_file():
+        return False
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    files = [(frozen_dir / record["labels_file"], record["labels_sha256"]),
+             (frozen_dir / record["events_file"], record["events_sha256"])]
+    return all(p.is_file() and _sha256(p) == sha for p, sha in files)
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[1])
     sub = p.add_subparsers(dest="command", required=True)
@@ -320,6 +366,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     k = sub.add_parser("kappa-pass2", help="файл второго прохода каппы")
     k.add_argument("--coder", required=True)
     k.add_argument("--out-dir", type=Path, default=bws.WAVE2_DIR)
+    sub.add_parser("freeze", help="снимок меток волны 2 и журнала событий (после конца волны, один раз)")
     return p.parse_args(argv)
 
 
@@ -332,6 +379,9 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command == "build":
         return run_build(args.date_mode, args.out_dir, args.smoke)
+    if args.command == "freeze":
+        print(json.dumps(freeze_labels(), ensure_ascii=False, indent=2))
+        return 0
     return run_pass2(args.coder, args.out_dir)
 
 
