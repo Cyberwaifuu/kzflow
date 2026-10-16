@@ -561,6 +561,7 @@ The «+ quotes» count of gold on-topic government documents (41) equals drift c
   - The next commit records that commit's hash and committer timestamp.
   - The cutoff is computed from the hash (`git show -s --format=%ct <hash>`, Unix seconds) and compared with the event times in UTC.
   - No per-agreement dates.
+  - **Cutoff commit (recorded in the next commit):** `9ea514f7dea7fd79c2ed66125473d9aae15649bd`. Committer time 1792185732 Unix seconds = **2026-10-16T21:22:12Z** (UTC; the local committer time was 2026-10-17T02:22:12+05:00).
 - **Reporting:** no ids, dates or per-document counts are shown to the author. Only the two kappa totals are reported, after the second coder's labels arrive.
 **Kappa statistics (pre-registered by the author on 2026-10-17, together with codebook v1.2.3).**
 
