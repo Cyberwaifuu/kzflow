@@ -1,84 +1,66 @@
 {
-  "tool_version": "coder2-tool 1.1",
+  "tool_version": "coder2-tool 1.2",
   "package_id": "wave2-calibration-T",
-  "package_sha256": "cdeb9148b79e13eef33cbc226be1febad843d7e6016576c66af254f4a1fd6737",
+  "package_sha256": "b13ec08089c3ac6019537461b4e42c3917870a6e94389be002e0d083a04614a0",
   "html_file": "T_calibration_tool.html",
   "html_status": "replaced",
-  "html_sha256": "76fa48445da236c8f2d61dcc38bd78927a4d0a31b2ed68d2a199e503ce698021",
-  "previous_html_sha256": "4aa2114659399b6d0ad022e7dccf5c6e0d1ce53d46e16dea6a5553498fc11f89",
+  "html_sha256": "b950d53b2d6cd974e038afd69cc99526ace551ffd00987cd63d761943fd2380d",
+  "previous_html_sha256": "76fa48445da236c8f2d61dcc38bd78927a4d0a31b2ed68d2a199e503ce698021",
   "removed_files": [
-    "annotation_guidelines_v1.2.1.pdf"
+    "annotation_guidelines_v1.2.2.pdf"
   ],
-  "guidelines_pdf": "annotation_guidelines_v1.2.2.pdf",
-  "guidelines_pdf_sha256": "d7ac0949f30fe63e6369d873aebc8d9588d726ec603b8a13d685d57ef072972f",
-  "seed": 20261011,
-  "rule": "docs/WAVE2_DECISIONS_2026-10-05.md (калибровка второго разметчика)",
-  "excluded": {
-    "drift": 20,
-    "smi_only": 5,
-    "T1_list": 81,
-    "T2_rereview": 2,
-    "a_heat_tariffs": 21,
-    "b_no_kz_anchor": 77,
-    "c_grid_generation": 19,
-    "d_fuel_production": 22,
-    "e_gov_official_speech": 41
-  },
-  "selected_gold_uuid_in_T_order": [
-    "b8122d5d-dba2-4b73-90c5-6a6f294bd095",
-    "51f437c9-c0da-4afb-92fd-43dded82812a",
-    "6c8497f0-73c2-4786-a016-a42942909b36",
-    "6864c5d2-9092-4f36-85b9-3d7d58c1b4ce",
-    "e4a23594-779b-4842-b16a-ad56cc65ec05",
-    "8beeb4e1-8324-480e-a937-a34082c4da17",
-    "618e55c1-9d1a-4884-9348-75ed996b9505",
-    "276a76ad-a210-4009-873e-33e3c300e6ce",
-    "077472a3-7eca-481d-a531-82b46dabd3fe",
-    "ae3fdb22-a467-45c7-aa59-277c1fe88153"
+  "guidelines_pdf": "annotation_guidelines_v1.2.3.pdf",
+  "guidelines_pdf_sha256": "01a5a439e5915136b7ebd29895cb3a23d1173599be34686fc4c5af491619ef0e",
+  "rule": "docs/WAVE2_DECISIONS_2026-10-05.md (калибровка из волны 2)",
+  "draw_file": "coder2_calibration_draw.json",
+  "draw_sha256": "036ee2aaa353c4b1c68f6a2ec7ba1606655c6c97ef49d2a7fd60e7263da42743",
+  "answers_file": "coder2_calibration_answers.json",
+  "answers_sha256": "3d2143350f1476664baf704066060ac4da62f760a070872ce168fb5e73d9fb2e",
+  "selected_wave2_items_in_T_order": [
+    "W2-0358",
+    "W2-0710",
+    "W2-0338",
+    "W2-0246",
+    "W2-0706",
+    "W2-0122",
+    "W2-0615",
+    "W2-0585",
+    "W2-0420",
+    "W2-0343"
   ],
-  "built_at": "2026-10-12T01:54:33+05:00",
+  "built_at": "2026-10-17T02:29:00+05:00",
   "run_identity": {
-    "git_commit": "5ca19ca6559f82bf3579b81025e451c8fdc657f8",
+    "git_commit": "4192f7baacc4bf1b0c97da6e3ffa4c7d5209f16c",
     "git_dirty": true,
     "dirty_paths": [
       "data/annotation/wave2/coder2_calibration/T_calibration_tool.html",
-      "data/annotation/wave2/coder2_calibration/annotation_guidelines_v1.2.1.pdf",
-      "docs/WAVE2_DECISIONS_2026-10-05.md",
-      "docs/annotation_guidelines.md",
-      "scripts/coder2_tool.html",
-      "tests/test_coder2_package.py"
-    ],
-    "untracked_paths": [
       "data/annotation/wave2/coder2_calibration/annotation_guidelines_v1.2.2.pdf"
     ],
-    "code_clean": false
+    "untracked_paths": [],
+    "code_clean": true
   },
-  "codebook_version": "1.2.2",
+  "codebook_version": "1.2.3",
   "summary": {
-    "pool": 306,
-    "pool_on_topic": 46,
     "selected": 10,
-    "on_topic": 5,
-    "layer": {
-      "blogger": 6,
-      "mass": 4
+    "on_topic": 7,
+    "comments": 5,
+    "roles": {
+      "random-on-topic": 5,
+      "9": 1,
+      "4": 1,
+      "8": 1,
+      "5": 1,
+      "2": 1
     },
-    "language": {
-      "kz": 5,
-      "ru": 3,
-      "mixed": 2
-    },
-    "sentiment": {
-      "0": 9,
-      "-1": 1
-    },
-    "comments": 4,
     "codebook_examples": 3
   },
   "checks": {
-    "«СМИ»-текстов в золоте = 5 (RE2_AUDIT)": true,
-    "документов дрейфа найдено в золоте = 20": true,
-    "5 on-topic + 5 off-topic": true,
-    "в HTML нет uuid и doc_id_v3 золота": true
+    "10 документов, T-01…T-10 по слотам записи отбора": true,
+    "ответ = текущей метке владельца (поля и теги)": true,
+    "основы пересечения записаны для каждого документа": true,
+    "пересечений сюжетов с каппой: 0": true,
+    "в HTML нет W2-id": true,
+    "в HTML нет корпусных doc_id": true,
+    "в кодбуке (из него PDF калибровки) нет W2-id": true
   }
 }

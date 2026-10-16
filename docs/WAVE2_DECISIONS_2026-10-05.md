@@ -231,7 +231,32 @@ It writes `data/annotation/wave2/kappa_coder2.parquet`, with K2 ids, labels and 
 **Status:**
 - Codebook v1.2.3 is a draft. The decisions on the first draft are applied (below), and the final diff awaits approval before the PDF.
 - Tool 1.2 is committed (`aa937d0`).
-- The calibration and kappa packages are not rebuilt yet. The author fills the 8 glossary reasons marked «уточнить» first; the snapshot is taken after that.
+- The author filled the glossary reasons and first items (commit `4192f7b`). Both packages were then built on 2026-10-17 (see «Builds» at the end of this section).
+
+**Builds (2026-10-17, tool `coder2-tool 1.2`, codebook v1.2.3, clean tree at `4192f7b`).**
+- **Calibration** (`coder2_package.py calibration --replace`):
+  - `coder2_calibration/T_calibration_tool.html`, package SHA-256 `b13ec08089c3ac6019537461b4e42c3917870a6e94389be002e0d083a04614a0`;
+  - the v1.2.2 PDF was removed and v1.2.3 is in place;
+  - all 7 build checks passed: slots, answers equal to the primary annotator's labels, overlap stems present, 0 story overlaps, no W2 ids or corpus ids in the HTML, no W2 ids in the codebook.
+  - The page is byte-identical, apart from line endings, to the dry-run page tested in headless Chromium.
+- **Kappa** (`coder2_package.py kappa --replace`):
+  - `sealed/coder2_package/` holds `K2_labelling_tool.html` and `annotation_guidelines_v1.2.3.pdf`; the stale v1.2 PDF of the first build was removed;
+  - package SHA-256 `92522b8579d33039608ab762a40a1fc49bb8a485190373aa90ab6cd7fe97cbe0`;
+  - replacements: **0**;
+  - glossary snapshot: 19 rows, columns word, decision, reason. `first_item` is dropped in the package and kept in the repository file. The snapshot SHA-256 is `d031a8e45e6197b140e538c0ca676bdb97b9997512ea5c625253e06fc962fa39`.
+  - All 14 build checks passed.
+  - A headless smoke check printed facts only: 100 documents, the glossary table without `first_item`, no W2 id in the page, two preset buttons, no script errors.
+  - The folder is forwarded unopened by the author.
+- **The codebook PDF** in `coder2_calibration/` and in `sealed/coder2_package/` is the same file: SHA-256 `01a5a439e5915136b7ebd29895cb3a23d1173599be34686fc4c5af491619ef0e` for both, checked 2026-10-17.
+
+**Condition for sending the kappa package (2026-10-17).**
+- The package is sent only after the second coder confirms that he reads Kazakh. By the language detector, the 100 kappa documents are ru 47, kz 41, mixed 9, parallel 2, other 1.
+- If he does not read Kazakh, the change of protocol is decided and recorded here **before sending**, not after seeing the kappa. The options are a Russian-only subset, another coder, or machine translation recorded as such.
+- **Annotator conduct** (`docs/CODER2_INSTRUCTIONS_RU.md`, «Во время разметки»):
+  - during the kappa labelling the second coder does not retell texts or send screenshots;
+  - doubts go into the notes field;
+  - questions are only about rules, in general terms;
+  - the result file is sent as a file, without comments on specific documents.
 
 ### Post-wave recheck list
 
