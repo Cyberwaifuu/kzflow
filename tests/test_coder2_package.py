@@ -29,10 +29,20 @@ ITEM_KEYS_LITERAL = ("id", "text", "date", "word_count", "is_comment")
 CALIB_KEYS_LITERAL = ("id", "text", "date", "word_count", "is_comment", "kind", "context")
 TOPICS_LITERAL = ["currency", "inflation", "tariffs", "fuel", "taxes", "pensions", "wages", "policy_rate", "other",
                   "off_topic"]
-# annotation_helpers.BLIND_HOTKEYS, переписанные вручную: клавиша -> [поле, значение].
+# annotation_helpers.BLIND_HOTKEYS + BLIND_PRESET_HOTKEYS, переписанные вручную:
+# клавиша -> [поле, значение]; пресет - [preset, имя].
 HOTKEYS_LITERAL = {"1": ["sentiment", 1], "2": ["sentiment", 0], "3": ["sentiment", -1],
                    "4": ["confidence", 1], "5": ["confidence", 2], "6": ["confidence", 3],
-                   "y": ["codeswitching", "yes"], "n": ["codeswitching", "no"], "enter": ["save", None]}
+                   "y": ["codeswitching", "yes"], "n": ["codeswitching", "no"], "enter": ["save", None],
+                   "0": ["preset", "A"], "9": ["preset", "B"]}
+# annotation_helpers.BLIND_PRESETS, переписанные вручную.
+PRESETS_LITERAL = {"A": {"sentiment": 0, "topics": ["off_topic"], "confidence": 3},
+                   "B": {"sentiment": 0, "topics": ["off_topic"], "confidence": 2}}
+# Физическая клавиша (KeyboardEvent.code, раскладка не важна) -> клавиша интерфейса.
+CODES_LITERAL = {"Digit1": "1", "Digit2": "2", "Digit3": "3", "Digit4": "4", "Digit5": "5", "Digit6": "6",
+                 "Digit9": "9", "Digit0": "0", "Numpad1": "1", "Numpad2": "2", "Numpad3": "3", "Numpad4": "4",
+                 "Numpad5": "5", "Numpad6": "6", "Numpad9": "9", "Numpad0": "0", "KeyY": "y", "KeyN": "n",
+                 "Enter": "enter", "NumpadEnter": "enter"}
 TRICKY = ["Текст </script><script>alert(1)</script> конец", "<!-- комментарий --> и </SCRIPT >",
           "строка разделитель", "Windows\r\nперевод строки", "нуль\x00символ", 'кавычки " и \\ слэш',
           "Қазақ тілі: әғқңөұүһі 😡👍"]
@@ -120,14 +130,21 @@ def p3_order() -> None:
           "текст и дата = файлу разметки (тот же вид, что в слепом интерфейсе)")
 
 
+UI_CONSTANT_NAMES = ("SENT_LABELS", "CONF_LABELS", "CS_LABELS", "SAVE_LABEL", "PRESET_LABELS")
+
+
+def ui_source() -> str:
+    return (PROJECT_ROOT / "scripts" / "annotation_ui.py").read_text(encoding="utf-8")
+
+
 def ui_constants() -> dict:
-    """SENT_LABELS, CONF_LABELS, CS_LABELS, SAVE_LABEL из исходника annotation_ui.py (без импорта)."""
-    tree = ast.parse((PROJECT_ROOT / "scripts" / "annotation_ui.py").read_text(encoding="utf-8"))
+    """UI_CONSTANT_NAMES из исходника annotation_ui.py (без импорта)."""
+    tree = ast.parse(ui_source())
     found = {}
     for node in tree.body:
         if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
             name = node.targets[0].id
-            if name in ("SENT_LABELS", "CONF_LABELS", "CS_LABELS", "SAVE_LABEL"):
+            if name in UI_CONSTANT_NAMES:
                 found[name] = ast.literal_eval(node.value)
     return found
 
@@ -135,14 +152,19 @@ def ui_constants() -> dict:
 def p4_parity() -> None:
     ui = ui_constants()
     cfg = cp.tool_config("kappa")
-    check(len(ui) == 4, f"константы интерфейса найдены в исходнике: {sorted(ui)}")
+    check(len(ui) == len(UI_CONSTANT_NAMES), f"константы интерфейса найдены в исходнике: {sorted(ui)}")
     check({int(k): v for k, v in cfg["sentiment_labels"].items()} == ui.get("SENT_LABELS")
           and {int(k): v for k, v in cfg["confidence_labels"].items()} == ui.get("CONF_LABELS")
           and cfg["cs_labels"] == ui.get("CS_LABELS") and cfg["save_label"] == ui.get("SAVE_LABEL"),
           "подписи тональности, уверенности, code-switching и сохранения = слепому интерфейсу")
     check(cfg["topics"] == TOPICS_LITERAL and cfg["topic_labels"] == cp.H.TOPIC_LABELS_RU,
           "темы: тот же список и подписи")
-    check(cfg["hotkeys"] == HOTKEYS_LITERAL, f"клавиши = BLIND_HOTKEYS: {cfg['hotkeys']}")
+    check(cfg["hotkeys"] == HOTKEYS_LITERAL, f"клавиши = BLIND_HOTKEYS + BLIND_PRESET_HOTKEYS: {cfg['hotkeys']}")
+    check(cfg["presets"] == PRESETS_LITERAL and list(cfg["presets"]) == ["A", "B"],
+          f"пресеты = BLIND_PRESETS (литерал): {cfg['presets']}")
+    check(cfg["preset_labels"] == ui.get("PRESET_LABELS") and f'st.caption("{cfg["preset_caption"]}")' in ui_source(),
+          "подписи пресетов и подпись над ними = слепому интерфейсу")
+    check(cfg["tool_version"] == "coder2-tool 1.2", f"версия инструмента: {cfg['tool_version']}")
     html = cp.render_html("kappa", cp.package_items(pass2_like(2)))
     check(json.loads(cp.extract_block(html, "config")) == cfg, "конфигурация встроена в HTML как есть")
 
@@ -349,7 +371,7 @@ def p13_replace() -> None:
 
 def p14_codebook() -> None:
     md = (PROJECT_ROOT / "docs" / "annotation_guidelines.md").read_text(encoding="utf-8")
-    check(cp.codebook_version(md) == "1.2.2" and cp.guidelines_pdf_name("1.2.2") == "annotation_guidelines_v1.2.2.pdf",
+    check(cp.codebook_version(md) == "1.2.3" and cp.guidelines_pdf_name("1.2.3") == "annotation_guidelines_v1.2.3.pdf",
           f"версия кодбука {cp.codebook_version(md)!r}; имя PDF по версии")
     sec8 = md[md.index("## 8."):md.index("## 9.")]
     app_a = md[md.index("## Приложение А"):md.index("## Приложение Б")]
@@ -362,10 +384,56 @@ def p14_codebook() -> None:
           and "| 2026-10-12 | 1.2.2 |" in md,
           "v1.2.2: §3.2 — тег #ирония, без «сарказм → уверенность 1», ссылка на §6; в §6 сарказма нет среди причин 1")
     check(raises(lambda: cp.codebook_version("# без версии"), ValueError), "нет строки «Версия» → ValueError")
-    check(cp.tool_config("kappa")["codebook_version"] == "1.2.2", "версия кодбука — в конфигурации HTML")
+    heads = re.findall(r"^### (3\.1[0-2])\. ", md, flags=re.MULTILINE)
+    sec33 = md[md.index("### 3.3."):md.index("### 3.4.")]
+    check(heads == ["3.10", "3.11", "3.12"] and "OFFICIAL_QUOTE:+1" in sec33 and "OFFICIAL_QUOTE:-1" in sec33
+          and "#неприемлемо" in md[md.index("### 3.12."):md.index("## 4.")] and "| 2026-10-16 | 1.2.3 |" in md,
+          "v1.2.3: разделы §3.10–§3.12, тег OFFICIAL_QUOTE в §3.3, #неприемлемо в §3.12, строка журнала")
+    check("неполный контекст" not in low.lower() and "Любой внимательный разметчик" in sec6
+          and "Другой разметчик мог бы разумно решить иначе" in sec6,
+          "v1.2.3: §6 — определения уровней уверенности, «неполный контекст» убран из причин 1")
+    check(cp.tool_config("kappa")["codebook_version"] == "1.2.3", "версия кодбука — в конфигурации HTML")
     page = cp.render_html("kappa", cp.package_items(pass2_like(2)))
     check("#ирония" in page and "уверенность 1 (§3.2)" not in page and "сомнения: сарказм" not in page,
           "краткий кодбук в HTML: тег #ирония, сарказм не ведёт к уверенности 1")
+    check(all(s in page for s in ("OFFICIAL_QUOTE", "#неприемлемо", "§3.10"))
+          and "любой внимательный разметчик" in page.lower() and "неполный контекст" not in page.lower(),
+          "краткий кодбук в HTML — v1.2.3: OFFICIAL_QUOTE, #неприемлемо, уверенность, §3.10")
+
+
+def codes_cover(cfg: dict) -> bool:
+    """Каждая клавиша достижима по физическому коду, и каждый код ведёт к клавише."""
+    return set(cfg["hotkey_codes"].values()) == set(cfg["hotkeys"])
+
+
+def p15_physical_keys() -> None:
+    cfg = cp.tool_config("kappa")
+    check(cfg["hotkey_codes"] == CODES_LITERAL, f"физические коды клавиш = литералу: {cfg['hotkey_codes']}")
+    check(codes_cover(cfg), "у каждой клавиши есть физический код, кодов без клавиши нет")
+    check(raises(lambda: cp.physical_codes(["ж"]), ValueError) and raises(lambda: cp.physical_codes(["f1"]), ValueError)
+          and raises(lambda: cp.physical_codes(["Y"]), ValueError),
+          "клавиша без физического кода (кириллица, F1, заглавная) → ValueError")
+    check(cp.physical_codes([]) == {}, "нет клавиш → нет кодов")
+    preset_hotkeys = dict(cp.H.BLIND_PRESET_HOTKEYS)
+    try:
+        cp.H.BLIND_PRESET_HOTKEYS["ж"] = "btn_preset_A"
+        refused = raises(lambda: cp.tool_config("kappa"), ValueError)
+    finally:
+        cp.H.BLIND_PRESET_HOTKEYS.clear()
+        cp.H.BLIND_PRESET_HOTKEYS.update(preset_hotkeys)
+    check(refused, "пресет на клавише без физического кода → сборка отказывает")
+
+
+def p16_codebook_ids_and_saving() -> None:
+    md = (PROJECT_ROOT / "docs" / "annotation_guidelines.md").read_text(encoding="utf-8")
+    check(cp.free_of_item_ids(md), "в кодбуке нет W2-id (PDF кодбука уходит в пакет каппы)")
+    check(not cp.free_of_item_ids("пример (W2-0174)") and not cp.free_of_item_ids("K2-007 и W2-1502")
+          and cp.free_of_item_ids("W2 и K2-007"), "W2-id в тексте → False; K2-id и «W2» без номера — не W2-id")
+    cfg = cp.tool_config("kappa")
+    check(cfg["remind_every"] == 25, f"напоминание каждые 25 документов: {cfg['remind_every']}")
+    page = cp.render_html("kappa", cp.package_items(pass2_like(2)))
+    check("Сохранить прогресс в файл" in page and "Восстановить из файла" in page and 'id="reminder"' in page,
+          "в HTML — кнопки «Сохранить прогресс в файл», «Восстановить из файла» и блок напоминания")
 
 
 def d1_degenerate() -> None:
@@ -435,6 +503,16 @@ def n1_negative() -> None:
     check(raises(lambda: cp.checked_calibration(gold, drift_ids=set(), listed=set(),
                                                 kappa_ids=set(gold["doc_id_v3"]), seed=11, n_on=5, n_off=5),
                  RuntimeError), "отр. контроль: документ калибровки в списке каппы → отказ")
+    codes_fn = cp.physical_codes
+    try:
+        cp.physical_codes = lambda keys: {c: k for c, k in codes_fn(keys).items() if k not in ("9", "0")}
+        mutated = cp.tool_config("kappa")
+    finally:
+        cp.physical_codes = codes_fn
+    check(not codes_cover(mutated), "отр. контроль: без кодов для 9 и 0 проверка покрытия (P15) падает")
+    md = (PROJECT_ROOT / "docs" / "annotation_guidelines.md").read_text(encoding="utf-8")
+    check(not cp.free_of_item_ids(md.replace("### 3.4.", "### 3.4. (см. W2-0174)")),
+          "отр. контроль: W2-id, вписанный в кодбук, проверка P16 ловит")
 
 
 def main() -> None:
@@ -451,7 +529,9 @@ def main() -> None:
                       ("P7 примеры кодбука", p7_examples), ("P8 калибровочный HTML", p8_calibration_html),
                       ("P9 запись один раз", p9_write_once), ("P10 запечатанный список", p10_commitment),
                       ("P11 HTML кодбука", p11_guidelines), ("P12 снимок глоссария", p12_glossary),
-                      ("P13 пересборка по --replace", p13_replace), ("P14 кодбук v1.2.2", p14_codebook),
+                      ("P13 пересборка по --replace", p13_replace), ("P14 кодбук v1.2.3", p14_codebook),
+                      ("P15 физические клавиши", p15_physical_keys),
+                      ("P16 кодбук без W2-id; сохранение в файл", p16_codebook_ids_and_saving),
                       ("D1 вырожденный ввод", d1_degenerate),
                       ("N1 отрицательный контроль", n1_negative)):
         print(f"\n[{title}]")

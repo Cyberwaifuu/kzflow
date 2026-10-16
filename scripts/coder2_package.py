@@ -36,7 +36,9 @@ TEMPLATE_PATH: Path = Path(__file__).resolve().parent / "coder2_tool.html"
 GUIDELINES_MD: Path = PROJECT_ROOT / "docs" / "annotation_guidelines.md"
 GLOSSARY_PATH: Path = bws.WAVE2_DIR / "cs_glossary.csv"
 GLOSSARY_COLUMNS: tuple[str, ...] = ("word", "decision", "reason")
-TOOL_VERSION = "coder2-tool 1.1"
+TOOL_VERSION = "coder2-tool 1.2"
+REMIND_EVERY = 25           # кодбук §7: перерыв после каждых 25 документов
+ITEM_ID_RE = re.compile(r"W2-\d{4}")
 EXPORT_FORMAT = "sp-coder-labels"
 EXPORT_FORMAT_VERSION = 1
 KINDS: tuple[str, ...] = ("kappa", "calibration")
@@ -65,6 +67,9 @@ SENT_LABELS = {1: "⊕ Позитив (+1)", 0: "○ Нейтрал (0)", -1: "�
 CONF_LABELS = {1: "1 — low", 2: "2 — med", 3: "3 — high"}
 CS_LABELS = {"yes": "Да — есть code-switching", "no": "Нет code-switching"}
 SAVE_LABEL = "Сохранить и далее →"
+PRESET_LABELS = {"A": "[0] off_topic · тон 0 · уверенность 3",
+                 "B": "[9] off_topic · тон 0 · уверенность 2"}
+PRESET_CAPTION = "Пресет off_topic (только заполняет форму; сохранить — Enter):"
 
 # R2 проверки v1.1 (scratch r1.py сессии 2026-09-29): жалоба на ошибку СМИ, не gov.
 # «СМИ»-пятёрка - тексты, где из R2 срабатывает только сми\b: под RE2 их не было.
@@ -115,6 +120,11 @@ def guidelines_pdf_name(version: str) -> str:
     return f"annotation_guidelines_v{version}.pdf"
 
 
+def free_of_item_ids(text: str) -> bool:
+    """В тексте нет W2-id: PDF кодбука уходит в пакет каппы, второй разметчик W2-id не видит."""
+    return ITEM_ID_RE.search(text) is None
+
+
 @dataclass(frozen=True)
 class GlossarySnapshot:
     """Снимок глоссария: строки (GLOSSARY_COLUMNS), канонический CSV, его SHA-256."""
@@ -150,12 +160,18 @@ def glossary_snapshot(path: Path = GLOSSARY_PATH) -> GlossarySnapshot:
 
 # Конфигурация и блоки данных
 def hotkey_actions(mapping: dict[str, str]) -> dict[str, list]:
-    """BLIND_HOTKEYS (клавиша -> ключ кнопки) -> клавиша -> [поле, значение]."""
+    """Клавиши слепого режима (клавиша -> ключ кнопки) -> клавиша -> [поле, значение];"""
     fields = {"sentiment": "sentiment", "confidence": "confidence", "cs": "codeswitching"}
     out: dict[str, list] = {}
     for key, button in mapping.items():
         if button == "nav_save":
             out[key] = ["save", None]
+            continue
+        preset = re.fullmatch(r"btn_preset_(.+)", button)
+        if preset:
+            if preset.group(1) not in H.BLIND_PRESETS:
+                raise ValueError(f"клавиша {key!r}: нет пресета {preset.group(1)!r}")
+            out[key] = ["preset", preset.group(1)]
             continue
         m = re.fullmatch(r"btn_w_(sentiment|confidence|cs)_(.+)", button)
         if not m:
@@ -165,17 +181,41 @@ def hotkey_actions(mapping: dict[str, str]) -> dict[str, list]:
     return out
 
 
+def physical_codes(keys) -> dict[str, str]:
+    """
+    Физическая клавиша (KeyboardEvent.code) -> клавиша интерфейса: цифра d - Digit<d> и
+    Numpad<d>, латинская буква x - Key<X>, enter - Enter и NumpadEnter. По коду клавиши
+    """
+    out: dict[str, str] = {}
+    for key in keys:
+        if re.fullmatch(r"[0-9]", key):
+            out[f"Digit{key}"] = key
+            out[f"Numpad{key}"] = key
+        elif re.fullmatch(r"[a-z]", key):
+            out[f"Key{key.upper()}"] = key
+        elif key == "enter":
+            out["Enter"] = key
+            out["NumpadEnter"] = key
+        else:
+            raise ValueError(f"клавиша {key!r}: нет физического кода (ожидается цифра, латинская буква или enter)")
+    return out
+
+
 def tool_config(kind: str) -> dict:
     """Конфигурация инструмента, встроенная в HTML. / HTML-ге енгізілген баптау."""
     if kind not in KINDS:
         raise ValueError(f"вид пакета {kind!r}: допустимо {KINDS}")
+    hotkeys = hotkey_actions({**H.BLIND_HOTKEYS, **H.BLIND_PRESET_HOTKEYS})
     return {"kind": kind, "tool_version": TOOL_VERSION, "package_id": PACKAGE_IDS[kind], "title": TITLES[kind],
             "codebook_version": codebook_version(),
             "export_format": EXPORT_FORMAT, "export_format_version": EXPORT_FORMAT_VERSION,
             "topics": list(H.TOPICS), "topic_labels": dict(H.TOPIC_LABELS_RU),
             "sentiment_order": list(SENT_LABELS), "sentiment_labels": {str(k): v for k, v in SENT_LABELS.items()},
             "confidence_order": list(CONF_LABELS), "confidence_labels": {str(k): v for k, v in CONF_LABELS.items()},
-            "cs_labels": dict(CS_LABELS), "save_label": SAVE_LABEL, "hotkeys": hotkey_actions(H.BLIND_HOTKEYS)}
+            "cs_labels": dict(CS_LABELS), "save_label": SAVE_LABEL,
+            "presets": json.loads(json.dumps(H.BLIND_PRESETS)), "preset_labels": dict(PRESET_LABELS),
+            "preset_caption": PRESET_CAPTION, "hotkeys": hotkeys, "hotkey_codes": physical_codes(hotkeys),
+            "remind_every": REMIND_EVERY}
 
 
 def data_block(obj) -> str:
@@ -481,7 +521,8 @@ def run_kappa(out_dir: Path, pdf: Path, replace: bool, glossary_path: Path = GLO
             [it["text"] for it in pkg] == first["text"].tolist() and [it["date"] for it in pkg] == first["date"].tolist()
             and [it["word_count"] for it in pkg] == first["word_count"].astype(int).tolist()),
         "в документах только ключи ITEM_KEYS": all(tuple(it) == ITEM_KEYS for it in pkg),
-        "в HTML нет W2-id (в том числе из first_item глоссария)": re.search(r"W2-\d{4}", page) is None,
+        "в HTML нет W2-id (в том числе из first_item глоссария)": free_of_item_ids(page),
+        "в кодбуке (из него PDF пакета) нет W2-id": free_of_item_ids(GUIDELINES_MD.read_text(encoding="utf-8")),
         "в HTML нет корпусных doc_id каппы": not any(s in page for s in mapping["source_id"]),
         "блок документов извлекается без потерь": json.loads(block) == pkg,
         f"блок глоссария = снимку ({glossary.n} строк)": json.loads(extract_block(page, "glossary")) == glossary.rows,
@@ -527,7 +568,8 @@ def run_calibration(out_dir: Path, pdf: Path, replace: bool) -> int:
     checks = {f"«СМИ»-текстов в золоте = {SMI_RECORDED} (RE2_AUDIT)": int(flags["smi_only"].sum()) == SMI_RECORDED,
               f"документов дрейфа найдено в золоте = {len(drift_ids)}": int(flags["drift"].sum()) == len(drift_ids),
               "5 on-topic + 5 off-topic": int(on.sum()) == CALIB_N_ON and int((~on).sum()) == CALIB_N_OFF,
-              "в HTML нет uuid и doc_id_v3 золота": not any(s in page for s in [*selected, *sel["doc_id_v3"]])}
+              "в HTML нет uuid и doc_id_v3 золота": not any(s in page for s in [*selected, *sel["doc_id_v3"]]),
+              "в кодбуке (из него PDF калибровки) нет W2-id": free_of_item_ids(GUIDELINES_MD.read_text(encoding="utf-8"))}
     report_checks(checks)
     written = write_package(page, out_dir / CALIB_DIRNAME, CALIB_HTML_NAME, pdf, replace)
     html_path = written.pop("html_path")

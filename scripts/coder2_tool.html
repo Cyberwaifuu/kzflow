@@ -7,8 +7,10 @@
 <!--
   Офлайн-инструмент разметки второго разметчика (scripts/coder2_package.py собирает,
   scripts/coder2_import.py импортирует экспорт). Без сети, сервера и установки.
-  Поля, проверки и клавиши — как в слепом режиме scripts/annotation_ui.py.
+  Поля, проверки, пресеты и клавиши — как в слепом режиме scripts/annotation_ui.py;
+  клавиши срабатывают и по физическому коду (CONFIG.hotkey_codes) — в любой раскладке.
 -->
+<!-- Блоки данных и клавиши собирает coder2_package.tool_config; сюда их не вписывать. -->
 <style>
   :root {
     --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --soft: #f6f8fa;
@@ -74,6 +76,8 @@
   #nav-grid button { padding: 3px 2px; font-size: 12px; border-radius: 5px; }
   #nav-grid button.saved { background: var(--ok-soft); border-color: #8fd19e; }
   #nav-grid button.cur { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #reminder .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  .preset-caption { margin: 10px 0 4px; }
   footer { color: var(--muted); font-size: 13px; margin-top: 16px; border-top: 1px solid var(--line); padding-top: 8px; }
 </style>
 </head>
@@ -83,19 +87,23 @@
   <h1 id="title"></h1>
   <div class="meta"><span id="tool-version"></span> · пакет <code id="pkg-hash"></code></div>
   <div id="storage-warning" class="banner warn" hidden>Браузер не даёт сохранять прогресс (хранилище
-    localStorage недоступно). Метки живут только до закрытия вкладки — делайте экспорт после каждых
-    нескольких документов и восстанавливайте из него.</div>
+    localStorage недоступно). Метки живут только до закрытия вкладки — нажимайте «Сохранить прогресс
+    в файл» после каждых нескольких документов и продолжайте через «Восстановить из файла».</div>
 
   <section class="intro" data-kind="kappa" hidden>
     <ol>
-      <li>Введите своё имя — оно записывается в файл экспорта.</li>
+      <li>Работайте в Google Chrome. Safari может сам удалить сохранённый в браузере прогресс.</li>
+      <li>Введите своё имя — оно записывается в файл с результатом.</li>
       <li>Разметьте все документы по кодбуку: кратко — ниже, полностью — в PDF рядом с этим файлом.
         Работайте самостоятельно: не обсуждайте документы и никому не пересылайте их тексты.</li>
-      <li>Прогресс сохраняется в этом браузере сам. До конца работы не переносите этот файл в другую папку
-        и не очищайте данные браузера. Чтобы продолжить в другом браузере или на другом компьютере, сделайте
-        экспорт и там нажмите «Восстановить из экспорта».</li>
-      <li>Когда сохранены все документы, нажмите «Экспорт меток» и отправьте полученный JSON-файл.
-        Экспорт можно делать и по ходу работы, как резервную копию.</li>
+      <li><b>Enter</b> — сохранить документ и перейти к следующему. Каждый документ сохраняется в этом
+        браузере сразу, отдельно ничего нажимать не нужно. Каждые 25 документов — перерыв 10 минут,
+        инструмент напомнит.</li>
+      <li>В конце каждой сессии нажмите «Сохранить прогресс в файл» — это резервная копия (файл обычно
+        попадает в «Загрузки»). Не очищайте данные браузера до конца работы. Если прогресс пропал или вы
+        продолжаете на другом компьютере — «Восстановить из файла» и выберите последний файл.</li>
+      <li>Когда сохранены все документы, нажмите «Сохранить прогресс в файл» ещё раз и отправьте этот
+        последний файл.</li>
     </ol>
   </section>
   <section class="intro" data-kind="calibration" hidden>
@@ -110,8 +118,8 @@
   <div class="coder">
     <label for="coder">Имя разметчика:</label>
     <input id="coder" type="text" autocomplete="name" spellcheck="false">
-    <button id="export" type="button">Экспорт меток (JSON)</button>
-    <label class="filebtn" for="restore">Восстановить из экспорта</label>
+    <button id="export" type="button">Сохранить прогресс в файл</button>
+    <label class="filebtn" for="restore">Восстановить из файла</label>
     <input id="restore" type="file" accept=".json,application/json" hidden>
     <span id="export-status" class="meta"></span>
   </div>
@@ -120,7 +128,9 @@
     <summary>Кодбук — кратко (полный текст v<span id="cb-version"></span> — в PDF рядом с этим файлом)</summary>
     <div class="cb">
       <h3>1. Тональность (§2, §3)</h3>
-      <p><b>Общий принцип.</b> Тональность — это оценка, которую выражает сам текст, а не знак события (§2.1).</p>
+      <p><b>Общий принцип.</b> Тональность — это оценка, которую выражает сам текст, а не знак события (§2.1).
+        Размечайте только видимый текст: контекст, которого в нём нет (родительский пост, «всем известная»
+        новость), не достраивайте.</p>
       <ul>
         <li><b>+1</b> — автор подаёт событие или меру как хорошее: оценочные слова («наконец-то», «отличная
           новость»), явно названная польза для людей или экономики, одобрение плана, 👍.</li>
@@ -129,15 +139,24 @@
           запущен» → 0).</li>
         <li><b>−1</b> — критика, недовольство, тревога, пессимизм, скепсис или недоверие («Опять обещают, не
           верю»).</li>
+        <li>Косвенная оценка действия власти — симметрично: возражение или защита людей от действия власти →
+          −1; защита или одобрение меры («нужное дело», «так и надо», «қолдаймын») → +1; сообщение или
+          объяснение без позиции → 0. Слов «плохо» или «хорошо» не требуется (§2.1).</li>
+        <li>«Правильно» / «дұрыс» про экономическую меру → +1; «нормально» в смысле «допустимо» → 0 (§2.1).</li>
       </ul>
       <ul>
         <li>Есть и позитив, и негатив — по доминирующей интонации; если обе части равно сильны — 0 (§3.1).</li>
         <li>Ирония и сарказм — по реальной позиции автора; в примечании поставьте тег <code>#ирония</code> (§3.2).</li>
         <li>Пересказ чужого мнения без оценки цитирующего — 0; с оценкой — по интонации автора (§3.3).</li>
-        <li>Канал госоргана: прямая речь его должностного лица размечается по оценке, выраженной в речи; речь
-          других лиц (эксперты, депутаты, бизнес) и иностранных должностных лиц — по общему правилу (§3.3).
-          Голое поручение или план — 0, поручение с названной пользой — +1 (§3.6).</li>
-        <li>Риторический вопрос с критикой — −1; вопрос-запрос информации — 0 (§3.4).</li>
+        <li>Оценочная речь казахстанского должностного лица, явно приписанная названному лицу («министр
+          отметил, что…», «по словам акима…»): тональность — по оценке самого автора поста, а в примечании —
+          <code>OFFICIAL_QUOTE:+1</code> или <code>OFFICIAL_QUOTE:-1</code>. Если неясно, чья это оценка, тег не
+          ставится; иностранные лица, частные лица и эксперты тегом не отмечаются (§3.3).</li>
+        <li>Голое поручение или план — 0, поручение с названной пользой — +1. Отчёт власти: цифры и
+          благополучное состояние («стабильно», «без сбоев», «положительная динамика») — 0; оценочные слова
+          («успешно», «рекордно») или названная польза — +1 (§3.6).</li>
+        <li>Риторический вопрос с критикой — −1; вопрос-запрос информации и информационный вопрос без оценки
+          («Знаете ли вы, сколько…?») — 0 (§3.4).</li>
         <li>Не размечайте по отдельным словам («инфляция» сама по себе нейтральна) и по собственному
           политическому мнению (§7).</li>
       </ul>
@@ -146,11 +165,13 @@
         <tr><td><code>currency</code></td><td>курс тенге, валютная политика, обмен валют, действия Нацбанка по курсу</td></tr>
         <tr><td><code>inflation</code></td><td>инфляция, рост цен на товары, индекс потребительских цен</td></tr>
         <tr><td><code>tariffs</code></td><td>тарифы ЖКХ, коммунальные услуги и платежи, мораторий; тепло и отопление, в том
-          числе ТЭЦ как поставщик тепла; тарифы на электроэнергию для потребителей</td></tr>
-        <tr><td><code>fuel</code></td><td>только внутренние цены на топливо: бензин, АИ-92, дизель, ГСМ. Экспорт, добыча и
-          переработка нефти и газа → <code>other</code></td></tr>
+          числе ТЭЦ как поставщик тепла; тарифы на электроэнергию для потребителей; жалоба или просьба о
+          коммунальных услугах (отключения света, плохая вода). Отключения в хронике ЧП → <code>off_topic</code></td></tr>
+        <tr><td><code>fuel</code></td><td>только внутренние цены на топливо, то есть цена на заправке: бензин, АИ-92, дизель,
+          ГСМ. Качество бензина без цены, экспорт, добыча и переработка нефти и газа → <code>other</code></td></tr>
         <tr><td><code>taxes</code></td><td>налоги, Налоговый кодекс, НДС, ИПН, налоговая реформа</td></tr>
-        <tr><td><code>pensions</code></td><td>пенсии, ЕНПФ, пенсионные накопления, пенсионная реформа</td></tr>
+        <tr><td><code>pensions</code></td><td>пенсии, ЕНПФ, пенсионные накопления, пенсионная реформа. Пенсионеры как
+          заёмщики (рассрочка, кредит) → <code>other</code></td></tr>
         <tr><td><code>wages</code></td><td>зарплаты, минимальная зарплата, МРП</td></tr>
         <tr><td><code>policy_rate</code></td><td>только базовая ставка Нацбанка: решения, ожидания, оценки. РЕПО и другие
           инструменты денежного рынка → <code>other</code></td></tr>
@@ -163,15 +184,39 @@
           Связь — казахстанские цены, тенге, бюджет, компании, рынок труда или решения властей РК. Комментарий
           под казахстанским постом размечается по его собственному тексту (§3.8).</li>
         <li>Недовольство только ошибкой издания (опечатка, перепутанные единицы) → <code>off_topic</code>;
-          недовольство экономическим предметом — по §2, тема по предмету (§3.7).</li>
-        <li>Реклама размечается по общим правилам: обычно <code>off_topic</code> или 0 (§3.9).</li>
+          недовольство экономическим предметом — по §2, тема по предмету. Поправка к изданию с собственным
+          экономическим содержанием — тема по содержанию, тональность без учёта упрёка изданию (§3.7).</li>
+        <li>Реклама размечается по общим правилам: обычно <code>off_topic</code> или 0; по желанию — пометка
+          «реклама» (§3.9).</li>
+        <li>Короткий текст без видимого предмета → <code>off_topic</code>, уверенность 2; предмет назван и явно не
+          экономический → уверенность 3 (§3.5).</li>
         <li>Хочется отметить 4 темы и больше — перепроверьте: документ, вероятно, слишком общий.</li>
       </ul>
+      <p><b>Пограничные сюжеты (§3.10):</b> <code>off_topic</code> → а когда <code>other</code> (или тема по §4).</p>
+      <table>
+        <tr><td>Транспорт, инфраструктура</td><td>событие (рейсы, маршруты, открытие, приостановка, закладка) →
+          <code>off_topic</code>; деньги, бюджет, инвестиции, окупаемость, рабочие места, торговля, издержки →
+          <code>other</code></td></tr>
+        <tr><td>Преступления, коррупция</td><td>общие жалобы на коррупцию, взятки, мошенничество между частными
+          лицами, пирамиды, контрабанда → <code>off_topic</code>; названы бюджетные деньги или госсредства
+          (хищение, «распил бюджета», ущерб государству, «за счёт государства», тендеры, Нацфонд) →
+          <code>other</code></td></tr>
+        <tr><td>Кадры</td><td>руководство компаний (банк, авиакомпания, аэропорт, нацкомпания) → <code>other</code>;
+          должностные лица госорганов → <code>off_topic</code>, если назначение не вписано в экономический
+          сюжет</td></tr>
+        <tr><td>Дипломатия</td><td>протокольная строка «обсудили торгово-экономическое сотрудничество» →
+          <code>off_topic</code>; объёмы торговли, сделки, инвестиции, встреча с деловым комитетом →
+          <code>other</code></td></tr>
+        <tr><td>Дайджест</td><td>экономических пунктов меньшинство и они даны одной строкой → <code>off_topic</code>;
+          экономика — значимая часть (два пункта и больше или пункт с содержанием) → тема по этим пунктам</td></tr>
+        <tr><td>Технологии, ИИ, образование, наука</td><td>без денег, экспорта и рабочих мест → <code>off_topic</code>;
+          с экономическим эффектом → <code>other</code></td></tr>
+      </table>
       <h3>3. Уверенность (§6)</h3>
-      <p>Уверенность — насколько вы уверены в своих метках. <b>3</b> — документ однозначен; <b>2</b> — лёгкая
-        двусмысленность, но решение очевидно; <b>1</b> — сомнения: неполный контекст, непонятная казахская фраза.
-        Ирония сама по себе уверенность не понижает (§3.2). При уверенности 1 коротко напишите в примечании, что
-        неясно.</p>
+      <p>Уверенность — насколько вы уверены в своих метках. <b>3</b> — любой внимательный разметчик поставил бы
+        то же; <b>2</b> — другой разметчик мог бы разумно решить иначе; <b>1</b> — по сути догадка: знак или
+        тема могут измениться (например, непонятная казахская фраза). Ирония сама по себе уверенность не
+        понижает (§3.2). При уверенности 1 коротко напишите в примечании, что неясно.</p>
       <h3>4. Code-switching — только у комментариев (§5.2)</h3>
       <p><b>Да</b> — в речи автора есть слово или фраза другого языка: внутри предложения («Рынок сам
         реттейді», «через приложение арқылы»), русская основа с казахским окончанием («качествасы»), смена
@@ -189,6 +234,10 @@
         <li>Казахский текст не пропускайте: при сомнении — переводчик и уверенность 1.</li>
         <li>Канал, автор, язык и слой здесь не показываются — размечайте по тексту. Пункты 4–5 чек-листа
           (Приложение А в PDF: язык и actor_type) в этом инструменте не применяются.</li>
+        <li>Дубли и один сюжет на двух языках размечайте одинаково; в примечании — «тот же сюжет, что K2-…»
+          (§3.11).</li>
+        <li>Неприемлемое содержание (например, сексуализация несовершеннолетних, призывы к насилию) — пометка
+          <code>#неприемлемо</code> в примечании (§3.12).</li>
         <li>Перерыв 10 минут после каждых 25 документов.</li>
       </ul>
     </div>
@@ -196,6 +245,7 @@
 
   <div class="bar"><div id="bar-fill"></div></div>
   <div id="progress-text"></div>
+  <div id="reminder" class="banner warn" hidden></div>
   <div id="flash"></div>
   <hr>
   <div class="grid">
@@ -212,6 +262,8 @@
       <div id="topics" class="topics"></div>
       <div class="field-title">УВЕРЕННОСТЬ <span class="req">(обязательно)</span></div>
       <div id="confidence" class="btnrow"></div>
+      <div id="preset-caption" class="preset-caption meta"></div>
+      <div id="presets" class="btnrow"></div>
       <div id="cs-block" hidden>
         <div class="field-title">ЕСТЬ CODE-SWITCHING? <span class="req">(обязательно для комментария)</span></div>
         <div id="codeswitching" class="btnrow"></div>
@@ -232,9 +284,7 @@
     <summary>Все документы (зелёные — сохранены)</summary>
     <div id="nav-grid"></div>
   </details>
-  <footer>Клавиши: <b>1 / 2 / 3</b> — тональность +1 / 0 / −1; <b>4 / 5 / 6</b> — уверенность 1 / 2 / 3;
-    <b>Y / N</b> — code-switching да / нет (у комментариев); <b>Enter</b> — сохранить и далее. В полях ввода
-    клавиши не действуют. Темы — мышью.</footer>
+  <footer id="hotkey-help"></footer>
 </div>
 
 <script type="application/json" id="config">__CONFIG__</script>
@@ -299,18 +349,15 @@
   var STORE_KEY = 'sp-coder2:' + CONFIG.package_id + ':' + PACKAGE_SHA.slice(0, 16);
   var FIELDS = ['sentiment', 'topics', 'confidence', 'codeswitching', 'notes'];
   var EXPORT_HEAD = /^\{"export_sha256":"([0-9a-f]{64})","payload":/;
-  // Клавиша по физической позиции — для раскладок, где e.key не латиница или не цифра
-  // (русская: Y → «н»; казахская: 2 → «ә»).
-  var CODE_KEYS = {Digit1: '1', Digit2: '2', Digit3: '3', Digit4: '4', Digit5: '5', Digit6: '6',
-    Numpad1: '1', Numpad2: '2', Numpad3: '3', Numpad4: '4', Numpad5: '5', Numpad6: '6',
-    KeyY: 'y', KeyN: 'n', Enter: 'enter', NumpadEnter: 'enter'};
+  var REMIND_EVERY = CONFIG.remind_every;
 
   // --- Состояние: localStorage под try/catch ---
   function emptyTs() {
     return {shown: [], sentiment: [], topics: [], confidence: [], codeswitching: [], notes: [], saved: []};
   }
   function freshState() {
-    return {v: 1, coder: '', started_at: null, last_ms: 0, cur: 0, unexported: false, exported_at: null, items: {}};
+    return {v: 1, coder: '', started_at: null, last_ms: 0, cur: 0, unexported: false, exported_at: null,
+            since_export: 0, items: {}};
   }
   var storageOk = true;
   function warnStorage() { storageOk = false; $('storage-warning').hidden = false; }
@@ -347,6 +394,7 @@
     return isoLocal(new Date(ms));
   }
   if (!state) { state = freshState(); state.started_at = nowIso(); persist(); }
+  if (typeof state.since_export !== 'number') state.since_export = 0;
   function itemState(id) {
     if (!state.items[id]) state.items[id] = {saved: false, labels: null, ts: emptyTs()};
     return state.items[id];
@@ -370,6 +418,18 @@
   function setField(field, value) {
     draft.labels[field] = value;
     draft.ts[field].push(nowIso());
+    draft.dirty = true;
+    renderForm();
+  }
+  // Пресет off_topic: только заполняет поля пресета (как в слепом интерфейсе); не сохраняет,
+  // code-switching и примечания не трогает.
+  function applyPreset(name) {
+    var preset = CONFIG.presets[name];
+    Object.keys(preset).forEach(function (field) {
+      var v = preset[field];
+      draft.labels[field] = Array.isArray(v) ? v.slice() : v;
+      draft.ts[field].push(nowIso());
+    });
     draft.dirty = true;
     renderForm();
   }
@@ -441,6 +501,43 @@
     });
     box.appendChild(table);
   }
+  // Подсказка по клавишам — из той же конфигурации, что и обработчик (один источник).
+  function buildHotkeyHelp() {
+    var groups = {};
+    Object.keys(CONFIG.hotkeys).forEach(function (k) {
+      var a = CONFIG.hotkeys[k];
+      (groups[a[0]] = groups[a[0]] || []).push({key: k, value: a[1]});
+    });
+    function keyName(k) { return k === 'enter' ? 'Enter' : k.toUpperCase(); }
+    function sign(v) { return v > 0 ? '+' + v : (v < 0 ? '−' + (-v) : '0'); }
+    function keys(list) { return list.map(function (x) { return keyName(x.key); }).join(' / '); }
+    function values(list, fmt) { return list.map(function (x) { return fmt(x.value); }).join(' / '); }
+    var yesNo = {yes: 'да', no: 'нет'};
+    var parts = [];
+    if (groups.sentiment) parts.push([keys(groups.sentiment), 'тональность ' + values(groups.sentiment, sign)]);
+    if (groups.confidence) parts.push([keys(groups.confidence), 'уверенность ' + values(groups.confidence, String)]);
+    if (groups.preset) {
+      parts.push([keys(groups.preset), 'пресет off_topic, уверенность ' + values(groups.preset, function (n) {
+        return String(CONFIG.presets[n].confidence);
+      }) + ' (только заполняет форму)']);
+    }
+    if (groups.codeswitching) {
+      parts.push([keys(groups.codeswitching), 'code-switching ' + values(groups.codeswitching, function (v) {
+        return yesNo[v] || v;
+      }) + ' (у комментариев)']);
+    }
+    if (groups.save) parts.push([keys(groups.save), 'сохранить и далее']);
+    var box = $('hotkey-help');
+    box.appendChild(document.createTextNode('Клавиши: '));
+    parts.forEach(function (p, i) {
+      var b = document.createElement('b');
+      b.textContent = p[0];
+      box.appendChild(b);
+      box.appendChild(document.createTextNode(' — ' + p[1] + (i < parts.length - 1 ? '; ' : '. ')));
+    });
+    box.appendChild(document.createTextNode('Клавиши работают в любой раскладке — русской, казахской, ' +
+      'английской: важна клавиша, а не буква. В полях ввода клавиши не действуют. Темы — мышью.'));
+  }
   function buildStatic() {
     $('title').textContent = CONFIG.title;
     $('cb-version').textContent = CONFIG.codebook_version;
@@ -453,6 +550,16 @@
     choiceButtons('sentiment', 'sentiment', CONFIG.sentiment_order, CONFIG.sentiment_labels);
     choiceButtons('confidence', 'confidence', CONFIG.confidence_order, CONFIG.confidence_labels);
     choiceButtons('codeswitching', 'codeswitching', ['yes', 'no'], CONFIG.cs_labels);
+    $('preset-caption').textContent = CONFIG.preset_caption;
+    Object.keys(CONFIG.presets).forEach(function (name) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = CONFIG.preset_labels[name];
+      b.dataset.preset = name;
+      b.addEventListener('click', function () { applyPreset(name); });
+      $('presets').appendChild(b);
+    });
+    buildHotkeyHelp();
     CONFIG.topics.forEach(function (t) {
       var label = document.createElement('label');
       var box = document.createElement('input');
@@ -570,8 +677,9 @@
       b.classList.toggle('saved', isSaved(ITEMS[i].id));
       b.classList.toggle('cur', i === state.cur);
     });
-    var status = state.exported_at ? 'Последний экспорт: ' + state.exported_at.slice(0, 16).replace('T', ' ') : '';
-    if (state.unexported) status += (status ? '. ' : '') + 'Есть сохранения после последнего экспорта.';
+    var status = state.exported_at ? 'Файл прогресса: ' + state.exported_at.slice(0, 16).replace('T', ' ') +
+      (state.since_export ? '; сохранений после него: ' + state.since_export + '.' : '; новых сохранений нет.') :
+      (done ? 'Файл прогресса ещё не сохранялся.' : '');
     $('export-status').textContent = status;
     renderForm();
     renderReveal();
@@ -607,9 +715,31 @@
     }
     return p;
   }
+  // Напоминание каждые REMIND_EVERY сохранённых документов: перерыв и файл прогресса.
+  function hideReminder() { $('reminder').hidden = true; $('reminder').textContent = ''; }
+  function showReminder(done) {
+    var box = $('reminder');
+    box.textContent = '';
+    var p = document.createElement('div');
+    p.textContent = 'Сохранено ' + done + ' из ' + N + '. Пора сделать перерыв на 10 минут (кодбук, §7). ' +
+      'Если на сегодня всё — нажмите «Сохранить прогресс в файл».';
+    box.appendChild(p);
+    var row = document.createElement('div');
+    row.className = 'btns';
+    [['Сохранить прогресс в файл', doExport], ['Продолжить', hideReminder]].forEach(function (x) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = x[0];
+      b.addEventListener('click', x[1]);
+      row.appendChild(b);
+    });
+    box.appendChild(row);
+    box.hidden = false;
+  }
   function save() {
     var item = ITEMS[state.cur], p = problems();
     if (p.length) { flash('error', 'Нельзя сохранить: ' + p.join('; ') + '.'); return; }
+    var before = nSaved();
     var st = itemState(item.id);
     FIELDS.forEach(function (f) { st.ts[f] = st.ts[f].concat(draft.ts[f]); });
     st.ts.saved.push(nowIso());
@@ -619,12 +749,16 @@
                  notes: (draft.labels.notes || '').trim()};
     st.saved = true;
     state.unexported = true;
+    state.since_export += 1;
     persist();
+    var done = nSaved();
+    if (REMIND_EVERY > 0 && done > before && done % REMIND_EVERY === 0 && done < N) showReminder(done);
     if (KIND === 'calibration' || state.cur === N - 1) {
       startDraft(item);
       render();
       flash('success', 'Сохранено (' + item.id + ').' + (KIND === 'calibration' ? ' Ответ — под формой.' :
-        ' Это последний документ: проверьте список ниже и сделайте экспорт.'));
+        ' Это последний документ: проверьте список ниже и нажмите «Сохранить прогресс в файл» — этот файл и есть ' +
+        'результат.'));
       return;
     }
     show(state.cur + 1);
@@ -655,7 +789,7 @@
   function doExport() {
     var coder = ($('coder').value || '').trim();
     if (!coder) {
-      flash('error', 'Введите имя разметчика — оно записывается в файл экспорта.');
+      flash('error', 'Введите имя разметчика — оно записывается в файл с результатом.');
       $('coder').focus();
       return;
     }
@@ -675,11 +809,13 @@
     var name = fileName(coder);
     download('{"export_sha256":"' + sha256Hex(body) + '","payload":' + body + '}\n', name);
     state.unexported = false;
+    state.since_export = 0;
     state.exported_at = payload.exported_at;
     persist();
+    hideReminder();
     render();
-    flash('success', 'Экспорт: сохранено ' + done + ' из ' + N + ', файл ' + name + '.' +
-      (done === N ? ' Разметка завершена — отправьте этот файл.' : ' Разметка не закончена: это резервная копия.'));
+    flash('success', 'Прогресс сохранён в файл ' + name + ' (обычно — папка «Загрузки»): сохранено ' + done + ' из ' +
+      N + '.' + (done === N ? ' Разметка завершена — отправьте этот файл.' : ' Разметка не закончена: это резервная копия.'));
   }
   function maxMs(p) {
     var m = Date.parse(p.exported_at) || 0;
@@ -693,12 +829,12 @@
   function restoreFrom(raw) {
     var text = raw.replace(/^﻿/, '').replace(/\s+$/, '');
     var m = EXPORT_HEAD.exec(text);
-    if (!m || text.charAt(text.length - 1) !== '}') { flash('error', 'Это не файл экспорта этого инструмента.'); return; }
+    if (!m || text.charAt(text.length - 1) !== '}') { flash('error', 'Это не файл прогресса этого инструмента.'); return; }
     var body = text.slice(m[0].length, -1);
     if (sha256Hex(body) !== m[1]) { flash('error', 'Контрольная сумма не сходится: файл изменён после экспорта.'); return; }
     var p;
-    try { p = JSON.parse(body); } catch (err) { flash('error', 'Файл экспорта не читается.'); return; }
-    if (p.package_sha256 !== PACKAGE_SHA) { flash('error', 'Этот экспорт сделан в другом пакете.'); return; }
+    try { p = JSON.parse(body); } catch (err) { flash('error', 'Файл прогресса не читается.'); return; }
+    if (p.package_sha256 !== PACKAGE_SHA) { flash('error', 'Этот файл сохранён в другом пакете.'); return; }
     var inFile = p.items.filter(function (x) { return x.saved; }).length;
     if (!window.confirm('Восстановить: в файле сохранено ' + inFile + ' из ' + N + ' (сейчас в браузере ' + nSaved() +
       '). Прогресс в браузере будет заменён. Продолжить?')) return;
@@ -713,9 +849,10 @@
     });
     state = s;
     $('coder').value = state.coder;
+    hideReminder();
     var start = firstUnsaved();
     show(start === -1 ? 0 : start);
-    flash('success', 'Восстановлено из экспорта: сохранено ' + inFile + ' из ' + N + '.');
+    flash('success', 'Восстановлено из файла: сохранено ' + inFile + ' из ' + N + '.');
   }
 
   // --- События ---
@@ -741,12 +878,13 @@
     if (tag === 'textarea' || tag === 'select' || (t && t.isContentEditable)) return;
     if (tag === 'input' && ['checkbox', 'radio', 'button'].indexOf((t.type || '').toLowerCase()) < 0) return;
     if (e.ctrlKey || e.altKey || e.metaKey) return;
-    var key = (e.key || '').toLowerCase();
-    if (!CONFIG.hotkeys[key] && (key === 'enter' || !/^[ -~]$/.test(e.key || ''))) key = CODE_KEYS[e.code] || '';
-    var action = CONFIG.hotkeys[key];
+    // Сначала символ клавиши; если он не клавиша интерфейса (русская или казахская раскладка:
+    // Y → «н», 9 → «ұ», 6 → «,») — физическая клавиша по e.code, для любой клавиши.
+    var action = CONFIG.hotkeys[(e.key || '').toLowerCase()] || CONFIG.hotkeys[CONFIG.hotkey_codes[e.code || ''] || ''];
     if (!action) return;
     e.preventDefault();
     if (action[0] === 'save') { onSaveKey(); return; }
+    if (action[0] === 'preset') { applyPreset(action[1]); return; }
     if (action[0] === 'codeswitching' && !ITEMS[state.cur].is_comment) return;
     setField(action[0], action[1]);
   });
