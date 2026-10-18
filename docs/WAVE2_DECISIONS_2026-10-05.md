@@ -247,10 +247,11 @@ It writes `data/annotation/wave2/kappa_coder2.parquet`, with K2 ids, labels and 
   - All 14 build checks passed.
   - A headless smoke check printed facts only: 100 documents, the glossary table without `first_item`, no W2 id in the page, two preset buttons, no script errors.
   - The folder is forwarded unopened by the author.
+  - **Superseded on 2026-10-18** by a rebuild with one replacement (unsuitable content), before anything was sent: see «After wave 2 (2026-10-18)», step 4.
 - **The codebook PDF** in `coder2_calibration/` and in `sealed/coder2_package/` is the same file: SHA-256 `01a5a439e5915136b7ebd29895cb3a23d1173599be34686fc4c5af491619ef0e` for both, checked 2026-10-17.
 
 **Condition for sending the kappa package (2026-10-17).**
-- The package is sent only after the second coder confirms that he reads Kazakh. By the language detector, the 100 kappa documents are ru 47, kz 41, mixed 9, parallel 2, other 1.
+- The package is sent only after the second coder confirms that he reads Kazakh. By the language detector, the 100 kappa documents are ru 47, kz 41, mixed 9, parallel 2, other 1 (build of 2026-10-17; after the rebuild of 2026-10-18: ru 48, kz 40, mixed 9, parallel 2, other 1).
 - If he does not read Kazakh, the change of protocol is decided and recorded here **before sending**, not after seeing the kappa. The options are a Russian-only subset, another coder, or machine translation recorded as such.
 - **Annotator conduct** (`docs/CODER2_INSTRUCTIONS_RU.md`, «Во время разметки»):
   - during the kappa labelling the second coder does not retell texts or send screenshots;
@@ -617,3 +618,130 @@ The statistics are **not** weighted by inclusion probabilities: this is reliabil
    - < 0.6: review the disagreements and revise the codebook as a new recorded version.
 
    Report whether each CI lower bound clears 0.6, but the decision follows the point estimate. Kappa documents are never relabelled toward the second coder's labels. If the codebook is revised after a low κ, any new agreement estimate uses new documents, not the same 100.
+
+## After wave 2 (2026-10-18)
+
+Wave 2 is fully labelled: 1,502 of 1,502 items. The labelling interface was closed; no Python process was running at the freeze.
+
+### Step 1. Frozen snapshot (before any recheck)
+
+`venv\Scripts\python scripts\wave2_labelling.py freeze`, 2026-10-18T01:27:49Z (06:27:49 Astana). Record: `data/annotation/wave2/wave2_frozen_labels.json`; copies in `data/annotation/wave2/labelling/frozen/` (git-ignored).
+
+| file | SHA-256 |
+|---|---|
+| `wave2_for_labeling_frozen.parquet` (labels, 1,502 rows) | `37ddfe6572a01cc1ae7fcf6e740087e95432c4bfc5a584f28be863db9f2ac922` |
+| `wave2_for_labeling_frozen.events.jsonl` (event log) | `5d018a059938e25823b8612a6fcd09d61a3b9ccfad8a67dc486f2a1cf05625a6` |
+
+- Checked independently (`sha256sum`): each copy is byte-identical to the working file at that moment; `verify_frozen()` = True.
+- Snapshot sanity: 1,502 rows, 0 unlabelled; `label_codeswitching` empty in 659 rows (posts); `label_actor_confirmed` empty in all rows (blind mode).
+- As pre-registered, kappa and drift use this snapshot. Rechecked labels change only the working file.
+
+### Step 2. Deviation from codebook v1.2.3: tags in notes
+
+Counted on the frozen snapshot, all 1,502 items:
+
+| tag | documents |
+|---|---:|
+| `OFFICIAL_QUOTE:±1` | 0 |
+| `#неприемлемо` | 0 |
+| irony note, any form | **10**: 2 as `#ирония`, 8 as «ирония» without «#» |
+
+- All 10 irony notes are on on-topic documents; 2 are before the boundary W2-0718, 8 from it. So the plan of 2026-10-16 («from W2-0718 on, the primary annotator tags `#ирония` consistently») was not carried out.
+- **Recorded deviation (2026-10-18).** `OFFICIAL_QUOTE` and `#неприемлемо` were not applied in wave 2, and `#ирония` was applied inconsistently. The main fields (sentiment, topics, confidence, code-switching) follow v1.2.3. Sarcasm is labelled by its real meaning (§3.2).
+- **Consequences.**
+  - `#ирония` is used only as a source of examples, never as a variable.
+  - Exclusion by `#неприемлемо` did not operate when the kappa package was built on 2026-10-17. The kappa package is therefore rebuilt (step 4).
+  - No `OFFICIAL_QUOTE` tag exists in wave 2, so rule (e) cannot be applied to wave-2 labels by post-processing; see step 3.
+
+### Step 3. §11 rule (e): planned choice (a), not final
+
+**Planned choice (2026-10-18; final only after the discussion with the supervisor).** Option (a) of `docs/SENTIMENT_MODEL_DESIGN_2026-10-11.md` §11:
+- the sentiment model trains on raw labels, the author's own evaluation;
+- rule (e) does not enter the series;
+- S_gov measures the evaluative tone of the government channels' own text.
+
+**Consequence for gold.** Where an official's speech set a gold label (rule (e) applied in the v1.1 recheck), the gold label is to be set to the author's own evaluation, so that gold and wave 2 use one definition. This replaces the plan of 2026-10-16 (keep both a raw and a post-processed label in gold) if (a) becomes final.
+
+**Candidate list for the post-wave gold recheck.** `data/annotation/wave2/recheck/gold_official_gov_candidates.csv` (columns `doc_id`, `priority`, `rules`: the UI order-file format), ids only.
+- Rule: gold, government layer, labelled on-topic, with the fixed official-speech markers including any quotation mark (`wave2_recheck_markers.OFFICIAL_MARKERS`, Python `re`).
+- **41** documents; independently, the set equals drift criterion (e) (`wave2_labelling.drift_touched`), and it is a subset of the 97 gold on-topic `official` candidates of all layers.
+- The lists are kept in `data/annotation/wave2/recheck/`, not in `data/annotation/recheck/`: drift criterion T1 reads every CSV there.
+
+**Diagnostic before (a) is fixed** (frozen labels; counts only; wave-2 sample documents, drift items excluded; unweighted sample counts, not population estimates):
+
+| government layer, wave 2 | count |
+|---|---:|
+| sampled | 302 |
+| labelled on-topic | 92 (off_topic 210) |
+| on-topic sentiment -1 / 0 / +1 | 1 / 68 / 23 |
+| on-topic with official-speech markers incl. quotation marks | 72 |
+| on-topic with any quotation mark | 57 |
+| with markers: -1 / 0 / +1 | 1 / 52 / 19 |
+| without markers: -1 / 0 / +1 | 0 / 16 / 4 |
+| days of the 274-day window with >= 1 non-zero on-topic government document | 22 (8.0 %) |
+| days with >= 1 on-topic government document, any label | 72 (26.3 %) |
+
+- 0 dates fall outside the window (2025-12-01...2026-08-31, Astana days).
+- Reading: 68 of 92 on-topic government labels (74 %) are 0. The day share is bounded by the number of labelled documents (24 non-zero documents can cover at most 24 days), so it describes the training sample, not the series. The series is built from model predictions on the whole corpus.
+- By the author's criterion («a series dominated by 0 would carry little signal»), these counts make the sensitivity analysis below necessary rather than optional. The decision is the author's.
+
+**Sensitivity analysis (planned, not run).** On wave-2 on-topic documents with official-speech markers including quotation marks, label only the official's evaluation, to measure on labelled data how much rule (e) would change S_gov.
+- Count now (labelling file, same rule and basis as the 2026-10-17 projection of about 157, 95 % interval 133-181): **174**.
+
+**Gold version for the drift check.** The pre-registration (`wave2_preregistration.json`, commit `6f37eab`) fixes the drift list and its hash, but **no gold version** (no commit and no SHA-256 of the gold file).
+- Recorded now, before any gold relabelling: `data/annotation/sample_for_labeling.parquet`, SHA-256 **`c25bb1e55655fb61db3a9fa6e3f0f9e11a8ff76c8000dd19c53b8ca21d01ae86`**.
+- The same bytes are in git at `6f37eab` (the drift pre-registration) and at `8edec17` (2026-10-01, the last commit that changed the gold file), and the working copy equals HEAD. So this is the gold the drift list was drawn from.
+- Drift is computed against this version only.
+
+### Step 4. Unsuitable content in the kappa sample
+
+The author named six wave-2 items as unsuitable content: W2-0103, W2-0683, W2-1154, W2-1326, W2-1400, W2-1456.
+- **In the final kappa list (2026-10-17 build): 1.** Counts only; which one is not reported.
+- The kappa package had not been sent.
+
+**Applying the approved replacement rule (2026-10-16).** The rule flags a kappa document by the lexicon or by `#неприемлемо` in the note.
+- `#неприемлемо` was added to the notes of all six items in the **working** labelling file, 2026-10-18 06:32:56 (Astana). All six, not only the kappa one: a flagged document can never be drawn as a replacement.
+  - Before: none of the six had a note.
+  - Only `notes` changed, in these 6 rows; `labeled_at` was left as it was (the tag is not a label change). Written with `atomic_save`; the Arrow comparison with `labelling/backups/wave2_for_labeling_before_unsuitable_tag_20261018_063256.parquet` shows only these 6 rows x 1 column; schema and null counts unchanged.
+  - The change is not in the interface event log. The frozen snapshot is unchanged and still verifies.
+- Rebuild: `venv\Scripts\python scripts\coder2_package.py kappa --guidelines-pdf data\annotation\wave2\coder2_calibration\annotation_guidelines_v1.2.3.pdf --replace`, 2026-10-18 06:33:52 (Astana), clean tracked tree at `564fb7f` (`run_identity`: `git_dirty` false, code clean).
+  - Replacements: **1**. All 14 build checks passed.
+  - The first attempt stopped at `write_map` («уже есть другое соответствие K2») **after** the page had been written (defect below). The previous K2 map, manifest and replacement record were moved or copied to `sealed/backups/*_before_replacement_20261018_063348.*`, and the same command was run again. So the new manifest says `html_status: unchanged` and `previous_html_sha256: null`; the previous page hash is recorded here instead.
+
+| | before (2026-10-17) | after (2026-10-18) |
+|---|---|---|
+| package SHA-256 (`package_sha256`, items block) | `92522b8579d33039608ab762a40a1fc49bb8a485190373aa90ab6cd7fe97cbe0` | `26858805418f066d9b426f2ee04748dc5d5f2a64f11f34f567ca66ba15794481` |
+| `K2_labelling_tool.html` | `c59112f2a567f5fc8f16555304e279aab1104936e17a789a83882fe2e4ab57e5` | `bd9e98c62ce37591e14dfa6f959024ad334accd923e9e2d5cfc04725c6d5fdb6` |
+| `coder2_package_manifest.json` (file) | `f13f6351572c25a4589e2837818efdc54115fdc182465352f1650dba9bd1010d` | `cf9605e638c1ac93c8e38f939922e329403c80d8e871c83fd0a3013c0c650581` |
+| final kappa list (`final_sha256`, registered scheme and nonce) | `d2b11a6307dc0888b2f9a31eb722bac620be6ce700258a3988b9d5860550f986` (= registered) | `f93e211dd857a0a4de52fd5c9a34898c287012e20ee2249e4ad74813323e339f` |
+| `wave2_kappa_replacements.json` (file) | `b3a6d9296a4311097ef83162f97106e29a5cd19cef07474b87a3d9420e2f8aff` | `656a05a3fb0a10a4de89d9bb3985bc280454344892aca331f363bfa30597a9fd` |
+| `wave2_kappa_pass2_coder2_map.parquet` (file) | (backup) | `d8f75f7bf0b58742ad22df61cc2828ecfa50af47f7241b4caa8ab701ebf1a31e` |
+
+- Unchanged: codebook PDF `01a5a439...`, glossary snapshot `d031a8e4...` (19 rows), K2 ids K2-001...K2-100.
+- Package counts: 100 documents, comments 56, posts 44; language ru 48, kz 40, mixed 9, parallel 2, other 1.
+- **Independent check** (scratch script, booleans and counts only):
+  - the registered list hash and the new final hash recompute;
+  - 0 of the six in the final list;
+  - the replacement is not a kappa, flagged, drift or calibration document, nor a text duplicate of another kappa document;
+  - it is in the same block as the replaced document (block boundaries recomputed from the sample order);
+  - it has a `save` event in the frozen event log (0 kappa documents without one, so the secondary-kappa timing rule applies to all 100);
+  - the K2 map differs from the previous one in exactly 1 of 100 rows;
+  - page and PDF hashes equal the manifest.
+- The calibration package is unaffected: none of the six is a calibration document.
+- **Defect (finding, not fixed).** `coder2_package.run_kappa` writes the page and the PDF before `write_map`, and `write_map` is write-once even with `--replace`. So a `--replace` rebuild in which the K2 mapping changes, which is exactly the replacement case, stops half-written: new page, old map, old replacement record, old manifest. Nothing was sent, and the state was repaired as described above. A fix (check before writing; let `--replace` cover the map) is a separate task.
+- `docs/CODER2_INSTRUCTIONS_RU.md` gets three rules (wording): rude or offensive comments are labelled by the same rules and not discussed; tags in notes are optional and enter no statistic; the sentiment field is always the author's own evaluation, and an official's quoted speech never sets it (rule (e) is not applied at labelling).
+
+### Step 5. Recheck queue (prepared; no label changed)
+
+Order file `data/annotation/wave2/recheck/wave2_recheck_queue.csv`, ids only, in this order (29 items):
+- (a) the primary annotator's recheck list, 14 items (priority `a`): under option (a), check that sentiment is the author's own evaluation, not the official's;
+- (b) consistency cases, 15 items (priority `b`): exchange rate -> `currency` (9); tourism or infrastructure without money (2); power cut plus no generator, one rule for both (2); surrogacy, one label for both (2);
+- (c) wave-2 fuel candidates (`wave2_recheck_markers.fuel_ids`, fixed marker list, Python `re`): **1** item, W2-1023, already in (b). It is not repeated (the interface refuses duplicate ids); its `rules` cell names both checks.
+
+**Interface.** Until now `annotation_ui.py` refused list mode on the blind wave-2 file. From 2026-10-18 it allows it only when every item is labelled **and** the frozen snapshot of this file exists and matches its recorded hashes (`blind_list_refusal`); otherwise it refuses with the reason. The display stays blind. «Без изменений -> дальше» writes nothing; a save changes only the working file and is logged in the event log as usual. Progress goes to `wave2_recheck_queue.progress.json` next to the list (not committed).
+
+```powershell
+venv\Scripts\python -m streamlit run scripts/annotation_ui.py -- --input data/annotation/wave2/labelling/wave2_for_labeling.parquet --order-file data/annotation/wave2/recheck/wave2_recheck_queue.csv
+```
+
+Hotkeys need the English layout (Streamlit reads `e.key`).
