@@ -37,6 +37,11 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
         help="режим списка: CSV с колонками doc_id, priority, rules (и, по желанию, "
              "document) — обходятся только эти документы и в этом порядке",
     )
+    parser.add_argument(
+        "--official-field", action="store_true",
+        help="режим списка: поле «оценка чиновника» (−1 / 0 / +1 / нет) на каждом документе; "
+             "пишется в <список>.official.json по doc_id, не в файл меток",
+    )
     return parser.parse_args(argv)
 
 
@@ -46,8 +51,9 @@ try:
     _ARGS = parse_args(sys.argv[1:])
     INPUT_PATH: Optional[Path] = _ARGS.input.resolve()
     ORDER_FILE: Optional[Path] = _ARGS.order_file.resolve() if _ARGS.order_file else None
+    OFFICIAL_FIELD: bool = bool(_ARGS.official_field)
 except SystemExit:  # argparse уже напечатал причину в терминал
-    INPUT_PATH, ORDER_FILE = None, None
+    INPUT_PATH, ORDER_FILE, OFFICIAL_FIELD = None, None, False
 
 st.set_page_config(
     page_title=("Разметка тональности" if INPUT_PATH is None or H.is_gold_sample(INPUT_PATH)
@@ -85,6 +91,9 @@ PRESET_LABELS = {"A": "[0] off_topic · тон 0 · уверенность 3",
 BLIND_REQUIRED_COLS: list[str] = ["doc_id", "text", "date", "word_count", "is_comment",
                                   *H.LABEL_COLS, *H.WAVE2_LABEL_COLS]
 CS_LABELS = {"yes": "Да — есть code-switching", "no": "Нет code-switching"}
+# Поле «оценка чиновника» (--official-field): значения в файле оценок и подписи кнопок.
+OFFICIAL_VALUES: tuple[str, ...] = ("-1", "0", "+1", "none")
+OFFICIAL_LABELS = {"-1": "⊖ −1", "0": "○ 0", "+1": "⊕ +1", "none": "нет"}
 
 
 def is_blind_frame(df) -> bool:
@@ -197,6 +206,52 @@ def mark_reviewed(doc_id, action: str) -> None:
     )
 
 
+def official_path(order_file: Path) -> Path:
+    """Файл оценок чиновника рядом со списком (--official-field). / Шенеунік бағасының файлы."""
+    return order_file.with_suffix(".official.json")
+
+
+def load_official(order_file: Path, input_path: Path) -> dict[str, dict]:
+    """Оценки, записанные раньше: {doc_id: {"value", "at"}}; файла нет - пусто. Нечитаемый"""
+    path = official_path(order_file)
+    if not path.is_file():
+        return {}
+    try:
+        rec = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"файл оценок `{path.name}` не читается ({type(exc).__name__})") from exc
+    if not isinstance(rec, dict) or (rec.get("order_file"), rec.get("input_file")) != (order_file.name, input_path.name):
+        raise ValueError(f"файл оценок `{path.name}` записан для другого списка или файла меток")
+    values = rec.get("values")
+    if not isinstance(values, dict) or any(not isinstance(v, dict) or v.get("value") not in OFFICIAL_VALUES
+                                           for v in values.values()):
+        raise ValueError(f"файл оценок `{path.name}` не читается: значения не из {list(OFFICIAL_VALUES)}")
+    return values
+
+
+def official_mode() -> bool:
+    return bool(st.session_state.get("official_field"))
+
+
+def saved_official(doc_id) -> Optional[str]:
+    """Сохранённая оценка чиновника документа или None. / Сақталған баға."""
+    return st.session_state.official_values.get(str(doc_id), {}).get("value")
+
+
+def official_missing() -> bool:
+    """Поле оценки включено, а оценка текущего документа не выбрана."""
+    return official_mode() and st.session_state.get("w_official") is None
+
+
+def write_official(doc_id) -> None:
+    """Записать выбранную оценку документа в отдельный файл атомарно (файл меток не трогается)."""
+    values = st.session_state.official_values
+    values[str(doc_id)] = {"value": st.session_state.w_official, "at": datetime.now().isoformat(timespec="seconds")}
+    record = {"order_file": st.session_state.order_file.name, "input_file": st.session_state.input_path.name,
+              "field": "official_evaluation", "values": values}
+    atomic_write_json(record, official_path(st.session_state.order_file))
+
+
 def first_unreviewed_ptr() -> int:
     """Первый непроверенный документ списка; если проверены все - последний."""
     df, progress = st.session_state.df, st.session_state.list_progress
@@ -207,7 +262,7 @@ def first_unreviewed_ptr() -> int:
 
 
 # Инициализация сессии / Сессияны баптау
-def init_session(input_path: Path, order_file: Optional[Path] = None) -> None:
+def init_session(input_path: Path, order_file: Optional[Path] = None, official_field: bool = False) -> None:
     """Один раз на сессию: читаем parquet, ставим точку возобновления, таймеры."""
     # Кадр в памяти пишется только в тот файл, из которого прочитан: если сессия
     # держит кадр другого файла, читаем заново, а не сохраняем его сюда.
@@ -215,8 +270,13 @@ def init_session(input_path: Path, order_file: Optional[Path] = None) -> None:
         "df" in st.session_state
         and st.session_state.get("input_path") == input_path
         and st.session_state.get("order_file") == order_file
+        and st.session_state.get("official_field") == official_field
     ):
         return
+    if official_field and order_file is None:
+        st.error("Поле «оценка чиновника» (--official-field) — только в режиме списка: нужен --order-file. "
+                 "Ничего не записано.")
+        st.stop()
     now = datetime.now()
     st.session_state.session_ts = now.strftime("%Y%m%d_%H%M%S")
     st.session_state.session_date = now.strftime("%Y-%m-%d")
@@ -247,8 +307,17 @@ def init_session(input_path: Path, order_file: Optional[Path] = None) -> None:
         except Exception as exc:  # noqa: BLE001 - показать словами; ничего не записано
             st.error(f"Режим списка не запущен: {exc}. Ничего не записано.")
             st.stop()
+    official_values: dict[str, dict] = {}
+    if official_field:
+        try:
+            official_values = load_official(order_file, input_path)
+        except ValueError as exc:
+            st.error(f"Режим списка не запущен: {exc}. Ничего не записано.")
+            st.stop()
     st.session_state.input_path = input_path
     st.session_state.order_file = order_file
+    st.session_state.official_field = official_field
+    st.session_state.official_values = official_values
     st.session_state.df = df
     st.session_state.blind = blind
     st.session_state.list_mode = list_order is not None
@@ -317,6 +386,9 @@ def load_row_into_model(row) -> None:
     """Кладёт сохранённые значения документа в session_state до отрисовки виджетов."""
     for key, value in model_from_row(row).items():
         st.session_state[key] = value
+    if official_mode():
+        # Оценка чиновника - не метка: из файла оценок, в form_differs_from_row не входит.
+        st.session_state.w_official = saved_official(row["doc_id"])
 
 
 def form_differs_from_row(row) -> bool:
@@ -400,6 +472,8 @@ def validate() -> list[str]:
             problems.append("off_topic не комбинируется с другими темами")
         if st.session_state.w_sentiment not in (None, 0):
             problems.append("для off_topic тональность должна быть Нейтрал (0)")
+    if official_missing():
+        problems.append("выберите ОЦЕНКУ ЧИНОВНИКА (−1 / 0 / +1 / нет)")
     return problems
 
 
@@ -481,6 +555,8 @@ def save_and_next() -> None:
 
     log_event("save")
     _record_session_progress(row["doc_id"])
+    if official_mode():
+        write_official(row["doc_id"])
     if st.session_state.list_mode:
         mark_reviewed(row["doc_id"], "saved")
     logger.info(
@@ -505,6 +581,11 @@ def unchanged_and_next() -> None:
             "чтобы сохранить изменения, или верните прежние значения.",
         )
         return
+    if official_missing():
+        st.session_state.flash = ("error", "Выберите ОЦЕНКУ ЧИНОВНИКА (−1 / 0 / +1 / нет) — «Без изменений» не применено.")
+        return
+    if official_mode():
+        write_official(row["doc_id"])
     mark_reviewed(row["doc_id"], "unchanged")
     logger.info("Без изменений [{}] doc_id={}", st.session_state.input_path.name, row["doc_id"])
     st.session_state.flash = ("info", f"Без изменений (doc_id={row['doc_id']}).")
@@ -826,6 +907,10 @@ def render_document() -> None:
                 # «Да»/нет ответа -> правильный actor совпадает с присвоенным.
                 st.session_state.w_actor_fix = None
 
+        if official_mode():
+            st.markdown("**ОЦЕНКА ЧИНОВНИКА** (правило (e); обязательно; пишется в отдельный файл, не в метки)")
+            choice_buttons("w_official", list(OFFICIAL_VALUES), OFFICIAL_LABELS)
+
         # Примечания - keyed textarea. Принимает кириллицу и казахские буквы.
         st.text_area(
             "ПРИМЕЧАНИЯ (опционально)",
@@ -874,7 +959,7 @@ def main() -> None:
             "Золотой набор НЕ открыт."
         )
         st.stop()
-    init_session(INPUT_PATH, ORDER_FILE)
+    init_session(INPUT_PATH, ORDER_FILE, OFFICIAL_FIELD)
     render_file_banner()
     st.title("Ручная разметка тональности")
     render_sidebar()

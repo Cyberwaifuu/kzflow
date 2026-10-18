@@ -14,6 +14,8 @@ LIVE_LABELLING: tuple[str, ...] = (
     "data/annotation/recheck/.*.progress.json.*.tmp",                 # его temp до os.replace
     "data/annotation/wave2/recheck/*.progress.json",                  # прогресс перепроверки волны 2
     "data/annotation/wave2/recheck/.*.progress.json.*.tmp",           # его temp до os.replace
+    "data/annotation/wave2/recheck/*.official.json",                  # оценки чиновника (--official-field)
+    "data/annotation/wave2/recheck/.*.official.json.*.tmp",           # их temp до os.replace
     # Волна 2 (слепой файл, scripts/wave2_labelling.py): файл, temp, резервы, журнал событий.
     "data/annotation/wave2/labelling/*.parquet",                      # файл разметки (atomic_save)
     "data/annotation/wave2/labelling/.*.tmp",                         # его temp до os.replace

@@ -745,3 +745,73 @@ venv\Scripts\python -m streamlit run scripts/annotation_ui.py -- --input data/an
 ```
 
 Hotkeys need the English layout (Streamlit reads `e.key`).
+
+## Rule (e) sensitivity: preparation (2026-10-19)
+
+**Status (2026-10-19): planned work, not optional.** In wave 2, 72 of the 92 on-topic government documents contain official-speech markers, and the labels are almost never negative (-1 / 0 / +1 = 1 / 68 / 23). Dropping the officials' quoted evaluations may therefore change S_gov materially.
+- Rule (e) concerns only the government layer, so both queues are government-layer only. This replaces the step-3 plan (174 on-topic marker documents of all layers).
+- Prepared; nothing is labelled. It runs after the 29-item recheck (step 5).
+- Option (a) stays the planned choice of step 3; it is not final. §11 of `docs/SENTIMENT_MODEL_DESIGN_2026-10-11.md` carries the same record.
+
+**Queues** (`data/annotation/wave2/recheck/`; the UI order-file format; ids only):
+
+| queue | rule | documents | SHA-256 |
+|---|---|---:|---|
+| `wave2_official_queue.csv` | wave-2 sample items (drift excluded); government layer; on-topic in the frozen snapshot; official-speech markers including any quotation mark (`wave2_recheck_markers.OFFICIAL_MARKERS`, Python `re`); labelling order | 72 | `3927914eef886ba659feefd212e38026f95124a145bc697a290b5fa451b12d6c` |
+| `gold_official_queue.csv` | the 41 gold candidates of step 3 (`gold_official_gov_candidates.csv`, same order), plus the gold fuel candidates not among them (`wave2_recheck_markers.fuel_ids`, fixed lists, Python `re`) | 41 | `8b31dd31dc766fd465dcd3b0046bc6953d1d81134104347db1a138cd23337f73` |
+
+- **Wave 2.** The layer was taken from v5 `actor_type` through the sealed item map, and independently from the stratum in `wave2_sample.parquet`. Both give the same 302 government items and the same 72-item queue.
+  - Frozen labels of the queue, -1 / 0 / +1: 1 / 52 / 19 (as in the step-3 table).
+  - In the working file, the on-topic status of the 302 is unchanged (0 differ).
+- **Gold.** The fuel rule finds 2 candidates. Both are already among the 41, both in the government layer; their `rules` cell names both checks, so the queue stays at 41.
+  - Of the three known v1.1 fuel candidates (`KNOWN_GOLD_FUEL`), the fixed rule finds 2. The third is not added, because the rule is fixed.
+  - The 41 recompute independently (gold, government layer, labelled on-topic, markers): the same set in the same order.
+
+**Gold file.**
+- Before the gold queue: `data/annotation/sample_for_labeling.parquet`, SHA-256 `c25bb1e55655fb61db3a9fa6e3f0f9e11a8ff76c8000dd19c53b8ca21d01ae86` (2026-10-19). This is the drift version of step 3.
+- The author's changes in this queue: sentiment set to the author's own evaluation (the definition of option (a)); fuel topics per the v1.1 scope.
+- The hash after the queue is recorded here when the queue is done.
+- **Drift stays computed against `c25bb1e5...`.** No drift computation exists yet. When it is written, it must read gold at that version (the git blob at `8edec17`, or a copy whose hash is checked), not the working gold file.
+
+**The official's evaluation: a separate file, not the label files.**
+- For each queue document the author records the evaluation of the quoted official: -1, 0, +1 or none.
+  - -1, 0, +1: the quoted official's evaluation.
+  - none: no evaluative speech of a listed official in the document (the marker was a false positive).
+- **Interface:** `annotation_ui.py --order-file <queue> --official-field`.
+  - The field «ОЦЕНКА ЧИНОВНИКА» (-1 / 0 / +1 / нет) appears on every list document and is required for «Сохранить» and for «Без изменений».
+  - The value goes to `<queue>.official.json` next to the list, keyed by the `doc_id` of the input file: `{"order_file", "input_file", "field", "values": {doc_id: {"value", "at"}}}`.
+  - It is never written to the label file; the Arrow schema of the label file stays the same.
+  - A file of another list or label file, or an unreadable file, is refused with the reason.
+  - The blind display is unchanged. In blind mode the choice goes to the event log as `set` of `w_official`.
+  - Tests: `tests/test_annotation_ui_official.py` (plain and blind file; refusals; without the flag, nothing changes). Five interface mutants are each caught. The test was written first and failed on the old code.
+- **Wave 2:** labels are not changed in this queue; after the field, «Без изменений -> дальше» (the `rules` cell says so).
+- **Gold:** sentiment and fuel topics may change («Сохранить»).
+
+**Commands** (after the 29-item recheck; from the project root):
+
+```powershell
+# 1. Wave 2 (blind file; list mode needs the verified snapshot)
+venv\Scripts\python -m streamlit run scripts/annotation_ui.py -- --input data/annotation/wave2/labelling/wave2_for_labeling.parquet --order-file data/annotation/wave2/recheck/wave2_official_queue.csv --official-field
+
+# 2. Gold: hash before (expected c25bb1e5...), the queue, hash after
+(Get-FileHash data\annotation\sample_for_labeling.parquet -Algorithm SHA256).Hash.ToLower()
+venv\Scripts\python -m streamlit run scripts/annotation_ui.py -- --input data/annotation/sample_for_labeling.parquet --order-file data/annotation/wave2/recheck/gold_official_queue.csv --official-field
+(Get-FileHash data\annotation\sample_for_labeling.parquet -Algorithm SHA256).Hash.ToLower()
+```
+
+Hotkeys need the English layout. The official field has no hotkey (mouse only).
+
+**Afterwards (not now): counts only, wave 2 and gold separately.**
+- The raw label counts -1 / 0 / +1 and the rule-(e) label counts -1 / 0 / +1 over the queue documents.
+- The number of changed labels by direction (-1->0, -1->+1, 0->-1, 0->+1, +1->-1, +1->0).
+- Raw label: wave 2, the working file after the 29-item recheck; gold, the gold file after this queue. A document the recheck moved to off_topic is excluded and counted.
+- **Rule-(e) label: to be fixed by the author before the counts.** Proposed: the official's value when it is -1, 0 or +1, and the raw label when it is none. Open: whether an official's 0 replaces a raw ±1, or only ±1 replace.
+
+## Open tasks (2026-10-19)
+
+1. **`coder2_package.py --replace` writes the page before the K2 map** (defect of step 4). Open; not fixed now. A `--replace` rebuild in which the K2 mapping changes stops half-written until it is fixed. The fix: check before writing, and let `--replace` cover the map.
+2. **The K2 map is not bound to the manifest** (found 2026-10-19, while answering the question).
+   - `coder2_import.py` reads neither the K2 map nor the manifest. It checks the export against the package HTML (`package_sha256`), so an export made in the old package (`92522b85...`) is refused. It writes K2 ids only.
+   - The manifest (`cf9605e6...`) records the map's file name (`pass2_map`), not its SHA-256, and no code reads the map yet.
+   - So nothing refuses the old map in `sealed/backups/` today (`f50e60e0...`; the current map is `d8f75f7b...`, step 4).
+   - The kappa computation, when written, must take the map named in the manifest and check its SHA-256 against `d8f75f7b...`, or the manifest must gain the map's hash. Not fixed now.

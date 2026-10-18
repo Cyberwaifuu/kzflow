@@ -1051,3 +1051,113 @@ So the planned training set mixes post-processed gold labels with raw wave-2 lab
 | (c) a second target: the sign of the official's quoted evaluation, predicted for every document and applied in post-processing to government-layer predictions | rule (e) applied explicitly, as in the codebook | tags with a sign from all layers, since the tag depends on who speaks, not on the channel: on-topic candidates gold 97, wave 2 about 157 (projection). The number of tags of each sign is known only after the recheck, and both signs must occur | CV accuracy of the sign classifier on gold and wave-2 tags; agreement of the post-processed prediction with the post-processed label in the government layer |
 
 How many tags are enough for (b) or (c) is not set here. It depends on the tag counts after the recheck, which are not known yet.
+
+**Rule (e): the sensitivity analysis for option (a) is planned work** (2026-10-19). It is no longer optional: in wave 2, 72 of the 92 on-topic government documents contain official-speech markers, and the labels are almost never negative (-1 / 0 / +1 = 1 / 68 / 23). Dropping the officials' quoted evaluations may therefore change S_gov materially. Rule (e) concerns only the government layer, so the queues contain government-layer documents only. Queues, the separate field for the official's evaluation, the commands and the counts to report: `docs/WAVE2_DECISIONS_2026-10-05.md`, section "Rule (e) sensitivity: preparation (2026-10-19)". Option (a) stays the planned choice of 2026-10-18; it is not final.
+
+**Primary question: option (iii), the two-step chain** (supervisor, approved 2026-10-19; recorded by the author)
+
+- The supervisor approved option (iii) of the memo above ("3. Primary question") as the primary question. The chain is tested: path 1, government -> bloggers; path 2, bloggers -> mass given government. There is no government-against-bloggers contest.
+- **The comparison of effect sizes (C7_gov against C7_blog) is reported descriptively only.** Point estimate, CI and MDD80, the MDD on the true scale with the conversion stated (rule of 2026-10-14). The current grid figures are in the memo: OLS 0.92 proportional, 0.77 for a government advantage and 0.69 for a blogger advantage (linear); SIMEX 0.85-1.08. They are recomputed on the final series construction and the final relevance classifier.
+- Inference for the chain, and its simulation: the design below. Nothing has been run.
+
+**Chain simulation: design** (2026-10-19; design only. No code is written and nothing is run. It waits for the approval.)
+
+*1. Equations.* The S_blog and S_mass rows of a VAR(7), estimated by OLS equation by equation. Both use the same regressors: a constant and lags 1-7 of S_gov, S_blog and S_mass. HC3; deconvolution series; 267 rows at T = 274.
+- **Path 2** (the mass equation, model (g)): the selected blogger test. The rule of 2026-10-14 applied to the grid run (`logs/estimation_mc/blogtest.json`, code `ed253f5`, clean tree) selected **gmax**: max|t| over the 7 S_blog lags, with the data-driven critical value from the multivariate normal (N_Z = 5,000 draws). It was the only test that passed the size criterion: maximum size 0.060, maximin power 0.087.
+- **Path 1** (the bloggers equation): the analogous test, gmax over the 7 S_gov lags. **The S_mass lags 1-7 are controls.** The information set is that of the VAR(7), so path 1 cannot be produced by an omitted mass -> bloggers channel.
+- **Direct effect** government -> mass given bloggers: gmax over the 7 S_gov lags in model (g).
+- **p-values.** The gmax p-value is the share of the N_Z draws with max|z| >= the observed max|t|, under the HC3 correlation of the tested coefficients. Holm needs it. The reference distributions follow decision 6 of the blogger grid.
+
+*2. Inference* (fixed before any run).
+- **The chain is supported only if both paths reject at 0.05.** The chain null is the union {path 1 = 0} ∪ {path 2 = 0}, and the alternative is "both ≠ 0". This is an intersection-union test (Berger 1982): if each component test has level α, the test that rejects only when every component rejects has level α for the union null.
+  - The reason in one line: at every point of the null at least one component null is true. The chain rejects only if that component test rejects, and that has probability <= α.
+  - **So no multiplicity correction applies to the chain claim.** The cost is conservativeness: the size is about α² where both paths are 0, and the power is at most that of the weaker path.
+  - The IUT p-value is max(p₁, p₂).
+- **Path 1 and path 2 are reported as components of the chain,** each with its p-value, not as separate confirmatory claims. If either is claimed on its own, it joins the Holm family below.
+- **Holm family** (family-wise α = 0.05): {H_chain, with p = max(p₁, p₂); H_direct, government -> mass given bloggers}. The smaller p-value is tested at 0.025; if it rejects, the larger is tested at 0.05.
+- **Outside every family, descriptive only:** the product of the path effects, the comparison of effect sizes, the reverse and feedback directions, and all diagnostics.
+- **Secondary: the product of the path effects** (MacKinnon et al. 2002, reference audit above).
+  - θ̂ = Ĉ7_P1 * Ĉ7_P2, the sums of the 7 tested coefficients of the two equations. Its value in the DGP is A1 * B2.
+  - The paper is cross-sectional, so this is a time-series adaptation. The product of the two 7-day sums is the indirect effect cumulated over 14 days without own-lag propagation, so the horizon is part of the estimand (memo above).
+  - Interval: a 95 % circular-block-bootstrap percentile interval with B = 199. The block length is the correction grid's rule. Both equations are re-estimated on the same resampled rows, which keeps the cross-equation dependence.
+  - For comparison, the first-order delta-method z: Var(θ̂) ~ Ĉ7_P2²*Var(Ĉ7_P1) + Ĉ7_P1²*Var(Ĉ7_P2) + 2*Ĉ7_P1*Ĉ7_P2*Cov. The cross-equation covariance comes from the shared regressor matrix and the product of the two HC3-scaled residual vectors.
+
+*3. DGP.* An extension of `dgp_shapes`, with the same innovations, clipping and burn-in. k = 1...7.
+- S_gov(t) = clip(0.6*S_gov(t-1) + η_t), η ~ N(0, 0.20²)
+- S_blog(t) = clip(0.3*S_blog(t-1) + A1*Σ_k a_k*S_gov(t-k) + F*Σ_k f_k*S_mass(t-k) + ν_t), ν ~ N(0, 0.18²)
+- S_mass(t) = clip(0.05 + G*Σ_k g_k*S_gov(t-k) + B2*Σ_k b_k*S_blog(t-k) + u_t), u ~ N(0, 0.15²), iid
+
+Further settings:
+- **Shapes.** a = b = g = `lag_shape(s)`, s ∈ {L1, L5, U, G}; the feedback shape f = G is fixed.
+- **Guard.** With a = L2, A1 = 0.35, F = 0 and the same seed, the DGP must reproduce `dgp_shapes` exactly.
+- **Measurement as in the blogger grid:** v5 documents (day, layer, p, keyword_pass); `doc_series_mood` with mood ρ = 0.8 (SD and episodes of the dilution grid); m = 1; calibration q = p or the v0 pattern. Plain and deconvolution series from the same documents; the decisions use the deconvolution series, and the plain series is reported.
+- R = 1,000; seeds 9000-9999, shared by all cells.
+
+*4. Cells.*
+
+| config | A1 (path 1) | B2 (path 2) | G (direct) | F (mass -> bloggers) | role |
+|---|---|---|---|---|---|
+| N0 | 0 | 0 | 0.25 | 0 | chain null, both paths 0 |
+| N1 | 0 | 0.20 | 0.25 | 0 | chain null, path 1 = 0 |
+| **N2** | 0.35 | 0 | 0.25 | 0 | chain null, path 2 = 0. **The key cell:** a spurious path 2 from the noisy S_gov (the S_blog lags proxy for the true S_gov) |
+| P | 0.35 | 0.20 | 0.25 | 0 | chain power |
+| N1f | 0 | 0.20 | 0.25 | 0.30 | path-1 null with mass -> bloggers feedback |
+| N2f | 0.35 | 0 | 0.25 | 0.30 | key cell with feedback |
+| Pf | 0.35 | 0.20 | 0.25 | 0.30 | chain power with feedback |
+| M | 0.35 | 0.20 | 0 | 0 | full mediation: the direct-effect null; chain power |
+
+- **The full cross is too slow.** Separate shapes for path 1, path 2 and the direct effect x 8 configurations x 2 calibrations make 1,024 cells, about 34 h at 0.12 s per replication without the bootstrap.
+- **Proposed subset:**
+  - one common shape s for path 1, path 2 and the direct effect, as in the blogger grid's power cells;
+  - **Part A:** the 8 configurations x 4 shapes, calibrated, with the product bootstrap: 32 cells;
+  - **Part B:** the v0 pattern for the six null-relevant configurations (N0, N1, N2, N1f, N2f, M) x 4 shapes, without the bootstrap: 24 cells. In the blogger grid, the v0 pattern changed the gmax size by at most 0.004 and lowered its power by at most 0.08.
+  - Total: 56 cells, 56,000 replications.
+- **Feedback F = 0.30 is a proposed stress level,** to be confirmed by the author. The mass-bloggers loop gain with B2 = 0.20 is 0.06.
+- **Per replication** on the deconvolution series: P1, P2, the direct test, the chain, Holm, the product (CBB in Part A only, the delta method everywhere). Also, as a diagnostic, P1 without the S_mass lags. On the plain series: P1 and P2 only.
+
+*5. Expectations,* set before any code or run. They are based on the blogger grid of 2026-10-14. Its null cells are this grid's N2 with path 1 at lag 2: gmax size 0.041-0.060, and gmax power at a blogger total of 0.20 of 0.41 / 0.38 / 0.09 / 0.13 for L1 / L5 / U / G (calibrated). The path-1 ranges are rough: no grid has measured a test over S_gov lags.
+
+| quantity (deconvolution) | expected |
+|---|---|
+| P2 size in N2, N2f | 0.04-0.07 |
+| P1 size in N0, N1 | 0.04-0.07 |
+| P1 size in N1f, with the S_mass controls | 0.05-0.10: the noisy S_mass controls leave part of the mass channel, the mirror of the key cell |
+| P1 size in N1f, without the S_mass controls (diagnostic) | 0.10-0.40 |
+| direct-test size in M | 0.05-0.10 (leakage through the noisy S_blog) |
+| P1 power, L1 / L5 / U / G | 0.60-0.95 / 0.60-0.95 / 0.10-0.35 / 0.20-0.50 |
+| P2 power, L1 / L5 / U / G | 0.41 / 0.38 / 0.09 / 0.13 ± 0.05, as the blogger grid |
+| chain size, N2 and N2f (~ P1 power x P2 size) | 0.03-0.06 |
+| chain size, N1 and N1f (~ P1 size x P2 power) | <= 0.04 |
+| chain size, N0 | <= 0.01 |
+| chain power, P: L1 / L5 / U / G | 0.25-0.40 / 0.25-0.40 / 0.01-0.08 / 0.03-0.10 |
+| product median, true A1*B2 = 0.07 | 0.03-0.07 (Ĉ7_P1 attenuated by the noisy S_gov; Ĉ7_blog near 0.20 on the deconvolution series in the blogger grid) |
+| coverage of the 95 % CBB interval of the product | 0.80-0.95 |
+
+*6. Decision rule,* applied mechanically to the results.
+- **R1, chain size.**
+  - Criterion: the chain's rejection rate <= 0.075 in every chain-null cell (N0, N1, N2, N1f, N2f x 4 shapes x both calibrations: 40 cells).
+  - Also the component sizes <= 0.075 where the other path is nonzero: P2 in N2 and N2f, P1 in N1 and N1f. There the chain's size approaches the component's as the other path's power grows; Berger's bound is reached only in that limit.
+  - Pass -> the chain test stands as specified.
+  - Fail -> the test is not changed (no re-selection after seeing the results). The maximum size, its cell and its component are reported as a limitation wherever the chain result is stated.
+- **R2, direct test.** Size <= 0.075 in the M cells (both calibrations) -> it enters the Holm family as specified; otherwise it is a limitation, as in R1.
+- **R3, power.** Descriptive only, per shape. The minimum over shapes is stated with the chain result. No power threshold.
+- **R4, product.** Descriptive only: median bias against A1*B2, the coverage of the CBB interval, and the rejection rates of the CBB and delta tests in every Part A cell. If the coverage is < 0.90 in any Part A cell with A1*B2 ≠ 0, the text labels the product interval unreliable. No decision depends on the product.
+- **R5, diagnostic.** P1 without the S_mass lags in N1f is expected to over-reject. If it stays <= 0.075, the feedback stress was too weak to show an omitted-channel problem; this is reported, and the controls stay in the specification.
+- **R6, re-application.** If the specification later selects another series construction, R1 and R2 are re-applied on that series before finalizing (as rule 5 of the blogger test).
+- **R7, thresholds.** 0.075 with an MCSE of about 0.007 at R = 1,000. A size of exactly 0.075 passes (<=, with a 10⁻¹² tolerance), as in E17.
+
+*7. Runtime estimate* (no smoke run yet, because there is no code).
+- Series construction and four tests: about 0.12 s per replication. The blogger grid measured 0.10 s for the series and four tests on two series.
+- The CBB with B = 199 and two OLS fits per resample adds about 0.15-0.30 s.
+- Part A: 32,000 replications x 0.27-0.42 s ~ 2.4-3.7 h. Part B: 24,000 x 0.12 s ~ 0.8 h.
+- **Total ~ 3.2-4.5 h; expected range 2.5-6 h.** A smoke run (5 replications per cell) measures the rate once the code exists.
+
+*8. Before the run.*
+- Code: `tests/_chain_mc.py`, and `dgp_chain` and `chain_tests` in `tests/test_sentiment_estimate.py` (group E18), with tests: the `dgp_shapes` reproduction; the statistics against statsmodels; the p-value against the critical value; the IUT and Holm decisions on hand-written cases; degenerate input.
+- Negative controls (in-memory mutations): P1 without the S_mass lags; gmax over the wrong block; the IUT replaced by "either rejects"; Holm replaced by unadjusted tests; feedback ignored in the DGP; the product of the wrong sums; the bootstrap fitting the two equations on different rows.
+- Then a smoke run, a commit on a clean tree, and the approval of the full run.
+- **Decisions needed before the code:** F = 0.30 with feedback shape G; the common-shape subset with Parts A and B; B = 199.
+
+*Reference* (each field checked on 2026-10-19 against the Crossref record of doi 10.1080/00401706.1982.10487790; content not read; the level property is cited as the paper's result): R. L. Berger, "Multiparameter hypothesis testing and acceptance sampling," *Technometrics*, vol. 24, no. 4, pp. 295-300, 1982 (print issue November 1982), doi 10.1080/00401706.1982.10487790.
+- Crossref fields: author Roger L. Berger (sole author); title "Multiparameter Hypothesis Testing and Acceptance Sampling"; container *Technometrics*; volume 24; issue 4; pages 295-300; published-print 1982-11; publisher Informa UK Limited; ISSN 0040-1706, 1537-2723.
+- The same article also has the JSTOR DOI 10.2307/1267823 (Crossref, same title, volume, issue and first page 295).
