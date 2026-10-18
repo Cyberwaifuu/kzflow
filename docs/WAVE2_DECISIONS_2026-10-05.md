@@ -619,6 +619,11 @@ The statistics are **not** weighted by inclusion probabilities: this is reliabil
 
    Report whether each CI lower bound clears 0.6, but the decision follows the point estimate. Kappa documents are never relabelled toward the second coder's labels. If the codebook is revised after a low κ, any new agreement estimate uses new documents, not the same 100.
 
+**The second annotator's reading of the Kazakh texts** (recorded by the author on 2026-10-19, after the export arrived and before any import).
+- He read the Kazakh texts himself.
+- On a couple of occasions he looked up individual unfamiliar words in a translator. He did not machine-translate whole texts.
+- This is his own account, not a logged count: the tool does not record translator use.
+
 ## After wave 2 (2026-10-18)
 
 Wave 2 is fully labelled: 1,502 of 1,502 items. The labelling interface was closed; no Python process was running at the freeze.
@@ -758,13 +763,17 @@ Hotkeys need the English layout (Streamlit reads `e.key`).
 | queue | rule | documents | SHA-256 |
 |---|---|---:|---|
 | `wave2_official_queue.csv` | wave-2 sample items (drift excluded); government layer; on-topic in the frozen snapshot; official-speech markers including any quotation mark (`wave2_recheck_markers.OFFICIAL_MARKERS`, Python `re`); labelling order | 72 | `3927914eef886ba659feefd212e38026f95124a145bc697a290b5fa451b12d6c` |
-| `gold_official_queue.csv` | the 41 gold candidates of step 3 (`gold_official_gov_candidates.csv`, same order), plus the gold fuel candidates not among them (`wave2_recheck_markers.fuel_ids`, fixed lists, Python `re`) | 41 | `8b31dd31dc766fd465dcd3b0046bc6953d1d81134104347db1a138cd23337f73` |
+| `gold_official_queue.csv` | the 41 gold candidates of step 3 (`gold_official_gov_candidates.csv`, same order), plus the gold fuel candidates not among them (`wave2_recheck_markers.fuel_ids`, fixed lists, Python `re`), plus the third known v1.1 fuel candidate (2026-10-19; see below) | 41 | `d590b5c93fee86152e57ff407b373f50a69a818ec7d21bcad4307c7b016abff3` (the version of `8677fe7` was `8b31dd31...`: the third candidate's `rules` cell is the only change) |
 
 - **Wave 2.** The layer was taken from v5 `actor_type` through the sealed item map, and independently from the stratum in `wave2_sample.parquet`. Both give the same 302 government items and the same 72-item queue.
   - Frozen labels of the queue, -1 / 0 / +1: 1 / 52 / 19 (as in the step-3 table).
   - In the working file, the on-topic status of the 302 is unchanged (0 differ).
 - **Gold.** The fuel rule finds 2 candidates. Both are already among the 41, both in the government layer; their `rules` cell names both checks, so the queue stays at 41.
-  - Of the three known v1.1 fuel candidates (`KNOWN_GOLD_FUEL`), the fixed rule finds 2. The third is not added, because the rule is fixed.
+  - **The marker rule found 2 of the 3 known v1.1 fuel candidates** (`KNOWN_GOLD_FUEL`, listed before the first run).
+  - **The third is added explicitly (2026-10-19),** because it was known in advance. It is `05bd6ed8...`, government layer.
+    - It is already among the 41, as an official-speech candidate. So the queue stays at 41, and only its `rules` cell gains the fuel check, marked «известен из перепроверки v1.1, фиксированными маркерами не найден» (known from the v1.1 recheck, not found by the fixed markers).
+    - The fixed rule misses it because its text has a price term but none of the fixed fuel terms.
+    - Its gold topics are already `other` and `fuel`.
   - The 41 recompute independently (gold, government layer, labelled on-topic, markers): the same set in the same order.
 
 **Gold file.**
@@ -805,7 +814,10 @@ Hotkeys need the English layout. The official field has no hotkey (mouse only).
 - The raw label counts -1 / 0 / +1 and the rule-(e) label counts -1 / 0 / +1 over the queue documents.
 - The number of changed labels by direction (-1->0, -1->+1, 0->-1, 0->+1, +1->-1, +1->0).
 - Raw label: wave 2, the working file after the 29-item recheck; gold, the gold file after this queue. A document the recheck moved to off_topic is excluded and counted.
-- **Rule-(e) label: to be fixed by the author before the counts.** Proposed: the official's value when it is -1, 0 or +1, and the raw label when it is none. Open: whether an official's 0 replaces a raw ±1, or only ±1 replace.
+- **Rule-(e) post-processing (2026-10-19; fixed before any counting).**
+  - The official's evaluation replaces the raw label **only when it is -1 or +1**.
+  - An official's 0 or «none» leaves the raw label unchanged. A neutral official statement does not cancel the channel's own evaluation.
+  - So rule-(e) label = official's value if it is ±1, otherwise the raw label. It applies to government-layer queue documents only.
 
 ## Open tasks (2026-10-19)
 
@@ -815,3 +827,29 @@ Hotkeys need the English layout. The official field has no hotkey (mouse only).
    - The manifest (`cf9605e6...`) records the map's file name (`pass2_map`), not its SHA-256, and no code reads the map yet.
    - So nothing refuses the old map in `sealed/backups/` today (`f50e60e0...`; the current map is `d8f75f7b...`, step 4).
    - The kappa computation, when written, must take the map named in the manifest and check its SHA-256 against `d8f75f7b...`, or the manifest must gain the map's hash. Not fixed now.
+   - **Author, 2026-10-19: this blocks the kappa and is fixed next.** Tests first, with a negative control. The kappa computation verifies the K2 map hash (`d8f75f7b...`) and refuses any other map, including the one in `sealed/backups/`. The coder-2 export (below) is not imported until this fix is committed.
+   - **Fix (2026-10-19):** `scripts/wave2_kappa.py`, the first step of the kappa computation.
+     - `load_k2_map()` takes the map only from `sealed/` under the name the manifest gives (`pass2_map`, which must equal `wave2_kappa_pass2_coder2_map.parquet`). A `backups/` path or any other name is refused.
+     - It hashes the same bytes it parses and refuses unless the SHA-256 is `d8f75f7b...` (`K2_MAP_SHA256`). Then it checks the structure: 100 rows, K2-001...K2-100, no repeated item or document.
+     - `venv\Scripts\python scripts\wave2_kappa.py verify-map` prints counts only: on the real file `{"k2_map": "verified", "rows": 100}`.
+     - Tests first, `tests/test_wave2_kappa.py`; the test failed before the module existed. Checks:
+       - the hash in the code = the hash recorded in step 4 = the test's literal;
+       - a synthetic map is accepted, another map under the same name is refused, a manifest naming `backups/` is refused even when the hash matches, and degenerate input is refused;
+       - on the real files: the map is accepted, and the copy from `sealed/backups/` under the map's name is refused by its hash.
+     - Negative controls: three module mutants (hash, name and structure checks removed), each caught.
+
+## Coder-2 export (received 2026-10-19)
+
+The second annotator's export arrived in `data/annotation/wave2/coder2_returns/`. It is recorded by hash and time only.
+- It is not opened, and not imported until open task 2 is committed.
+- **It is kept out of git** (2026-10-19): its file name contains a person's name. `.gitignore` has `data/annotation/wave2/coder2_returns/`.
+
+| | |
+|---|---|
+| record | coder2 export (1 file in the folder) |
+| SHA-256 | `ac5820f5bf38d9ca73b891b5c5a2efe3191b3bba2b51299da8935cb7c7196b30` |
+| arrival (file creation time in the folder) | 2026-10-19T01:55:09+05:00 (Astana) |
+| file modification time | 2026-10-19T01:54:06+05:00 |
+| size | 44,224 bytes |
+
+- The frozen snapshot (step 1) was taken 2026-10-18T01:27:49Z, before the export arrived, as the kappa pre-registration requires.

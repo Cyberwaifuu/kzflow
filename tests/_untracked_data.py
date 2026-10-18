@@ -79,6 +79,14 @@ UNTRACKED: dict[str, Requirement] = {
     "hf:xlmr-weights": _hf(*_XLMR, ("model.safetensors",),
                            f"from huggingface_hub import hf_hub_download as d; "
                            f"d('{_XLMR[0]}', 'model.safetensors', revision='{_XLMR[1]}')"),
+    # Пакет каппы волны 2 (sealed/ в .gitignore): манифест, карта K2 и её копия до замены.
+    "wave2:sealed": Requirement(
+        "data/annotation/wave2/sealed",
+        lambda: all((PROJECT_ROOT / "data/annotation/wave2/sealed" / f).is_file() for f in (
+            "coder2_package_manifest.json", "wave2_kappa_pass2_coder2_map.parquet",
+            "backups/wave2_kappa_pass2_coder2_map_before_replacement_20261018_063348.parquet")),
+        "не пересобирается из git: собран coder2_package.py kappa 2026-10-18 "
+        "(docs/WAVE2_DECISIONS_2026-10-05.md, шаг 4); восстановить из резервной копии проекта"),
 }
 
 

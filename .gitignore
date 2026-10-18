@@ -41,3 +41,5 @@ models/
 data/annotation/wave2/sealed/
 # Волна 2: файл разметки, его резервы и журнал событий - не в git до конца разметки.
 data/annotation/wave2/labelling/
+# Волна 2: экспорт второго разметчика - не в git (в имени файла - имя человека).
+data/annotation/wave2/coder2_returns/
