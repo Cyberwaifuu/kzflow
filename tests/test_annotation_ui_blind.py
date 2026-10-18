@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
@@ -52,10 +53,10 @@ def case_dir(name: str) -> Path:
 
 
 @contextmanager
-def ui(path: Path, log_dir: Path, script: Path = UI_SCRIPT):
-    """sys.argv как у `streamlit run annotation_ui.py -- --input <path>`; логи - во временный каталог."""
+def ui(path: Path, log_dir: Path, script: Path = UI_SCRIPT, order: Path | None = None):
+    """sys.argv как у `streamlit run annotation_ui.py -- --input <path> [--order-file <order>]`;"""
     saved_argv, saved_main, saved_path = sys.argv, sys.modules.get("__main__"), list(sys.path)
-    sys.argv = [str(script), "--input", str(path)]
+    sys.argv = [str(script), "--input", str(path)] + (["--order-file", str(order)] if order else [])
     try:
         with mock.patch.object(H, "_LOG_CONFIGURED", True), mock.patch.object(H, "LOGS_DIR", log_dir):
             at = AppTest.from_file(str(script), default_timeout=60)
@@ -231,6 +232,132 @@ MUTANTS = (
 )
 
 
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def make_complete(d: Path) -> Path:
+    """Файл разметки после конца волны: каждый документ размечен, журнал событий есть."""
+    path, _ = make_blind(d / "labelling")
+    lab = pd.read_parquet(path)
+    lab["label_sentiment"] = pd.array([0] * len(lab), dtype="Int64")
+    lab["label_topic"] = json.dumps(["inflation"])
+    lab["label_confidence"] = pd.array([3] * len(lab), dtype="Int64")
+    lab["label_codeswitching"] = ["no" if c else None for c in lab["is_comment"]]
+    lab["labeled_by"] = "owner"
+    lab["labeled_at"] = "2026-10-18T00:00:00"
+    path.unlink()
+    wl.write_labelling(lab, path)
+    path.with_name(path.stem + ".events.jsonl").write_text(
+        json.dumps({"t": 1.0, "item": "W2-0001", "event": "save"}) + "\n", encoding="utf-8")
+    return path
+
+
+def freeze(path: Path) -> Path:
+    """Снимок тем же кодом, что `wave2_labelling.py freeze`, в раскладке настоящего файла:"""
+    wl.freeze_labels(path, path.with_name(path.stem + ".events.jsonl"), path.parent / wl.FROZEN_DIRNAME,
+                     path.parent.parent / wl.FROZEN_RECORD_PATH.name)
+    return path.parent / wl.FROZEN_DIRNAME / wl.FROZEN_NAME
+
+
+def write_order(d: Path, ids: list[str]) -> Path:
+    order = d / "queue.csv"
+    pd.DataFrame({"doc_id": ids, "priority": "a", "rules": "a: правило перепроверки"}).to_csv(order, index=False)
+    return order
+
+
+def refused(at: AppTest) -> str:
+    """Текст отказа, если интерфейс остановился на ошибке и режим списка не включён; иначе пусто."""
+    on = "list_mode" in at.session_state and at.session_state["list_mode"]
+    return "" if on or not at.error else "\n".join(e.value for e in at.error)
+
+
+def blind_list_scenario(d: Path, script: Path = UI_SCRIPT) -> dict[str, bool]:
+    """B9: слепой файл в режиме списка. Возвращает исход каждой проверки (те же проверки идут"""
+    r: dict[str, bool] = {}
+    # Разрешено: волна закончена, снимок совпадает с записью.
+    da = d / "ok"
+    path = make_complete(da)
+    frozen = freeze(path)
+    lab = pd.read_parquet(path)
+    posts = [int(p) for p in np.flatnonzero(~lab["is_comment"].to_numpy())]
+    seq = [posts[1], posts[0]]                                # порядок списка не равен порядку файла
+    ids = [f"W2-{p + 1:04d}" for p in seq]
+    order = write_order(da, ids)
+    progress = order.with_suffix(".progress.json")
+    frozen_sha, before = sha256(frozen), sha256(path)
+    with ui(path, da / "logs", script, order) as at:
+        on = "list_mode" in at.session_state and bool(at.session_state["list_mode"])
+        r["opens_after_freeze"] = on and not at.error
+        r["list_order"] = on and list(at.session_state["order"]) == seq
+        text = page_text(at)
+        r["blind_view"] = on and ids[0] in text and not [h for h in HIDDEN if h in text]
+        r["form_shows_saved_label"] = on and as_preset(form(at)) == (0, ["inflation"], 3)
+        r["unchanged_writes_nothing"] = press(at, "nav_unchanged") and sha256(path) == before
+        changed = press(at, "btn_w_sentiment_-1") and press(at, "nav_save")
+        r["save_changes_working_file"] = changed and disk_labels(path, seq[1]) == (-1, ["inflation"], 3, None)
+    r["frozen_untouched"] = sha256(frozen) == frozen_sha
+    reviewed = json.loads(progress.read_text(encoding="utf-8")).get("reviewed", {}) if progress.is_file() else {}
+    r["progress_next_to_list"] = {k: v.get("action") for k, v in reviewed.items()} == {ids[0]: "unchanged",
+                                                                                       ids[1]: "saved"}
+    log = [json.loads(x) for x in path.with_name(path.stem + ".events.jsonl").read_text(encoding="utf-8").splitlines()]
+    r["save_logged"] = any(e["event"] == "save" and e["item"] == ids[1] for e in log)
+
+    # Отказы: файл не тронут, прогресса нет, причина названа.
+    def refusal(case: str, prepare) -> tuple[str, bool]:
+        dc = d / case
+        p = prepare(dc)
+        o = write_order(dc, ["W2-0002"])
+        raw = sha256(p)
+        with ui(p, dc / "logs", script, o) as at:
+            why = refused(at)
+        return why, sha256(p) == raw and not o.with_suffix(".progress.json").exists()
+
+    def during_wave(dc: Path) -> Path:
+        return make_blind(dc / "labelling")[0]
+
+    def incomplete(dc: Path) -> Path:                         # снимок верен, но в рабочем файле пропуск
+        p = make_complete(dc)
+        freeze(p)
+        lab = pd.read_parquet(p)
+        lab["label_sentiment"] = lab["label_sentiment"].astype("Int64")
+        lab.loc[1, "label_sentiment"] = pd.NA
+        p.unlink()
+        wl.write_labelling(lab, p)
+        return p
+
+    def tampered(dc: Path) -> Path:                           # копия меток изменена после записи хеша
+        p = make_complete(dc)
+        f = freeze(p)
+        f.write_bytes(f.read_bytes() + b"\0")
+        return p
+
+    def corrupt_record(dc: Path) -> Path:                     # запись снимка не читается как JSON
+        p = make_complete(dc)
+        freeze(p)
+        (p.parent.parent / wl.FROZEN_RECORD_PATH.name).write_text("{не json", encoding="utf-8")
+        return p
+
+    for case, prepare, word in (("during_wave", during_wave, "не размечено"),
+                                ("no_snapshot", make_complete, "freeze"),
+                                ("incomplete", incomplete, "не размечено"),
+                                ("tampered", tampered, "freeze"),
+                                ("corrupt_record", corrupt_record, "freeze")):
+        why, untouched = refusal(case, prepare)
+        r[f"refuses_{case}"] = bool(why) and word in why and untouched
+    return r
+
+
+# Мутанты N3: (что ломает, якорь в интерфейсе, замена, проверка B9, которая должна поймать).
+BLIND_LIST_MUTANTS = (
+    ("прежний безусловный отказ", "        refusal = blind_list_refusal(df, input_path)\n",
+     '        refusal = "Слепой файл волны 2 размечается в своём порядке."\n', "opens_after_freeze"),
+    ("проверка снимка снята", "        verified = wl.verify_frozen(frozen_dir, record)\n", "        verified = True\n",
+     "refuses_tampered"),
+    ("проверка конца волны снята", "    if left:\n", "    if False:\n", "refuses_incomplete"),
+)
+
+
 def main(out_dir: Path | None = None) -> None:
     global OUT_DIR
     FAILURES.clear()
@@ -320,6 +447,23 @@ def main(out_dir: Path | None = None) -> None:
     leaked = [h for h in HIDDEN + ("kappa", "каппа", "drift", "дрейф", "p_on_topic", "stratum") if h in seen["text"]]
     check(not leaked, f"с пресетами не видно канала, страты, корпусного id, kappa, дрейфа, p ({leaked})")
 
+    print("\n[B9] режим списка на слепом файле — только после волны и снимка")
+    r = blind_list_scenario(case_dir("blind_list"))
+    check(r["opens_after_freeze"], "волна закончена, снимок совпадает с записью → режим списка открыт")
+    check(r["list_order"], "обход — документы списка в его порядке")
+    check(r["blind_view"], "экран слепой: id W2, нет канала, страты, корпусного id")
+    check(r["form_shows_saved_label"], "форма показывает сохранённую метку")
+    check(r["unchanged_writes_nothing"], "«Без изменений → дальше» не меняет файл")
+    check(r["save_changes_working_file"], "сохранение пишет новую метку в рабочий файл")
+    check(r["frozen_untouched"], "копия снимка не изменилась")
+    check(r["progress_next_to_list"], "прогресс рядом со списком: unchanged и saved")
+    check(r["save_logged"], "сохранение записано в журнал событий")
+    check(r["refuses_during_wave"], "во время волны (есть неразмеченные, снимка нет) — отказ, файл не тронут")
+    check(r["refuses_no_snapshot"], "волна закончена, снимка нет — отказ, файл не тронут")
+    check(r["refuses_incomplete"], "снимок верен, но в рабочем файле неразмеченный — отказ, файл не тронут")
+    check(r["refuses_tampered"], "копия снимка изменена после записи хеша — отказ, файл не тронут")
+    check(r["refuses_corrupt_record"], "запись снимка не читается — отказ словами, не трейсбек; файл не тронут")
+
     print("\n[N1] отрицательные контроли")
     dc = case_dir("classic")
     classic = pd.read_parquet(path).assign(actor_type="mass", language="ru", channel_or_portal="@zakonkz",
@@ -348,6 +492,16 @@ def main(out_dir: Path | None = None) -> None:
         mut.write_text(src.replace(anchor, repl), encoding="utf-8")
         mr, _ = preset_scenario(dm, mut)
         check(not mr[key], f"мутант «{name}» пойман проверкой {key}")
+
+    print("\n[N3] мутанты защиты режима списка")
+    for name, anchor, repl, key in BLIND_LIST_MUTANTS:
+        if src.count(anchor) != 1:
+            check(False, f"мутант «{name}»: якорь в интерфейсе встречается {src.count(anchor)} раз, нужен 1")
+            continue
+        dm = case_dir(f"mut_list_{key}")
+        mut = dm / "annotation_ui_mut.py"
+        mut.write_text(src.replace(anchor, repl), encoding="utf-8")
+        check(not blind_list_scenario(dm, mut)[key], f"мутант «{name}» пойман проверкой {key}")
 
     print("\n" + "=" * 78)
     if FAILURES:

@@ -147,6 +147,26 @@ def load_order_file(path: Path, df) -> tuple[list[int], dict[int, dict]]:
     return order, meta
 
 
+def blind_list_refusal(df, input_path: Path) -> Optional[str]:
+    left = int(df["label_sentiment"].isna().sum())
+    if left:
+        return (f"Слепой файл волны 2 размечается в своём порядке: режим списка — только после конца "
+                f"волны (не размечено {left}).")
+    import wave2_labelling as wl   # лениво: тянет сборщик выборки, нужен только здесь
+    frozen_dir = input_path.parent / wl.FROZEN_DIRNAME
+    record = input_path.parent.parent / wl.FROZEN_RECORD_PATH.name
+    try:
+        verified = wl.verify_frozen(frozen_dir, record)
+    except (OSError, ValueError, KeyError, TypeError) as exc:   # запись не читается - сказать словами
+        verified, why = False, f" (запись не читается: {type(exc).__name__})"
+    else:
+        why = ""
+    if not verified:
+        return ("Режим списка для файла волны 2 — только после снимка меток (`wave2_labelling.py freeze`): "
+                f"снимка нет или он не совпадает с записью{why}.")
+    return None
+
+
 def progress_path(order_file: Path) -> Path:
     """Файл прогресса рядом со списком. / Тізім жанындағы прогресс файлы."""
     return order_file.with_suffix(".progress.json")
@@ -216,8 +236,10 @@ def init_session(input_path: Path, order_file: Optional[Path] = None) -> None:
         st.error(f"`{input_path.name}` — не выборка для разметки: нет колонок {missing}.")
         st.stop()
     if blind and order_file is not None:
-        st.error("Слепой файл волны 2 размечается в своём порядке — режим списка к нему не применяется.")
-        st.stop()
+        refusal = blind_list_refusal(df, input_path)
+        if refusal:
+            st.error(refusal)
+            st.stop()
     list_order, list_meta = None, {}
     if order_file is not None:
         try:
