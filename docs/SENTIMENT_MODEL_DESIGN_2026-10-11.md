@@ -984,6 +984,21 @@ Its rejection rates come from 5 replications and are not results.
 
 Suite: 2,050 checks in both modes (pytest and script mode), up from 2,034 by the 16 E17 checks; ruff clean.
 
+**Blogger-test grid: results** (run 2026-10-14 on a clean tree at `ed253f5`; `logs/estimation_mc/blogtest.json`; R = 1,000, T = 274, 0.10 s per replication, 1,613 s in total; recorded 2026-10-19)
+
+The rule, applied mechanically to the deconvolution cells, **selected gmax** (max|t| with the data-driven critical value). It was the only test that passed the size criterion, so the tie set is {gmax} and the reason is the highest maximin.
+
+| test | maximum size, deconvolution null cells (cell) | margin over 0.075 in MCSE of that cell | null cells above 0.075 (of 8) | maximin power (cell) |
+|---|---|---|---|---|
+| **gmax** | **0.060** (government L5, calibrated; MCSE 0.0075) | -2.0 | 0 | **0.087** (U, v0 pattern) |
+| joint Wald | 0.082 (government L5, v0 pattern; MCSE 0.0087) | **+0.81** | 2: government L5 calibrated 0.081 (+0.70 MCSE) and v0 pattern 0.082 | 0.19 (U, calibrated) |
+| C7 | 0.098 (government L5, v0 pattern; MCSE 0.0094) | +2.45 | 2 | 0.233 (L1, v0 pattern) |
+| Almon C7 | 0.106 (government L5, v0 pattern; MCSE 0.0097) | +3.18 | 3 | 0.251 (L1, v0 pattern) |
+
+- **Wald failed the criterion by less than one MCSE,** in the two government-L5 cells only. With R = 1,000, such an excess is within Monte Carlo error: in a single cell, a test of true size exactly 0.075 reaches 0.082 or more with probability 0.216 (binomial, R = 1,000). The rule was fixed before the run and is applied as written. gmax stays the primary test, and the result is not re-opened after seeing the numbers.
+- **What the choice costs.** Wald's maximin power (0.19) is more than twice that of gmax (0.087). As decision 5 provides, the joint Wald test is reported alongside gmax as a robustness check, with its size distortion stated.
+- The m = 4 follow-up of decision 5 has not been run.
+
 **Reference audit (2026-10-14; author's note of 2026-10-13, done after the run)**
 
 Each field was checked against a located record: Crossref API (DOI metadata), zbMATH Open, Open Library, RePEc/IDEAS and the arXiv API. The content of the works was not read. The reference table of 2026-10-13 above is kept as written; this audit supersedes its "verified" column. yes = confirmed by the record named.
@@ -1161,3 +1176,87 @@ Further settings:
 *Reference* (each field checked on 2026-10-19 against the Crossref record of doi 10.1080/00401706.1982.10487790; content not read; the level property is cited as the paper's result): R. L. Berger, "Multiparameter hypothesis testing and acceptance sampling," *Technometrics*, vol. 24, no. 4, pp. 295-300, 1982 (print issue November 1982), doi 10.1080/00401706.1982.10487790.
 - Crossref fields: author Roger L. Berger (sole author); title "Multiparameter Hypothesis Testing and Acceptance Sampling"; container *Technometrics*; volume 24; issue 4; pages 295-300; published-print 1982-11; publisher Informa UK Limited; ISSN 0040-1706, 1537-2723.
 - The same article also has the JSTOR DOI 10.2307/1267823 (Crossref, same title, volume, issue and first page 295).
+
+**Chain simulation: decisions and code** (2026-10-19; smoke run only. The full grid runs only after the author's "yes".)
+
+**Decisions (2026-10-19).** The design above is approved:
+- feedback F = 0.30 (shape G), plus the no-feedback cells;
+- the proposed subset: one common lag shape, Part A (32 cells, calibrated, with the bootstrap) and Part B (24 cells, v0 pattern, without it);
+- B = 199 bootstrap samples, for the secondary product-of-effects statistic only.
+
+**Code** (tests first; the E18 group failed with a `NameError` before the functions existed):
+- `tests/_chain_mc.py`: the 56 cells, the replication, the summary with sanity counts, and the R1-R2 inputs (deconvolution series only). Summary: `logs/estimation_mc/chain.json`.
+- In `tests/test_sentiment_estimate.py`:
+  - `dgp_chain`: the process.
+  - `chain_tests`: P1, P2, D, P1 without the S_mass lags, the chain, Holm, the product with the delta method, and the CBB.
+  - `holm2`: Holm for two hypotheses.
+  - `chain_rule`: R1-R2, applied mechanically.
+  - Group E18: 23 checks, listed below.
+- **Decision and p-value.**
+  - A path rejects when max|t| exceeds `maxt_cv`, exactly as the selected blogger test. Its p-value is the share of the same draws with max|z| >= max|t|.
+  - The chain decision uses the two test decisions. The IUT p-value and Holm use the p-values.
+  - The two can differ only at the boundary of the interpolated quantile: 3 of 3,600 noise-free null decisions.
+
+**E18 checks:**
+- **Process.** `dgp_chain` with path 1 = 0.35 at lag 2 and F = 0 equals `dgp_shapes` exactly (3 processes). At T = 20,000, OLS (statsmodels) recovers path 1, the feedback and the own lag within 0.03.
+- **Tests against statsmodels (HC3).** Agreement with statsmodels:
+  - max|t| of P1, P2, D and of P1 without the S_mass lags;
+  - the C7 sums;
+  - the p-values, recomputed from the statsmodels correlation with the same draws;
+  - the product and its delta-method z, against a row-by-row SUR sandwich computed with Kronecker products.
+- **Chain and Holm on the same series.** chain = P1 and P2; p_chain = max(p₁, p₂); Holm over {chain, D}.
+- **P2 is the selected test.** It equals `blog_tests` gmax in 30 of 30 replications.
+- **CBB.** Both equations are fitted on the same rows; the block length is the maximum of the Politis-White rule over the three series; the interval equals an independent recomputation.
+- **Noise-free size** (R = 300; limit 0.05 + 4 binomial SD = 0.100):
+  - P2 in N2: 0.040;
+  - P1 in N1: 0.043;
+  - P1 in N1f with the S_mass controls: 0.043;
+  - D in M: 0.040.
+- **Noise-free power** (R = 100): P1 at 0.35*L1, P2 at 0.45*L1 and the chain: 1.00 each.
+- **Degenerate input.** Short, empty or NaN series, and p-values that are NaN, > 1 or < 0, raise ValueError.
+- **Hand-written cases.**
+  - Holm, six cases.
+  - The rule: 0.075 passes and 0.076 fails, with the cell and the measure named. A component failure fails R1; a direct-effect failure fails R2 only. Power cells and components outside their null cells do not count; invalid input is refused.
+  - The rule reads only its four rates. This check was added after the first smoke run stopped at the rule on the grid's full summary (MCSE and medians next to the rates): the check failed first, then the fix.
+- **Grid cells and parameters** against the decisions: Part A 8 x 4 calibrated with the bootstrap, Part B 6 x 4 v0 without it, the configuration table, F shape G, B = 199, seeds 9000..., R = 1,000, T = 274. The rule inputs use the deconvolution series only.
+
+**Negative controls: 16 in-memory mutations, all caught** (each makes at least one E18 check fail):
+- P1 without the S_mass lags;
+- gmax for P1 over the S_blog block;
+- the IUT replaced by "either rejects";
+- Holm replaced by unadjusted tests;
+- feedback ignored in the DGP;
+- the path-1 lag shifted;
+- the product of the wrong sums;
+- the delta method without the cross-equation covariance;
+- the bootstrap fitting the two equations on different rows;
+- the block length from one series;
+- p-values from different draws;
+- < instead of <= in the rule;
+- the component check removed;
+- the direct-effect check removed;
+- Part B with the bootstrap;
+- the feedback shape U.
+
+**Observation before any grid run (E18, noise-free; dated addendum, the expectations above stay as written).**
+- Without the S_mass lags, P1 in N1f rejects at **0.053** (R = 300). In the noise-free process, the omitted mass channel at F = 0.30 is weak.
+- So the expectation for this diagnostic (0.10-0.40) may be too high. If the grid confirms that, R5 reports the feedback stress as too weak, and the S_mass controls stay in the specification.
+- Whether to raise F before the full run is the decision. Nothing has been changed.
+
+**Smoke run** (5 replications per cell, uncommitted code, so `code_clean` false; 2026-10-19). Its rejection rates come from 5 replications and are not results.
+- Rate: Part A (with the CBB) 0.194 s per replication, Part B 0.138 s. Total 49 s.
+- **Projected full run: 2.64 h** (32,000 x 0.194 s + 24,000 x 0.138 s). That is inside the expected range 2.5-6 h and below the point estimate of 3.2-4.5 h.
+- Sanity counts:
+  - 283,093 documents, with no nulls in `actor_type`, `language`, `p_on_topic` and `keyword_pass`;
+  - by layer: government 26,977, blogger 44,374, mass 211,742; counts by layer x language are in the summary;
+  - 56 cells (A 32, B 24), 112 series cells;
+  - 267 rows in every regression; no non-finite series;
+  - median CBB block length 7.
+
+**Full run**: only after the author's "yes", after the commit, and on a clean tree. `run_identity` counts untracked or modified files in `scripts/` and `tests/` as unclean code, so the uncommitted files of parallel work make the run unclean too.
+
+```powershell
+venv\Scripts\python tests\_chain_mc.py
+```
+
+It writes `logs/estimation_mc/chain.json`.

@@ -1304,6 +1304,145 @@ def select_blog_test(size: dict, power: dict, R: int, size_max: float = SIZE_MAX
             "reason": "в ничьей тест по умолчанию" if sel != best else "наибольший maximin"}
 
 
+ALPHA = 0.05
+# Доли отклонений в сводке ячейки сетки (ряд deconv и plain).
+CHAIN_RATES = ("P1", "P2", "D", "P1nc", "chain", "holm_chain", "holm_direct", "delta_reject")
+CHAIN_NULL_CONFIGS = ("N0", "N1", "N2", "N1f", "N2f")             # R1: размер цепочки
+CHAIN_COMPONENT_NULLS = {"P2": ("N2", "N2f"), "P1": ("N1", "N1f")}  # R1: компонента, где другой путь ≠ 0
+DIRECT_NULL_CONFIGS = ("M",)                                        # R2: размер прямого эффекта
+CHAIN_CONFIGS = ("N0", "N1", "N2", "P", "N1f", "N2f", "Pf", "M")
+
+
+def dgp_chain(seed: int, T: int, w_p1: np.ndarray, w_fb: np.ndarray, w_gov: np.ndarray, w_blog: np.ndarray,
+              rho: float = 0.0) -> pd.DataFrame:
+    """Процесс цепочки (§11, 2026-10-19), k = 1..K:"""
+    rng = np.random.default_rng(seed)
+    n = T + BURN
+    eta, nu, eps = rng.normal(0, 0.2, n), rng.normal(0, 0.18, n), rng.normal(0, 0.15, n)
+    gov, blog, mass = np.zeros(n), np.zeros(n), np.zeros(n)
+    K = len(w_gov)
+
+    def lag(a, t, k):
+        return a[t - k] if t >= k else 0.0
+
+    u = 0.0
+    for t in range(n):
+        gov[t] = np.clip(0.6 * lag(gov, t, 1) + eta[t], -1, 1)
+        into_blog = sum(w_p1[k - 1] * lag(gov, t, k) + w_fb[k - 1] * lag(mass, t, k) for k in range(1, K + 1))
+        blog[t] = np.clip(0.3 * lag(blog, t, 1) + into_blog + nu[t], -1, 1)
+        u = rho * u + eps[t]
+        eff = sum(w_gov[k - 1] * lag(gov, t, k) + w_blog[k - 1] * lag(blog, t, k) for k in range(1, K + 1))
+        mass[t] = np.clip(0.05 + eff + u, -1, 1)
+    idx = pd.period_range(pd.Period(START, "D"), periods=T, freq="D")
+    return pd.DataFrame({"S_gov": gov[BURN:], "S_blog": blog[BURN:], "S_mass": mass[BURN:]}, index=idx)
+
+
+def _gmax(b: np.ndarray, V: np.ndarray, idx: list[int], Z: np.ndarray, alpha: float) -> tuple[bool, float, float]:
+    """gmax по блоку idx: решение max|t| > maxt_cv (как выбранный тест), p - доля max|z| >= max|t| на тех же Z."""
+    Vb = V[np.ix_(idx, idx)]
+    d = np.sqrt(np.diag(Vb))
+    tm = float(np.abs(b[idx] / d).max())
+    mz = np.abs(Z @ np.linalg.cholesky(Vb / np.outer(d, d)).T).max(axis=1)
+    return bool(tm > maxt_cv(Vb, Z, alpha)), float((mz >= tm).mean()), tm
+
+
+def holm2(p_a: float, p_b: float, alpha: float = ALPHA) -> tuple[bool, bool]:
+    """Holm для двух гипотез: меньшее p против α/2; если отвергнута - большее против α. Равные p - по порядку."""
+    if not all(np.isfinite([p_a, p_b])) or not (0 <= p_a <= 1 and 0 <= p_b <= 1):
+        raise ValueError(f"p вне [0, 1] или пусто: {p_a}, {p_b}")
+    (p_lo, i_lo), (p_hi, i_hi) = sorted([(p_a, 0), (p_b, 1)])
+    rej = [False, False]
+    if p_lo <= alpha / 2:
+        rej[i_lo] = True
+        rej[i_hi] = p_hi <= alpha
+    return rej[0], rej[1]
+
+
+def chain_tests(series: dict, Z: np.ndarray, K: int = LAG_RANGE, alpha: float = ALPHA, B: int = 0,
+                boot_rng=None) -> dict:
+    """
+    Строки S_blog и S_mass VAR(K), МНК по уравнениям на общих регрессорах (константа и лаги 1..K S_mass,
+    S_gov, S_blog), HC3:
+    """
+    n, k = len(series["S_mass"]) - K, 1 + len(SERIES_ORDER) * K
+    if n <= k:
+        raise ValueError(f"строк {max(n, 0)} при {k} регрессорах")
+    X, names = lagged(series, K)
+    Y = np.column_stack([np.asarray(series["S_blog"][K:], dtype=float), np.asarray(series["S_mass"][K:], dtype=float)])
+    if not (np.isfinite(X).all() and np.isfinite(Y).all()):
+        raise ValueError("ряды с пустыми или бесконечными значениями")
+    XtXi = np.linalg.inv(X.T @ X)
+    Bc = XtXi @ (X.T @ Y)
+    h = np.einsum("ij,jk,ik->i", X, XtXi, X)
+    Ut = (Y - X @ Bc) / (1 - h)[:, None]
+
+    def sandwich(a: int, b: int) -> np.ndarray:
+        return XtXi @ ((X * (Ut[:, a] * Ut[:, b])[:, None]).T @ X) @ XtXi
+
+    Vb, Vm, Cbm = sandwich(0, 0), sandwich(1, 1), sandwich(0, 1)
+    ig = [names.index(f"S_gov_L{j}") for j in range(1, K + 1)]
+    ib = [names.index(f"S_blog_L{j}") for j in range(1, K + 1)]
+    out: dict = {"n_rows": int(n)}
+    for key, (b, V, idx) in {"P1": (Bc[:, 0], Vb, ig), "P2": (Bc[:, 1], Vm, ib), "D": (Bc[:, 1], Vm, ig)}.items():
+        out[key], out[f"{key}_p"], out[f"{key}_maxt"] = _gmax(b, V, idx, Z, alpha)
+    Xn, nn = lagged(series, K, ("S_gov", "S_blog"))
+    bn = np.linalg.lstsq(Xn, Y[:, 0], rcond=None)[0]
+    out["P1nc"], out["P1nc_p"], out["P1nc_maxt"] = _gmax(bn, cov_ols(Xn, Y[:, 0] - Xn @ bn, "HC3"),
+                                                       [nn.index(f"S_gov_L{j}") for j in range(1, K + 1)], Z, alpha)
+    out["chain"] = out["P1"] and out["P2"]
+    out["p_chain"] = max(out["P1_p"], out["P2_p"])
+    out["holm_chain"], out["holm_direct"] = holm2(out["p_chain"], out["D_p"], alpha)
+    v1, v2 = np.zeros(k), np.zeros(k)
+    v1[ig], v2[ib] = 1.0, 1.0
+    c1, c2 = float(v1 @ Bc[:, 0]), float(v2 @ Bc[:, 1])
+    var = c2 ** 2 * (v1 @ Vb @ v1) + c1 ** 2 * (v2 @ Vm @ v2) + 2 * c1 * c2 * (v1 @ Cbm @ v2)
+    out.update({"C7_P1": c1, "C7_P2": c2, "theta": c1 * c2, "z_delta": c1 * c2 / math.sqrt(var)})
+    out["delta_reject"] = bool(abs(out["z_delta"]) > stats.norm.ppf(1 - alpha / 2))
+    if B > 0:
+        blen = max(1, int(np.ceil(max(pw_block_length(np.asarray(series[c], dtype=float)) for c in SERIES_ORDER))))
+        draws = np.empty(B)
+        for i in range(B):
+            ix = cbb_index(n, blen, boot_rng)
+            bb = np.linalg.lstsq(X[ix], Y[ix], rcond=None)[0]
+            draws[i] = bb[ig, 0].sum() * bb[ib, 1].sum()
+        lo, hi = np.quantile(draws, [alpha / 2, 1 - alpha / 2])
+        out.update({"block_length": blen, "boot_lo": float(lo), "boot_hi": float(hi),
+                    "boot_reject": bool(not lo <= 0 <= hi)})
+    return out
+
+
+def chain_rule(cells: dict, size_max: float = SIZE_MAX) -> dict:
+    """
+    Правило решения симуляции цепочки (§11, R1-R2), механически, только ряд deconv; cells - {ячейка: {"config",
+    "series": {"deconv": {показатель: доля}}}}.
+    """
+    if not cells:
+        raise ValueError("нет ячеек")
+    r1, r2 = [], []
+    for key, c in cells.items():
+        cfg = c.get("config")
+        if cfg not in CHAIN_CONFIGS:
+            raise ValueError(f"{key}: неизвестная конфигурация {cfg!r}")
+        rates = {k: c["series"]["deconv"][k] for k in ("chain", "P1", "P2", "D")}   # только доли правила
+        if not all(isinstance(v, (int, float)) and np.isfinite(v) and 0 <= v <= 1 for v in rates.values()):
+            raise ValueError(f"{key}: доля пустая или вне [0, 1]")
+        if cfg in CHAIN_NULL_CONFIGS:
+            r1.append({"rate": rates["chain"], "cell": key, "what": "chain"})
+        for comp, cfgs in CHAIN_COMPONENT_NULLS.items():
+            if cfg in cfgs:
+                r1.append({"rate": rates[comp], "cell": key, "what": comp})
+        if cfg in DIRECT_NULL_CONFIGS:
+            r2.append({"rate": rates["D"], "cell": key, "what": "D"})
+
+    def worst(items: list) -> dict | None:
+        return max(items, key=lambda x: (x["rate"], x["cell"], x["what"])) if items else None
+
+    fail1 = [x for x in r1 if x["rate"] > size_max + 1e-12]
+    fail2 = [x for x in r2 if x["rate"] > size_max + 1e-12]
+    return {"size_max": size_max, "R1_pass": bool(r1) and not fail1, "R1_max": worst(r1), "R1_failures": fail1,
+            "R2_pass": bool(r2) and not fail2, "R2_max": worst(r2), "R2_failures": fail2}
+
+
 def e15_estimand_parts() -> None:
     print("\n[E15] Формы лагов и оцениваемые величины: расчёты теста; сетка — tests/_estimand_mc.py")
     K = LAG_RANGE
@@ -1530,6 +1669,206 @@ def e17_blogtest_parts() -> None:
     check(set(si) == set(BLOG_TESTS) and all(set(v) == {c["key"] for c in nulls} and set(v.values()) == {0.05} for v in si.values())
           and all(set(v) == {c["key"] for c in powers} and set(v.values()) == {0.4} for v in po.values()),
           "входы правила: только ряд deconv, размер — нулевые ячейки, мощность — ячейки мощности; plain не попадает")
+
+
+def e18_chain_parts() -> None:
+    print("\n[E18] Двухшаговая цепочка: процесс, тесты путей, IUT, Holm, произведение, правило; сетка — tests/_chain_mc.py")
+    import statsmodels.api as sm
+    K = LAG_RANGE
+    z0 = np.zeros(K)
+    # Процесс: при пути 1 = 0.35 на лаге 2 и без обратной связи - ровно ряды dgp_shapes (те же сиды).
+    same = 0
+    for s, (wg, wb) in enumerate(((0.25 * lag_shape("L3"), 0.20 * lag_shape("L1")), (0.25 * lag_shape("U"), z0),
+                                  (z0, 0.45 * lag_shape("G")))):
+        a = dgp_chain(7100 + s, 274, 0.35 * lag_shape("L2"), z0, wg, wb)
+        b = dgp_shapes(7100 + s, 274, wg, wb)
+        same += a.equals(b)
+    check(same == 3, f"dgp_chain при пути 1 = 0.35·L2 и F = 0 = dgp_shapes ({same} из 3 процессов)")
+    # Длинный ряд без шума: МНК уравнения S_blog восстанавливает путь 1 и обратную связь (statsmodels).
+    w1, wf = 0.35 * lag_shape("U"), 0.30 * lag_shape("G")
+    f = dgp_chain(7200, 20000, w1, wf, 0.25 * lag_shape("U"), 0.20 * lag_shape("U"))
+    ser = {c: f[c].to_numpy() for c in SERIES_ORDER}
+    X, names = lagged(ser, K)
+    fit = sm.OLS(ser["S_blog"][K:], X).fit()
+    got1 = np.array([fit.params[names.index(f"S_gov_L{j}")] for j in range(1, K + 1)])
+    gotf = np.array([fit.params[names.index(f"S_mass_L{j}")] for j in range(1, K + 1)])
+    own = fit.params[names.index("S_blog_L1")]
+    check(np.abs(got1 - w1).max() < 0.03 and np.abs(gotf - wf).max() < 0.03 and abs(own - 0.3) < 0.03,
+          f"T = 20000: путь 1 и обратная связь восстановлены (макс. отклонение {np.abs(got1 - w1).max():.3f}, "
+          f"{np.abs(gotf - wf).max():.3f}; собственный лаг {own:.3f})")
+
+    # Тесты на одном ряду против независимого расчёта (statsmodels, HC3).
+    f = dgp_chain(7300, 274, 0.35 * lag_shape("L1"), 0.30 * lag_shape("G"), 0.25 * lag_shape("U"), 0.20 * lag_shape("L1"))
+    ser = {c: f[c].to_numpy() for c in SERIES_ORDER}
+    Z = np.random.default_rng(73).standard_normal((5000, K))
+    r = chain_tests(ser, Z)
+    X, names = lagged(ser, K)
+    ig = [names.index(f"S_gov_L{j}") for j in range(1, K + 1)]
+    ib = [names.index(f"S_blog_L{j}") for j in range(1, K + 1)]
+    fb = sm.OLS(ser["S_blog"][K:], X).fit(cov_type="HC3")
+    fm = sm.OLS(ser["S_mass"][K:], X).fit(cov_type="HC3")
+    Xn, nn = lagged(ser, K, ("S_gov", "S_blog"))
+    fn = sm.OLS(ser["S_blog"][K:], Xn).fit(cov_type="HC3")
+    ign = [nn.index(f"S_gov_L{j}") for j in range(1, K + 1)]
+    check(abs(r["P1_maxt"] - np.abs(fb.tvalues[ig]).max()) < 1e-8 and abs(r["P2_maxt"] - np.abs(fm.tvalues[ib]).max()) < 1e-8
+          and abs(r["D_maxt"] - np.abs(fm.tvalues[ig]).max()) < 1e-8
+          and abs(r["P1nc_maxt"] - np.abs(fn.tvalues[ign]).max()) < 1e-8
+          and abs(r["C7_P1"] - fb.params[ig].sum()) < 1e-12 and abs(r["C7_P2"] - fm.params[ib].sum()) < 1e-12,
+          f"max|t| P1, P2, D, P1 без S_mass и суммы C7 = statsmodels HC3 (P1 {r['P1_maxt']:.2f}, P2 {r['P2_maxt']:.2f})")
+
+    def pval(fit_, idx):
+        """p max|t| независимо: корреляция HC3 из statsmodels, свой разложение Холецкого, те же Z."""
+        Vb = fit_.cov_params()[np.ix_(idx, idx)]
+        d = np.sqrt(np.diag(Vb))
+        mz = np.abs(Z @ np.linalg.cholesky(Vb / np.outer(d, d)).T).max(axis=1)
+        return float((mz >= np.abs(fit_.tvalues[idx]).max()).mean())
+    check(abs(r["P1_p"] - pval(fb, ig)) < 1e-12 and abs(r["P2_p"] - pval(fm, ib)) < 1e-12
+          and abs(r["D_p"] - pval(fm, ig)) < 1e-12,
+          f"p max|t| = доле max|z| ≥ max|t| по корреляции statsmodels (p1 {r['P1_p']:.3f}, p2 {r['P2_p']:.3f}, pD {r['D_p']:.3f})")
+    n = X.shape[0]
+    XtXi = np.linalg.inv(X.T @ X)
+    h = np.einsum("ij,jk,ik->i", X, XtXi, X)
+    Ut = np.column_stack([fb.resid, fm.resid]) / (1 - h)[:, None]
+    meat = sum(np.kron(np.outer(Ut[i], Ut[i]), np.outer(X[i], X[i])) for i in range(n))
+    Iinv = np.kron(np.eye(2), XtXi)
+    Vs = Iinv @ meat @ Iinv
+    g = np.zeros(2 * X.shape[1])
+    g[ig] = fm.params[ib].sum()
+    g[[X.shape[1] + j for j in ib]] = fb.params[ig].sum()
+    se_theta = math.sqrt(g @ Vs @ g)
+    check(abs(r["theta"] - fb.params[ig].sum() * fm.params[ib].sum()) < 1e-12 and abs(r["z_delta"] - r["theta"] / se_theta) < 1e-8,
+          f"произведение C7_P1·C7_P2 и z дельта-метода = расчёту SUR по строкам (z {r['z_delta']:.2f})")
+    # IUT и Holm на этом ряду.
+    check(r["chain"] == (r["P1"] and r["P2"]) and r["p_chain"] == max(r["P1_p"], r["P2_p"])
+          and (r["holm_chain"], r["holm_direct"]) == holm2(r["p_chain"], r["D_p"]),
+          "цепочка = P1 и P2 (IUT), p цепочки = max(p1, p2), Holm по {цепочка, прямой эффект}")
+    # P2 = выбранный тест блогеров (gmax модели (g)) на тех же рядах и Z.
+    agree, consistent = 0, 0
+    for s in range(30):
+        fs = dgp_chain(7400 + s, 274, 0.35 * lag_shape("L2"), z0, 0.25 * lag_shape("L3"), 0.05 * lag_shape("L1"))
+        ss = {c: fs[c].to_numpy() for c in SERIES_ORDER}
+        Zs = np.random.default_rng(s).standard_normal((2000, K))
+        rr = chain_tests(ss, Zs)
+        agree += rr["P2"] == blog_tests(ss, Zs)["gmax"]
+    check(agree == 30, f"P2 = gmax blog_tests (выбранный тест) в {agree} из 30 повторений")
+    # Бутстрэп: оба уравнения на одних строках; длина блока - максимум правила по трём рядам.
+    rb = chain_tests(ser, Z, B=25, boot_rng=np.random.default_rng(5))
+    blen = max(1, int(np.ceil(max(pw_block_length(ser[c]) for c in SERIES_ORDER))))
+    rng = np.random.default_rng(5)
+    Yb, Ym = ser["S_blog"][K:], ser["S_mass"][K:]
+    draws = []
+    for _ in range(25):
+        ix = cbb_index(n, blen, rng)
+        bb = np.linalg.lstsq(X[ix], Yb[ix], rcond=None)[0]
+        bm = np.linalg.lstsq(X[ix], Ym[ix], rcond=None)[0]
+        draws.append(bb[ig].sum() * bm[ib].sum())
+    lo, hi = np.quantile(draws, [0.025, 0.975])
+    check(rb["block_length"] == blen and abs(rb["boot_lo"] - lo) < 1e-10 and abs(rb["boot_hi"] - hi) < 1e-10
+          and rb["boot_reject"] == (not lo <= 0 <= hi),
+          f"CBB произведения: блок {blen}, оба уравнения на одних строках, перцентильный интервал = пересчёту")
+
+    # Без шума: размер путей <= 0.05 + 4 биномиальных SD (R = 300), мощность при сильных эффектах.
+    bound = 0.05 + 4 * math.sqrt(0.05 * 0.95 / R_PROC)
+    U_, G_ = lag_shape("U"), lag_shape("G")
+    nulls = {"P2 при пути 2 = 0 (N2)": (0.35 * U_, z0, 0.25 * U_, z0, "P2"),
+             "P1 при пути 1 = 0 (N1)": (z0, z0, 0.25 * U_, 0.20 * U_, "P1"),
+             "P1 при пути 1 = 0 и обратной связи (N1f)": (z0, 0.30 * G_, 0.25 * U_, 0.20 * U_, "P1"),
+             "D при прямом эффекте 0 (M)": (0.35 * U_, z0, z0, 0.20 * U_, "D")}
+    size, mism, nc = {}, 0, 0
+    for label, (a1, ff, gg, b2, key) in nulls.items():
+        rej = 0
+        for s in range(R_PROC):
+            fs = dgp_chain(7500 + s, 274, a1, ff, gg, b2)
+            rr = chain_tests({c: fs[c].to_numpy() for c in SERIES_ORDER}, np.random.default_rng(s).standard_normal((2000, K)))
+            rej += rr[key]
+            mism += sum(rr[k] != (rr[f"{k}_p"] < ALPHA) for k in ("P1", "P2", "D"))
+            if key == "P1" and ff.any():
+                nc += rr["P1nc"]
+        size[label] = rej / R_PROC
+    check(all(v <= bound for v in size.values()), f"размер без шума ≤ {bound:.3f}: {size}")
+    check(mism <= 6, f"решение max|t| > критического = (p < 0.05) почти всегда (расхождений {mism} из {3 * 4 * R_PROC})")
+    power = {}
+    for label, (a1, b2, key) in {"P1, путь 1 = 0.35·L1": (0.35, 0.0, "P1"), "P2, путь 2 = 0.45·L1": (0.35, 0.45, "P2"),
+                                 "цепочка, 0.35·L1 и 0.45·L1": (0.35, 0.45, "chain")}.items():
+        hit = 0
+        for s in range(100):
+            fs = dgp_chain(7800 + s, 274, a1 * lag_shape("L1"), z0, 0.25 * lag_shape("L3"), b2 * lag_shape("L1"))
+            hit += chain_tests({c: fs[c].to_numpy() for c in SERIES_ORDER},
+                               np.random.default_rng(s).standard_normal((2000, K)))[key]
+        power[label] = hit / 100
+    check(all(v >= 0.85 for v in power.values()), f"мощность без шума ≥ 0.85: {power}")
+    MC["chain_noise_free"] = {"size": size, "power": power, "P1_without_mass_controls_N1f": nc / R_PROC,
+                              "replications": [R_PROC, 100]}
+    print(f"  (наблюдение) P1 без лагов S_mass в N1f без шума: доля отклонений {nc / R_PROC:.3f}")
+    short = {c: ser[c][:K + 10] for c in SERIES_ORDER}
+    empty = {c: np.array([]) for c in SERIES_ORDER}
+    bad = {c: ser[c].copy() for c in SERIES_ORDER}
+    bad["S_gov"][40] = np.nan
+    msgs = [raises(chain_tests, x, Z) for x in (short, empty, bad)]
+    msgs += [raises(holm2, float("nan"), 0.1), raises(holm2, 0.1, 1.5), raises(holm2, -0.1, 0.1)]
+    check(all(m is not None and m.startswith("ValueError") for m in msgs),
+          f"короткий, пустой ряд, NaN; p NaN, > 1, < 0 → ValueError ({msgs})")
+
+    # Holm и правило решения: ожидаемые исходы записаны вручную.
+    cases = {(0.01, 0.04): (True, True), (0.03, 0.04): (False, False), (0.02, 0.06): (True, False),
+             (0.06, 0.02): (False, True), (0.025, 0.05): (True, True), (0.04, 0.01): (True, True)}
+    got = {k: holm2(*k) for k in cases}
+    check(got == cases, f"Holm для двух гипотез: меньшее p против 0.025, затем большее против 0.05 ({got})")
+
+    def cell(cfg, **rates):
+        return {"config": cfg, "series": {"plain": {k: 0.9 for k in CHAIN_RATES}, "deconv": {k: rates.get(k, 0.05) for k in CHAIN_RATES}}}
+    base = {f"{c}_{s}": cell(c) for c in ("N0", "N1", "N2", "N1f", "N2f", "P", "Pf", "M") for s in ("L1", "U")}
+    ok = chain_rule(base)
+    check(ok["R1_pass"] and ok["R2_pass"] and not ok["R1_failures"], "правило: всё ≤ 0.075 → R1 и R2 проходят; plain не учитывается")
+    edge = dict(base, N2_U=cell("N2", chain=0.075, P2=0.075))
+    t1 = dict(base, N1_L1=cell("N1", chain=0.076))
+    t2 = dict(base, N2f_U=cell("N2f", chain=0.05, P2=0.08))
+    t3 = dict(base, M_L1=cell("M", D=0.09))
+    t4 = dict(base, P_U=cell("P", chain=0.9, P2=0.2, D=0.2), N0_L1=cell("N0", P1=0.3, P2=0.3))
+    e, a1_, a2_, a3_, a4_ = (chain_rule(x) for x in (edge, t1, t2, t3, t4))
+    check(e["R1_pass"] and not a1_["R1_pass"] and a1_["R1_max"]["cell"] == "N1_L1" and a1_["R1_max"]["what"] == "chain",
+          "правило: 0.075 проходит, 0.076 цепочки в N1 — нет, названы ячейка и показатель")
+    check(not a2_["R1_pass"] and a2_["R1_max"] == {"rate": 0.08, "cell": "N2f_U", "what": "P2"},
+          "правило: P2 0.08 в N2f при цепочке 0.05 — R1 не проходит (компонента)")
+    check(a3_["R1_pass"] and not a3_["R2_pass"] and a3_["R2_max"]["cell"] == "M_L1",
+          "правило: прямой эффект 0.09 в M — R2 не проходит, R1 не затронут")
+    check(a4_["R1_pass"] and a4_["R2_pass"],
+          "правило: ячейки мощности и компоненты вне своих нулей (P1, P2 в N0) не входят в критерий")
+    full = {k: {**v, "series": {**v["series"], "deconv": {**v["series"]["deconv"], "mcse": {"chain": 0.007},
+                                                         "theta": {"median": 0.03, "sd": None}, "n_rows": 267}}}
+            for k, v in base.items()}
+    check(raises(chain_rule, full) is None and chain_rule(full)["R1_pass"],
+          "правило читает только доли: MCSE, медианы и n_rows сводки сетки не мешают")
+    errs = [raises(chain_rule, {}), raises(chain_rule, dict(base, X=cell("Q"))),
+            raises(chain_rule, dict(base, N1_L1=cell("N1", chain=float("nan")))),
+            raises(chain_rule, dict(base, N1_L1=cell("N1", chain=1.2)))]
+    check(all(m is not None and m.startswith("ValueError") for m in errs),
+          "правило: пусто, неизвестная конфигурация, NaN, доля > 1 → ValueError")
+
+    import _chain_mc as cm_
+    cl = {c["key"]: c for c in cm_.cells()}
+    want_cfg = {"N0": (0, 0, 0.25, 0), "N1": (0, 0.20, 0.25, 0), "N2": (0.35, 0, 0.25, 0), "P": (0.35, 0.20, 0.25, 0),
+                "N1f": (0, 0.20, 0.25, 0.30), "N2f": (0.35, 0, 0.25, 0.30), "Pf": (0.35, 0.20, 0.25, 0.30),
+                "M": (0.35, 0.20, 0, 0)}
+    shapes = ("L1", "L5", "U", "G")
+    part_a = [c for c in cl.values() if c["part"] == "A"]
+    part_b = [c for c in cl.values() if c["part"] == "B"]
+    check(len(cl) == 56 and len(part_a) == 32 and len(part_b) == 24
+          and {(c["config"], c["shape"]) for c in part_a} == {(k, s) for k in want_cfg for s in shapes}
+          and all(c["calibration"] == "calibrated" and c["boot"] for c in part_a)
+          and {(c["config"], c["shape"]) for c in part_b} == {(k, s) for k in ("N0", "N1", "N2", "N1f", "N2f", "M") for s in shapes}
+          and all(c["calibration"] == "v0_pattern" and not c["boot"] for c in part_b)
+          and all((c["A1"], c["B2"], c["G"], c["F"]) == want_cfg[c["config"]] for c in cl.values()),
+          "ячейки сетки = решениям §11 (2026-10-19): часть A 8 × 4 калиброванных с бутстрэпом, часть B 6 × 4 v0 без него")
+    check(cm_.F_SHAPE == "G" and cm_.B_BOOT == 199 and cm_.SEED0 == 9000 and cm_.REPS == 1000 and cm_.T == 274
+          and cm_.RHO == 0.8 and cm_.M == 1.0 and cm_.N_Z == 5000 and cm_.CALIB == {"calibrated": 1.0, "v0_pattern": 0.133 / 0.197}
+          and cm_.SERIES == ("plain", "deconv"),
+          f"параметры сетки: форма обратной связи {cm_.F_SHAPE}, B {cm_.B_BOOT}, сиды {cm_.SEED0}…, R {cm_.REPS}, T {cm_.T}")
+    fake = {k: {"config": c["config"], "series": {"plain": {x: 0.9 for x in CHAIN_RATES},
+                                                  "deconv": {x: 0.05 for x in CHAIN_RATES}}} for k, c in cl.items()}
+    check(chain_rule(fake)["R1_pass"] and cm_.rule_inputs(fake) == {k: {"config": v["config"], "series": {"deconv": v["series"]["deconv"]}}
+                                                                    for k, v in fake.items()},
+          "входы правила: только ряд deconv")
 
 
 def e14_correction_parts() -> None:
@@ -1780,6 +2119,7 @@ def main(out_dir: Path | None = None) -> None:
             e15_estimand_parts()
             e16_dilution_parts()
             e17_blogtest_parts()
+            e18_chain_parts()
             d1_degenerate()
             (OUT_DIR / "monte_carlo.json").write_text(json.dumps(MC, ensure_ascii=False, indent=1), encoding="utf-8")
         print("\n" + "=" * 78)
