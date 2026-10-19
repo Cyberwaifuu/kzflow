@@ -1067,6 +1067,12 @@ The `expected` column of the 14 documents and of W2-0604 is filled by these rule
 - **W2-0901** (a new nationwide procedure for paying alimony): the exception names alimony, but the policy clause names only fines and fees.
 - **W2-1362** (an existing fine for destroying a rare plant, explained): neither a fine imposed on a person nor a change in fines.
 
+**Three general rules for these cases (2026-10-19; they go into v1.3 with the tree)**
+- **Fees.** Market prices of services -> `inflation`. A fee or charge set or changed by the authorities -> `other` (e.g. a paid tow-truck service at 3 MRP). Utility tariffs -> `tariffs`. **W2-0499 -> `other`.**
+- **Policy on private family money** (e.g. a new procedure for paying alimony) -> `off_topic`, unless the text names state funds or the budget (then `other`).
+  - **W2-0901 by this test: stays `off_topic`.** The text names special bank accounts and the purpose of the money; it names no state funds or budget.
+- **Fines.** Explaining an existing fine, or an individual case of a fine -> `off_topic`. Only a change of fines as policy -> `other`. **W2-1362 -> `off_topic`.**
+
 **Sweep list for the same single recheck (2026-10-19; prepared read-only, no label changed)**
 
 `data/annotation/wave2/recheck/v1.3_sweep_offtopic_top_bands.csv`.
