@@ -1347,3 +1347,38 @@ It writes `logs/estimation_mc/chain.json`.
   - **F = 0.60 expectations** (set before the run):
     - inside the expected ranges: P1 without the controls 0.067-0.098 (0.06-0.18); chain size in N1f6 <= 0.015 (<= 0.05); Pf6 power within ± 0.05 of Pf; product in Pf6, median 0.052-0.063 (0.03-0.07) and CBB coverage 0.91-0.93 (0.80-0.95);
     - below the expected ranges, that is, smaller sizes than expected: P1 with the controls 0.043-0.055 (0.05-0.10); P2 in N2f6 0.031-0.040 (0.04-0.08); chain in N2f6 0.009-0.034 (0.03-0.07).
+
+**Chain power by series length: a supplementary result** (2026-10-19; not a pre-registered criterion. It does not enter R1-R2 and decides nothing.)
+- **Run.**
+  - `tests/_chain_length_mc.py` at commit d9c9a51, `code_clean` true, 1.37 h.
+  - Cells: P, N1 and N2 of Part A (calibrated) x shapes L1, L5, U, G x T = 274, 335, 365. That is 36 cells x 1,000 replications, seeds 9000....
+  - Same DGP, tests and deconvolution series as the chain grid, without the bootstrap: the test decisions do not depend on it.
+  - Labels from git at 95f6f91: gold c25bb1e5..., recall ae541557....
+  - Summary: `logs/estimation_mc/chain_length.json` (gitignored, not in git), SHA-256 `c3946cbf2059db39c7ba637d7cef9f1df5576b7e62f76e708ce272f5b38b7f17`.
+- **T = 274 reproduces `chain.json`.** Every rate of both series in the 12 cells is equal: 0 mismatches. The first replication of each cell equals `_chain_mc.replicate`.
+- **Replication assumption.**
+  - The days after day 274 repeat the documents of days 1...T-274, shifted by 273 days (39 weeks, so the weekday is kept). T = 335 adds 61,512 documents; T = 365 adds 96,869.
+  - So September-November get the volume and measurement quality of December-February.
+  - **The figures are an upper bound for a real extension.** They contain no classifier drift on the new months and no truncated comment threads at the window edge.
+- **Power in P** (deconvolution series; shapes L1 / L5 / U / G):
+
+  | T | rows per regression | chain (IUT) | P1 | P2 |
+  |---|---:|---|---|---|
+  | 274 | 267 | 0.403 / 0.334 / 0.011 / 0.048 | 0.849 / 0.824 / 0.216 / 0.395 | 0.472 / 0.394 / 0.070 / 0.131 |
+  | 335 | 328 | 0.541 / 0.480 / 0.022 / 0.072 | 0.951 / 0.906 / 0.232 / 0.511 | 0.569 / 0.534 / 0.106 / 0.147 |
+  | 365 | 358 | 0.605 / 0.494 / 0.027 / 0.089 | 0.965 / 0.920 / 0.267 / 0.566 | 0.625 / 0.534 / 0.094 / 0.151 |
+
+- **Largest size** (deconvolution series):
+
+  | T | chain in N1, N2 | P1 in N1 | P2 in N2 |
+  |---|---|---|---|
+  | 274 | 0.029 (N2, L1) | 0.043 (N1, L5) | 0.042 (N2, U) |
+  | 335 | 0.047 (N2, L1) | 0.042 (N1, L5) | 0.051 (N2, G) |
+  | 365 | 0.044 (N2, L1) | 0.050 (N1, G) | 0.048 (N2, L5) |
+
+- **Simulation noise.** The largest MCSE of a rate is 0.016, so differences below about 0.03 are within simulation noise. Two examples: the chain at L5 from T = 335 to 365 (0.480 -> 0.494), and P2 at U (0.106 -> 0.094).
+- **Reading** (descriptive, under the assumption above):
+  - the longer window raises the chain power at L1 from 0.40 to 0.54 and 0.61;
+  - at L5 it rises from 0.33 to 0.48-0.49;
+  - with diffuse lags (U, G) it stays at or below 0.09;
+  - every size stays at or below 0.051.
