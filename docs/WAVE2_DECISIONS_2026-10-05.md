@@ -1010,9 +1010,21 @@ Recorded before v1.3 is drafted; the disagreement review may add rules. The reco
 
 **A one-page relevance decision tree at the start of v1.3.**
 1. Is there an economic object in the visible text? Economic objects are money, prices, wages, taxes, pensions, business and markets, utility services including outages, the budget and state funds.
+   - *Added by the author later on 2026-10-19:*
+     - wages of private persons -> `wages`;
+     - prices and fees for services -> `inflation`, or `tariffs` for utilities;
+     - a small local business -> `other`;
+     - social projects of national companies -> `other`;
+     - education grants and stipends paid from state funds -> `other`.
 2. Is the text not only about another country? If no country is named - yes.
 3. Is the object the subject of the text, or of a digest item? A stock phrase does not count («discussed trade and economic cooperation», the name of a body).
-4. Is it none of the exceptions: fraud between private persons, a transport event without money, the appointment of an official?
+4. Is it none of the exceptions?
+   - Fraud between private persons.
+   - A transport event without money.
+   - The appointment of an official.
+   - *Added by the author later on 2026-10-19:*
+     - Money in an individual legal or family matter between private persons (a fine imposed on a person, alimony, court costs), like fraud between private persons. A change in fines or fees as a policy (new amounts, new fines) is economic -> `other`.
+     - An outage reported as part of an emergency chronicle (as in §4). A complaint or request about an outage -> `tariffs`.
 
 All «yes» -> on-topic, with the topic by §4. Any «no» -> `off_topic`. When drafting, the tree is checked against every codebook rule and against the 17 relevance disagreements of the kappa review.
 
@@ -1036,3 +1048,43 @@ The documents these decisions change are added to `data/annotation/wave2/recheck
   - Either these labels were errors under v1.2.3, or the tree needs exceptions for them. To be settled when the tree is checked against the codebook while v1.3 is drafted.
 - **A conflict to settle in drafting.** Tree step 1 counts «utility services including outages» as economic, while §4 (v1.2.3) sends outages in an emergency chronicle to `off_topic` (W2-0604).
 - **Not covered.** The 109 `off_topic` documents with an economic term and a named foreign country were not read, and gold was not scanned.
+
+**The 14 step-1 documents and the outage conflict: the decisions (2026-10-19)**
+
+Recorded here and added to the tree above (steps 1 and 4).
+- **Economic (step 1 «yes»):**
+  - wages of private persons -> `wages`;
+  - prices and fees for services -> `inflation`, or `tariffs` for utilities;
+  - a small local business -> `other`;
+  - social projects of national companies -> `other`;
+  - education grants and stipends paid from state funds -> `other`.
+- **New exception (step 4).** Money in an individual legal or family matter between private persons - a fine imposed on a person, alimony, court costs - -> `off_topic`, like fraud between private persons. A change in fines or fees as a policy (new amounts, new fines) is economic -> `other`.
+- **Outages.** A complaint or request about an outage -> `tariffs`. An outage reported as part of an emergency chronicle -> `off_topic`, as in §4; this is added to step 4 of the tree.
+- **The 109 foreign-country documents** are left for now. Gold is checked after v1.3, separately.
+
+The `expected` column of the 14 documents and of W2-0604 is filled by these rules. Where the rules overlap, or do not name the case, it says so:
+- **W2-0499** (paid towing, 3 MRP): a fee for a service -> `inflation`, and also a new fee as policy -> `other`. The two rules overlap.
+- **W2-0901** (a new nationwide procedure for paying alimony): the exception names alimony, but the policy clause names only fines and fees.
+- **W2-1362** (an existing fine for destroying a rare plant, explained): neither a fine imposed on a person nor a change in fines.
+
+**Sweep list for the same single recheck (2026-10-19; prepared read-only, no label changed)**
+
+`data/annotation/wave2/recheck/v1.3_sweep_offtopic_top_bands.csv`.
+- **Rule:** wave-2 sample items the primary annotator labelled `off_topic` (working labels) whose v0 `p_on_topic` falls in the top bands of the wave-2 sampling report, excluding documents already in `v1.3_affected_list.csv`.
+- **Bands and cut-point.** `wave2_sampling_report.json`: `band_cuts` = 0.040699, 0.1034, 0.238666, 0.460083 (`build_wave2_sample.band_cuts`). The bands are B0-B4, intervals [a, b) compared in float32.
+  - The top bands are **B3 and B4**, the «above» side of the sampling strata.
+  - Cut-point **p_on_topic >= 0.238666**, the v0 threshold `scored.threshold_p_on_topic`.
+- Items: the 1,482 wave-2 sample items; the gold documents placed in the sequence are not wave-2 documents.
+- **Counts:**
+
+  | | count |
+  |---|---:|
+  | sample items | 1,482 |
+  | labelled `off_topic` | 1,070 |
+  | in B3-B4 | 519 |
+  | `off_topic` in B3-B4 | 252 |
+  | already in the affected list | 16 |
+  | **sweep** | **236** (B3 143, B4 93; comments 102; kappa documents 19, flagged) |
+
+- **Expected labelling time ~ 1 h** (range 0.5-1.4 h). It comes from the frozen event log (first shown -> first save of these 236 items): median 14.7 s, IQR 8.0-21.2 s, sum of the actual first-labelling times 1.39 h.
+- The sweep joins the one recheck queue after v1.3 is written. No queue is opened before that.
