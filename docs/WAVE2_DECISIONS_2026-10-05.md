@@ -917,6 +917,60 @@ The second annotator's export arrived in `data/annotation/wave2/coder2_returns/`
   - `wave2_kappa.py compute`: 0 kappa documents without a save event; the secondary population has 53 documents.
   - Summary: `logs/wave2/kappa_drift.json` (aggregates only; not in git).
 
+## Kappa and drift: results (computed 2026-10-19)
+
+`wave2_kappa.py compute` at `ae4f655` with clean code (`code_clean` true).
+- The primary annotator's labels are from the frozen snapshot; the second annotator's from the import; the join is through the verified K2 map.
+- Aggregate-only copy: `data/annotation/wave2/kappa_drift_totals.json`. It holds no document ids or names; the path lists of `run_identity` are reduced to counts. The full summary is `logs/wave2/kappa_drift.json` (not in git).
+- κ is computed unweighted on the kappa sample, with its layer mix as drawn. It describes agreement on that sample, not a corpus-weighted reliability.
+- 0 kappa documents lack a save event. The only topic with κ (>= 10 positive labels by at least one annotator on the documents both labelled on-topic) is `other`.
+
+**Primary: all 100 kappa documents** (government 29, blogger 15, mass 56; comments 56, posts 44)
+
+| statistic | estimate | 95 % CI | % agreement | n | undefined resamples | prevalence: primary annotator / second annotator |
+|---|---:|---|---:|---:|---:|---|
+| relevance, κ | 0.551 | [0.356, 0.727] | 83.0 | 100 | 0 | on-topic 0.18 / 0.31; off_topic 0.82 / 0.69 |
+| relevance, AC1 | 0.730 | [0.592, 0.850] | 83.0 | 100 | 0 | as above |
+| sentiment, κ | 0.368 | [-0.091, 0.748] | 62.5 | 16 | 0 | -1 0.19 / 0.31; 0 0.62 / 0.50; +1 0.19 / 0.19 |
+| sentiment, linear-weighted κ | 0.455 | [0.000, 0.774] | 62.5 | 16 | 0 | as above |
+| code-switching, κ | 0.792 | [0.507, 1.000] | 94.6 | 56 | 0 | yes 0.16 / 0.14; no 0.84 / 0.86 |
+| code-switching, AC1 | 0.928 | [0.824, 1.000] | 94.6 | 56 | 0 | as above |
+| four classes, κ | 0.441 | [0.266, 0.602] | 77.0 | 100 | 0 | -1 0.04 / 0.10; 0 0.11 / 0.16; +1 0.03 / 0.05; off_topic 0.82 / 0.69 |
+| topic `other`, κ | 0.636 | [0.000, 1.000] | 93.8 | 16 | 287 | yes 0.88 / 0.94; no 0.12 / 0.06 |
+
+Topics reported descriptively (positive labels, primary annotator / second annotator, on the documents both labelled on-topic): inflation 2 / 1; taxes 1 / 0; currency, tariffs, fuel, pensions, wages, policy_rate 0 / 0.
+
+**Secondary: 53 documents first saved after the cutoff** (government 15, blogger 6, mass 32)
+
+| statistic | estimate | 95 % CI | % agreement | n | undefined resamples | prevalence: primary annotator / second annotator |
+|---|---:|---|---:|---:|---:|---|
+| relevance, κ | 0.656 | [0.410, 0.864] | 86.8 | 53 | 0 | on-topic 0.21 / 0.30; off_topic 0.79 / 0.70 |
+| relevance, AC1 | 0.787 | [0.605, 0.923] | 86.8 | 53 | 0 | as above |
+| sentiment, κ | 0.153 | [-0.429, 0.700] | 50.0 | 10 | 0 | -1 0.10 / 0.20; 0 0.60 / 0.50; +1 0.30 / 0.30 |
+| sentiment, linear-weighted κ | 0.265 | [-0.400, 0.737] | 50.0 | 10 | 0 | as above |
+| code-switching, κ | 0.763 | [0.278, 1.000] | 93.8 | 32 | 8 | yes 0.16 / 0.16; no 0.84 / 0.84 |
+| code-switching, AC1 | 0.915 | [0.769, 1.000] | 93.8 | 32 | 0 | as above |
+| four classes, κ | 0.462 | [0.255, 0.659] | 77.4 | 53 | 0 | -1 0.04 / 0.06; 0 0.11 / 0.17; +1 0.06 / 0.08; off_topic 0.79 / 0.70 |
+| topic `other`, κ | not defined: all 10 are `other` for both | - | 100.0 | 10 | 2,000 | yes 1.00 / 1.00 |
+
+No topic is reported descriptively with a positive label in the secondary population.
+
+**Drift: 20 documents** (frozen snapshot against gold at `c25bb1e5...`; proportion agreement, exact 95 % Clopper-Pearson)
+
+| measure | agreement |
+|---|---|
+| relevance | 19 of 20 = 0.950 [0.751, 0.999] |
+| sentiment (both on-topic) | 7 of 10 = 0.700 [0.348, 0.933] |
+| four classes | 16 of 20 = 0.800 [0.563, 0.943] |
+| topic set (both on-topic) | 9 of 10 = 0.900 [0.555, 0.997] |
+
+Causes of the drift disagreements are assigned by the author after both wave-2 rechecks; only counts per cause are recorded.
+
+**Pre-registered interpretation** (applied to the point estimates of the primary κ for relevance and sentiment):
+- Both are below 0.6: relevance 0.551, sentiment 0.368. Neither CI lower bound clears 0.6 (0.356 and -0.091).
+- As pre-registered, this calls for a review of the disagreements and a revision of the codebook as a new recorded version (v1.3).
+- **No kappa document is relabelled toward the second annotator's labels.** If the codebook is revised, any new agreement estimate uses new documents, not the same 100. The author will ask for that sample's design after the v1.3 decisions.
+
 ## Known limitation: topic coding of fraud stories (2026-10-19)
 
 Topic coding of fraud stories is asymmetric. Texts that frame a story as fraud, a pyramid scheme or a criminal case between private persons are coded off_topic (codebook §3.10), while texts about the same organisation framed through its economic activity (loans, contributions, payouts) are coded other. Positive framings of such stories therefore enter the series and accusatory framings do not, which can shift the series upward for these stories.
