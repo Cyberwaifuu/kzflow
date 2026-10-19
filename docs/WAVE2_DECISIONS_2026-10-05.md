@@ -971,6 +971,21 @@ Causes of the drift disagreements are assigned by the author after both wave-2 r
 - As pre-registered, this calls for a review of the disagreements and a revision of the codebook as a new recorded version (v1.3).
 - **No kappa document is relabelled toward the second annotator's labels.** If the codebook is revised, any new agreement estimate uses new documents, not the same 100. The author will ask for that sample's design after the v1.3 decisions.
 
+### Disagreement review: causes (2026-10-19)
+
+The 23 kappa disagreements (17 on relevance, 6 on sentiment where both labelled on-topic) were reviewed in `coder2_returns/kappa_disagreement_review_2026-10-19.md`. That folder is outside git; the causes are in the CSV column `cause_owner`. No label was changed.
+- **The causes were assigned by the author, who wrote the codebook, not by an independent adjudicator.**
+- **Tie-break.** Between «second annotator's error» and «ambiguous rule», the author chose «ambiguous rule» whenever v1.2.3 did not state the case explicitly.
+
+| cause | relevance: author off_topic, second on-topic | relevance: author on-topic, second off_topic | sentiment | total |
+|---|---:|---:|---:|---:|
+| ambiguous rule | 6 | 0 | 2 | 8 |
+| second annotator's error | 5 | 1 | 3 | 9 |
+| genuinely ambiguous text | 2 | 1 | 1 | 4 |
+| rule gap | 1 | 0 | 0 | 1 |
+| author's error | 1 | 0 | 0 | 1 |
+| total | 15 | 2 | 6 | 23 |
+
 ## Known limitation: topic coding of fraud stories (2026-10-19)
 
 Topic coding of fraud stories is asymmetric. Texts that frame a story as fraud, a pyramid scheme or a criminal case between private persons are coded off_topic (codebook §3.10), while texts about the same organisation framed through its economic activity (loans, contributions, payouts) are coded other. Positive framings of such stories therefore enter the series and accusatory framings do not, which can shift the series upward for these stories.
@@ -1072,6 +1087,20 @@ The `expected` column of the 14 documents and of W2-0604 is filled by these rule
 - **Policy on private family money** (e.g. a new procedure for paying alimony) -> `off_topic`, unless the text names state funds or the budget (then `other`).
   - **W2-0901 by this test: stays `off_topic`.** The text names special bank accounts and the purpose of the money; it names no state funds or budget.
 - **Fines.** Explaining an existing fine, or an individual case of a fine -> `off_topic`. Only a change of fines as policy -> `other`. **W2-1362 -> `off_topic`.**
+
+**v1.3 additions from the disagreement review (2026-10-19)**
+- **Crime with sums.** Crime with a sum whose source is not named, and crime statistics with damage figures -> `off_topic`, unless budget or state funds are named.
+- **The subject (tree step 3).** The economic object must be the subject of the text: money mentioned in passing in a non-economic notice does not make it economic.
+- **Labour.** Labour conditions and workplace safety without money -> `other` (convention #10).
+- **Agreement 4 (§3.6): a closed list of +1 markers.**
+  - The markers: «successfully», «record», «an important step / маңызды қадам», and a benefit stated for people or the economy.
+  - Descriptions of growth («increased», «expanded significantly») remain a favourable state -> 0.
+- **Officials' speech.** Evaluations in officials' speech, direct or reported, never set the sentiment field (option (a), #27).
+- **Kappa documents in the working file** are corrected by codebook rules like any other document, including where the correction matches the second annotator (e.g. W2-1073).
+  - This is not relabelling toward him.
+  - Kappa and drift stay computed on the frozen first-pass snapshot and are never recomputed on corrected labels.
+- **W2-1073 and W2-0658** are added to the v1.3 affected list.
+- **Fee rule, check at drafting (request).** Wave-2 documents labelled `inflation` (23) with authority-set charge markers: пошлина, госпошлина, сбор, МРП, «акимат установил», «тариф утверждён» (Python `re`). One-pass filter: **no matches**, so no document was added.
 
 **Sweep list for the same single recheck (2026-10-19; prepared read-only, no label changed)**
 

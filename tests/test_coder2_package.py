@@ -10,6 +10,7 @@ import re
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _SCRIPTS = str(PROJECT_ROOT / "scripts")
@@ -374,10 +375,28 @@ def p13_replace() -> None:
         check(cp.prepare_folder(Path(tmp) / "нет_папки", keep, replace=False) == [], "нет папки → нечего удалять")
 
 
+# Пакеты второго разметчика (каппа 2026-10-18, калибровка) собраны из кодбука v1.2.3: blob этого коммита,
+# SHA-256 = guidelines_md_sha256 манифеста пакета каппы (переписано вручную). Рабочий кодбук с 2026-10-19 - v1.3.
+PACKAGE_CODEBOOK_COMMIT = "9ea514f7dea7fd79c2ed66125473d9aae15649bd"
+PACKAGE_CODEBOOK_SHA256 = "c87b5482e4586252543039972204ea4e4dbb2d2e3eb7d1497b87473f152e714a"
+
+
+def package_codebook() -> str:
+    """Кодбук, из которого собраны пакеты: docs/annotation_guidelines.md на PACKAGE_CODEBOOK_COMMIT (байты blob)."""
+    import subprocess
+    raw = subprocess.run(["git", "-C", str(PROJECT_ROOT), "cat-file", "blob",
+                          f"{PACKAGE_CODEBOOK_COMMIT}:docs/annotation_guidelines.md"], capture_output=True, check=True).stdout
+    if hashlib.sha256(raw).hexdigest() != PACKAGE_CODEBOOK_SHA256:
+        raise AssertionError("кодбук пакета: SHA-256 blob ≠ записанному")
+    return raw.decode("utf-8")
+
+
 def p14_codebook() -> None:
     md = (PROJECT_ROOT / "docs" / "annotation_guidelines.md").read_text(encoding="utf-8")
-    check(cp.codebook_version(md) == "1.2.3" and cp.guidelines_pdf_name("1.2.3") == "annotation_guidelines_v1.2.3.pdf",
-          f"версия кодбука {cp.codebook_version(md)!r}; имя PDF по версии")
+    pkg_md = package_codebook()
+    check(cp.codebook_version(pkg_md) == "1.2.3" and cp.guidelines_pdf_name("1.2.3") == "annotation_guidelines_v1.2.3.pdf",
+          f"версия кодбука пакета (git {PACKAGE_CODEBOOK_COMMIT[:7]}, SHA-256 = манифесту) {cp.codebook_version(pkg_md)!r}; "
+          f"имя PDF по версии")
     sec8 = md[md.index("## 8."):md.index("## 9.")]
     app_a = md[md.index("## Приложение А"):md.index("## Приложение Б")]
     check("v1.2.1" in sec8 and "историческ" in sec8 and "v1.2.1" in app_a and "4–5" in app_a
@@ -389,24 +408,30 @@ def p14_codebook() -> None:
           and "| 2026-10-12 | 1.2.2 |" in md,
           "v1.2.2: §3.2 — тег #ирония, без «сарказм → уверенность 1», ссылка на §6; в §6 сарказма нет среди причин 1")
     check(raises(lambda: cp.codebook_version("# без версии"), ValueError), "нет строки «Версия» → ValueError")
-    heads = re.findall(r"^### (3\.1[0-2])\. ", md, flags=re.MULTILINE)
-    sec33 = md[md.index("### 3.3."):md.index("### 3.4.")]
+    heads = re.findall(r"^### (3\.1[0-2])\. ", pkg_md, flags=re.MULTILINE)
+    sec33 = pkg_md[pkg_md.index("### 3.3."):pkg_md.index("### 3.4.")]
     check(heads == ["3.10", "3.11", "3.12"] and "OFFICIAL_QUOTE:+1" in sec33 and "OFFICIAL_QUOTE:-1" in sec33
-          and "#неприемлемо" in md[md.index("### 3.12."):md.index("## 4.")] and "| 2026-10-16 | 1.2.3 |" in md,
-          "v1.2.3: разделы §3.10–§3.12, тег OFFICIAL_QUOTE в §3.3, #неприемлемо в §3.12, строка журнала")
-    fuel_row = next(line for line in md.splitlines() if line.startswith("| `fuel` |"))
-    sec310 = md[md.index("### 3.10."):md.index("### 3.11.")]
-    sec311 = md[md.index("### 3.11."):md.index("### 3.12.")]
+          and "#неприемлемо" in pkg_md[pkg_md.index("### 3.12."):pkg_md.index("## 4.")] and "| 2026-10-16 | 1.2.3 |" in pkg_md,
+          "кодбук пакета, v1.2.3: разделы §3.10–§3.12, тег OFFICIAL_QUOTE в §3.3, #неприемлемо в §3.12, строка журнала")
+    fuel_row = next(line for line in pkg_md.splitlines() if line.startswith("| `fuel` |"))
+    sec310 = pkg_md[pkg_md.index("### 3.10."):pkg_md.index("### 3.11.")]
+    sec311 = pkg_md[pkg_md.index("### 3.11."):pkg_md.index("### 3.12.")]
     no_line = next((line for line in sec33.splitlines() if line.startswith("- **тег не ставится**")), "")
     check("Изменение относительно v1.2" in sec33 and "депутаты" in no_line and "иностранные должностные лица" in no_line
           and "Национальный банк" in sec33 and "оптовые" in fuel_row and "аграриев" in fuel_row
-          and "цена на заправке" not in md and "один экономический пункт" in sec310 and "По желанию" in sec311,
-          "решения 2026-10-16: (e) расширено с записью изменения, список «кто говорит», fuel в объёме v1.1, "
-          "дайджест, пометка «тот же сюжет» по желанию")
+          and "цена на заправке" not in pkg_md and "один экономический пункт" in sec310 and "По желанию" in sec311,
+          "кодбук пакета, решения 2026-10-16: (e) расширено с записью изменения, список «кто говорит», fuel в объёме "
+          "v1.1, дайджест, пометка «тот же сюжет» по желанию")
     check("неполный контекст" not in low.lower() and "Любой внимательный разметчик" in sec6
           and "Другой разметчик мог бы разумно решить иначе" in sec6,
           "v1.2.3: §6 — определения уровней уверенности, «неполный контекст» убран из причин 1")
-    check(cp.tool_config("kappa")["codebook_version"] == "1.2.3", "версия кодбука — в конфигурации HTML")
+    # Конфигурация HTML берёт версию из кодбука, из которого собирается пакет: подставлен кодбук пакета.
+    with tempfile.TemporaryDirectory() as tmp:
+        pkg_path = Path(tmp) / "annotation_guidelines.md"
+        pkg_path.write_text(pkg_md, encoding="utf-8")
+        with mock.patch.object(cp, "GUIDELINES_MD", pkg_path):
+            pkg_cfg = cp.tool_config("kappa")["codebook_version"]
+    check(pkg_cfg == "1.2.3", f"версия кодбука пакета — в конфигурации HTML ({pkg_cfg!r})")
     page = cp.render_html("kappa", cp.package_items(pass2_like(2)))
     check("#ирония" in page and "уверенность 1 (§3.2)" not in page and "сомнения: сарказм" not in page,
           "краткий кодбук в HTML: тег #ирония, сарказм не ведёт к уверенности 1")
