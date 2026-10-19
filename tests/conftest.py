@@ -14,7 +14,7 @@ from _untracked_data import not_run_lines, summary_line, tally
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_DIR = PROJECT_ROOT / "scripts"
-GUARDED_ROOTS = ("logs", "tests", "scripts", "data")
+GUARDED_ROOTS = ("logs", "tests", "scripts", "data", "paper")
 SKIP_DIRS = {"__pycache__", ".pytest_cache"}
 
 
