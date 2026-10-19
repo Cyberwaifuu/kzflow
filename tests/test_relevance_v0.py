@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _SCRIPTS = str(PROJECT_ROOT / "scripts")
@@ -23,6 +24,7 @@ import pyarrow as pa  # noqa: E402
 import pyarrow.parquet as pq  # noqa: E402
 from loguru import logger  # noqa: E402
 
+import _pinned_labels as PL  # noqa: E402
 import _untracked_data as ud  # noqa: E402
 import relevance_v0 as rv  # noqa: E402
 
@@ -96,9 +98,18 @@ def recall_check_pool() -> dict[tuple[str, str], int]:
     return pool
 
 
+def labels_for_checks(**kwargs) -> pd.DataFrame:
+    """Метки для проверок 620 / 233 - закреплённые версии из git (tests/_pinned_labels.py), не рабочие файлы:"""
+    return PL.load_labels(**kwargs)
+
+
 def r1_loader() -> pd.DataFrame:
     print("\n[R1] Загрузчик: приведение к LABEL_ARROW_TYPES до склейки, 620 / 233")
-    labels = rv.load_labels()
+    with PL.tampered_live_gold() as fake, mock.patch.dict(rv.LABEL_FILES, {"gold": fake}):
+        err = raises(labels_for_checks)
+    check(err is None, "метки проверок не зависят от рабочих файлов: при изменённом рабочем золоте "
+                       f"(1 on-topic → off_topic) по-прежнему 620 / 233 ({err})")
+    labels = labels_for_checks()
     check(len(labels) == 620, f"строк {len(labels)} = 620")
     check(int(labels["on_topic"].sum()) == 233, f"on-topic {int(labels['on_topic'].sum())} = 233")
     by_src = labels.groupby("label_source")["on_topic"].agg(["size", "sum"]).to_dict("index")
@@ -106,7 +117,8 @@ def r1_loader() -> pd.DataFrame:
           f"по источнику: {by_src}")
 
     d = case_dir("r1")
-    gold = pq.read_table(rv.GOLD_PATH)
+    with PL.pinned_label_files() as files:
+        gold = pq.read_table(files["gold"])
     # string вместо large_string - приводится без потерь.
     small = gold.set_column(gold.schema.get_field_index("label_topic"), "label_topic",
                             gold.column("label_topic").cast(pa.string()))
@@ -123,7 +135,7 @@ def r1_loader() -> pd.DataFrame:
     pq.write_table(gold.drop_columns(["label_confidence"]), d / "no_conf.parquet")
     check(raises(rv.read_labelled, d / "no_conf.parquet") is not None,
           "нет label_confidence → ошибка")
-    check(raises(rv.load_labels, expected_rows=621) is not None,
+    check(raises(labels_for_checks, expected_rows=621) is not None,
           "отрицательный контроль: ожидали 621 строку → ошибка")
     check(raises(rv.load_labels, expected_on=232) is not None,
           "отрицательный контроль: ожидали 232 on-topic → ошибка")
@@ -396,7 +408,7 @@ def d1_degenerate(has_v5: bool) -> None:
     check(rv.expand_parallel(df.iloc[0:0]).empty, "expand_parallel на пустом кадре → пусто")
     check(raises(rv.read_labelled, OUT_DIR / "missing.parquet") is not None,
           "read_labelled: файла нет → ошибка")
-    labels = rv.load_labels()
+    labels = labels_for_checks()
     if has_v5:
         empty = rv.join_v5(labels.iloc[0:0])
         check(empty.empty and "lang_v5" in empty.columns, "join_v5 на пустой разметке → пустой кадр с колонками v5")

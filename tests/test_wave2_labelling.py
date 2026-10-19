@@ -1,12 +1,16 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import io
 import json
 import re
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _SCRIPTS = str(PROJECT_ROOT / "scripts")
@@ -29,6 +33,17 @@ RECORDED = {"criteria": {"T1_list": 81, "T2_rereview": 2, "a_heat_tariffs": 21, 
             "layer": {"mass": 10, "blogger": 10},
             "topic": {"off_topic": 10, "other": 5, "pensions": 2, "inflation": 1, "currency": 1, "wages": 1},
             "sentiment": {"0": 18, "-1": 2}, "language": {"ru": 11, "kz": 7, "mixed": 2}}
+# Входы правила, закреплённые 2026-10-20 (переписаны вручную): шесть списков data/annotation/recheck/ на коммите
+# запечатывания дрейфа 6f37eab и золото на 8edec17 - SHA-256 байтов blob.
+RULE_COMMIT = "6f37eab"
+RULE_LISTS = {"adhoc_fixes.csv": "8418a24eb2f23ded27f152bbe6b4cf5942abfe021e68774c1aa21baa891d4a4d",
+              "adhoc_gold_topics.csv": "e2404f962f98e3315fdb1b84771edd5e78f9f68c91f56722bd7159f646567af0",
+              "adhoc_kapitalkz.csv": "d1e00f51fb6e57bf2a1ffadb72c4e88a25f3ff5e0c80b004945b7afb68dcc800",
+              "adhoc_kapitalkz_fix.csv": "3162a6c066c7a9458c9e2133d015f3453cdaf87433a3745d7e40c8bacb74cde5",
+              "recheck_v1.1_gold.csv": "10d7abeef949b45783bca92f9ce8f5f752ea5fe216b2300fc9f4b0b483f8ecd9",
+              "recheck_v1.1_recall.csv": "60abe2bb046a06f9f72e4b3637e6444f90e4d63111cf284ac9b9e27650f8a126"}
+GOLD_COMMIT = "8edec17"
+GOLD_SHA = "c25bb1e55655fb61db3a9fa6e3f0f9e11a8ff76c8000dd19c53b8ca21d01ae86"
 
 
 def check(condition: bool, label: str) -> None:
@@ -200,6 +215,100 @@ def l6_freeze() -> None:
         check(not wl.verify_frozen(tmp / "nothing", tmp / "no.json"), "нет записи заморозки → проверка не проходит")
 
 
+def git_blob(commit: str, path: str) -> bytes:
+    return subprocess.run(["git", "-C", str(PROJECT_ROOT), "cat-file", "blob", f"{commit}:{path}"],
+                          capture_output=True, check=True).stdout
+
+
+def rule_dir(tmp: Path) -> Path:
+    """Шесть списков правила байт в байт (blob 6f37eab) во временном каталоге."""
+    d = tmp / "recheck"
+    d.mkdir()
+    for name, sha in RULE_LISTS.items():
+        raw = git_blob(RULE_COMMIT, f"data/annotation/recheck/{name}")
+        if hashlib.sha256(raw).hexdigest() != sha:
+            raise AssertionError(f"blob {name} на {RULE_COMMIT}: SHA-256 ≠ литералу теста")
+        (d / name).write_bytes(raw)
+    return d
+
+
+def p1_pinned() -> None:
+    raw_gold = git_blob(GOLD_COMMIT, "data/annotation/sample_for_labeling.parquet")
+    check(hashlib.sha256(raw_gold).hexdigest() == GOLD_SHA, "золото из git на 8edec17: SHA-256 = c25bb1e5…")
+    full = pd.read_parquet(io.BytesIO(raw_gold))
+    gold = full[["doc_id", "doc_id_v3", "actor_type", "language", "text", "date", "word_count", "label_topic",
+                 "label_sentiment"]]
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        d = rule_dir(tmp)
+
+        def t1() -> int:
+            return int(wl.drift_touched(gold, wl.listed_gold_ids(d))["T1_list"].sum())
+        base = t1()
+        extra = sorted(set(gold["doc_id"]) - wl.listed_gold_ids(d))[:40]
+        pd.DataFrame({"doc_id": extra, "priority": "1", "rules": "x"}).to_csv(d / "zz_new_queue.csv", index=False)
+        with_extra = t1()
+        check(base == 81 and with_extra == 81, f"(a) лишний CSV в recheck/ не меняет T1_list ({base} → {with_extra}; записано 81)")
+        (d / "zz_new_queue.csv").unlink()
+
+        lst = d / "recheck_v1.1_gold.csv"
+        orig = lst.read_bytes()
+        changed = bytearray(orig)
+        i = changed.index(b"-") - 1                                       # символ uuid перед первым дефисом
+        changed[i] = ord("0") if changed[i] != ord("0") else ord("1")     # CSV остаётся разборчивым
+        lst.write_bytes(bytes(changed))
+        check(raises(lambda: wl.listed_gold_ids(d)), "(b) изменён один байт в одном из шести списков → отказ")
+        lst.unlink()
+        check(raises(lambda: wl.listed_gold_ids(d)), "(b) нет одного из шести списков → отказ")
+        lst.write_bytes(orig)
+
+        # (c) изменённая копия живого золота: все тональности -1, 20 on-topic -> off_topic; схема та же.
+        import pyarrow as pa
+        import pyarrow.parquet as pq
+        table = pq.read_table(io.BytesIO(raw_gold))
+        on = full["label_topic"].map(lambda v: "off_topic" not in json.loads(v))
+        mod = full.copy()
+        mod["label_sentiment"] = -1
+        mod.loc[sorted(full.index[on], key=lambda i: full.at[i, "doc_id"])[:20], "label_topic"] = '["off_topic"]'
+        tampered = tmp / "sample_for_labeling.parquet"
+        pq.write_table(pa.Table.from_pandas(mod, schema=table.schema, preserve_index=False), tampered)
+
+        def summaries() -> tuple[dict, dict]:
+            g = wl.load_gold()
+            f = wl.drift_touched(g, wl.listed_gold_ids())
+            s = wl.drift_summary(g, f, wl.select_drift(g, f))
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                wl.main(["drift-summary"])
+            return s, json.loads(buf.getvalue())
+        before = summaries()
+        try:
+            with mock.patch.object(wl, "GOLD_PATH", tampered):
+                after = summaries()
+        except Exception as exc:  # noqa: BLE001 - сбой на подменённом золоте тоже значит «читает живой файл»
+            print(f"    на подменённом золоте: {type(exc).__name__}: {exc}")
+            after = (None, None)
+        check(after[0] == before[0], "(c) изменённая копия живого золота не меняет сводку правила и отбора (R1)")
+        check(after[1] == before[1], "(c) изменённая копия живого золота не меняет drift-summary")
+
+    for attr, value, what in (("GOLD_SHA256", "0" * 64, "другой ожидаемый хеш золота"),
+                              ("GOLD_COMMIT", "0000000", "нет коммита золота"),
+                              ("DRIFT_RULE_COMMIT", "0000000", "нет коммита списков")):
+        fn = wl.load_gold if attr.startswith("GOLD") else wl.listed_gold_ids
+        try:
+            with mock.patch.object(wl, attr, value):
+                refused = raises(fn)
+        except AttributeError:
+            refused = False
+        check(refused, f"закреплённую версию получить нельзя ({what}) → отказ")
+    import wave2_kappa as wk
+    check(getattr(wl, "DRIFT_RULE_LISTS", None) == RULE_LISTS and getattr(wl, "DRIFT_RULE_COMMIT", None) == RULE_COMMIT,
+          "списки правила в модуле: шесть имён и SHA-256 = литералам теста, коммит 6f37eab")
+    check(getattr(wl, "GOLD_COMMIT", None) == wk.GOLD_COMMIT == GOLD_COMMIT
+          and getattr(wl, "GOLD_SHA256", None) == wk.RECORDED["gold"] == GOLD_SHA,
+          "золото в модуле = wave2_kappa = литералу: 8edec17, c25bb1e5…")
+
+
 def r1_real() -> None:
     gold = wl.load_gold()
     flags = wl.drift_touched(gold, wl.listed_gold_ids())
@@ -261,6 +370,7 @@ def main() -> None:
     for title, fn in (("L1 правило «затронут»", l1_rule), ("L2 отбор", l2_select), ("L3 сборка файла", l3_build),
                       ("L4 запечатывание дрейфа", l4_seal), ("L5 второй проход каппы", l5_pass2),
                       ("L6 заморозка меток", l6_freeze),
+                      ("P1 закреплённые входы правила", p1_pinned),
                       ("R1 реальный золотой набор", r1_real), ("D1 вырожденный ввод", d1_degenerate),
                       ("N1 отрицательный контроль", n1_negative)):
         print(f"\n[{title}]")

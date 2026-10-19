@@ -9,9 +9,12 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
+import io
 import json
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -27,8 +30,22 @@ import config as cfg
 import relevance_v0 as rv
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-GOLD_PATH: Path = H.SAMPLE_PARQUET
+GOLD_PATH: Path = H.SAMPLE_PARQUET          # рабочий файл; правило дрейфа его не читает (load_gold)
 RECHECK_DIR: Path = H.ANNOTATION_DIR / "recheck"
+DRIFT_RULE_COMMIT = "6f37eab"
+DRIFT_RULE_LISTS: dict[str, str] = {
+    "adhoc_fixes.csv": "8418a24eb2f23ded27f152bbe6b4cf5942abfe021e68774c1aa21baa891d4a4d",
+    "adhoc_gold_topics.csv": "e2404f962f98e3315fdb1b84771edd5e78f9f68c91f56722bd7159f646567af0",
+    "adhoc_kapitalkz.csv": "d1e00f51fb6e57bf2a1ffadb72c4e88a25f3ff5e0c80b004945b7afb68dcc800",
+    "adhoc_kapitalkz_fix.csv": "3162a6c066c7a9458c9e2133d015f3453cdaf87433a3745d7e40c8bacb74cde5",
+    "recheck_v1.1_gold.csv": "10d7abeef949b45783bca92f9ce8f5f752ea5fe216b2300fc9f4b0b483f8ecd9",
+    "recheck_v1.1_recall.csv": "60abe2bb046a06f9f72e4b3637e6444f90e4d63111cf284ac9b9e27650f8a126",
+}
+GOLD_COMMIT = "8edec17"                      # = wave2_kappa.GOLD_COMMIT
+GOLD_GIT_PATH = "data/annotation/sample_for_labeling.parquet"
+GOLD_SHA256 = "c25bb1e55655fb61db3a9fa6e3f0f9e11a8ff76c8000dd19c53b8ca21d01ae86"   # = wave2_kappa.RECORDED["gold"]
+GOLD_COLUMNS = ["doc_id", "doc_id_v3", "actor_type", "language", "text", "date", "word_count", "label_topic",
+                "label_sentiment"]
 V5_PATH: Path = PROJECT_ROOT / "data" / "filtered" / "all_documents_v5.parquet"
 LABELLING_DIR: Path = bws.WAVE2_DIR / "labelling"
 LABELLING_NAME = "wave2_for_labeling.parquet"
@@ -69,11 +86,42 @@ TOUCHED_COLUMNS: tuple[str, ...] = ("T1_list", "T2_rereview", "a_heat_tariffs", 
                                     "c_grid_generation", "d_fuel_production", "e_gov_official_speech")
 
 
-def listed_gold_ids(recheck_dir: Path = RECHECK_DIR) -> set[str]:
-    """doc_id из всех списков data/annotation/recheck/*.csv. / Тізімдердегі doc_id."""
+class PinnedInputError(RuntimeError):
+    """Закреплённый вход правила недоступен или его SHA-256 не совпадает. / Бекітілген кіріс жоқ немесе басқа."""
+
+
+def _git_blob(commit: str, path: str) -> bytes:
+    proc = subprocess.run(["git", "-C", str(PROJECT_ROOT), "cat-file", "blob", f"{commit}:{path}"], capture_output=True)
+    if proc.returncode != 0:
+        raise PinnedInputError(f"git не отдал {commit}:{path}")
+    return proc.stdout
+
+
+def rule_list_bytes(source: Path | None = None) -> dict[str, bytes]:
+    """
+    Шесть списков правила (DRIFT_RULE_LISTS): из git на DRIFT_RULE_COMMIT или, если задан source, из этого
+    каталога (тесты). SHA-256 каждого = закреплённому; нет файла или другой хеш - PinnedInputError. Другие
+    """
+    out: dict[str, bytes] = {}
+    for name, sha in DRIFT_RULE_LISTS.items():
+        if source is None:
+            raw = _git_blob(DRIFT_RULE_COMMIT, f"data/annotation/recheck/{name}")
+        else:
+            path = Path(source) / name
+            if not path.is_file():
+                raise PinnedInputError(f"нет списка правила {name}")
+            raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != sha:
+            raise PinnedInputError(f"список правила {name}: SHA-256 ≠ закреплённому")
+        out[name] = raw
+    return out
+
+
+def listed_gold_ids(source: Path | None = None) -> set[str]:
+    """doc_id шести закреплённых списков правила (rule_list_bytes). / Бекітілген тізімдердегі doc_id."""
     ids: set[str] = set()
-    for path in sorted(recheck_dir.glob("*.csv")):
-        frame = pd.read_csv(path, dtype=str)
+    for raw in rule_list_bytes(source).values():
+        frame = pd.read_csv(io.BytesIO(raw), dtype=str)
         if "doc_id" in frame.columns:
             ids |= set(frame["doc_id"].dropna())
     return ids
@@ -266,8 +314,14 @@ def kappa_pass2(labelling: pd.DataFrame, items: pd.DataFrame, kappa_ids: list[st
 
 # Команды / Командалар
 def load_gold() -> pd.DataFrame:
-    return pd.read_parquet(GOLD_PATH, columns=["doc_id", "doc_id_v3", "actor_type", "language", "text", "date",
-                                               "word_count", "label_topic", "label_sentiment"])
+    """
+    Золото правила дрейфа - blob GOLD_COMMIT (SHA-256 = GOLD_SHA256), не рабочий GOLD_PATH: перепроверка v1.3
+    меняет рабочий файл, а дрейф считается против c25bb1e5... (решение записано). Нет версии или другой хеш -
+    """
+    raw = _git_blob(GOLD_COMMIT, GOLD_GIT_PATH)
+    if hashlib.sha256(raw).hexdigest() != GOLD_SHA256:
+        raise PinnedInputError("золото: SHA-256 blob ≠ закреплённому")
+    return pd.read_parquet(io.BytesIO(raw), columns=GOLD_COLUMNS)
 
 
 def run_build(date_mode: str, out_dir: Path, smoke: bool) -> int:

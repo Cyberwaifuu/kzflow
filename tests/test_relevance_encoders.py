@@ -19,6 +19,7 @@ if _TESTS not in sys.path:
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
+import _pinned_labels as PL  # noqa: E402
 import _untracked_data as ud  # noqa: E402
 import relevance_v0 as rv  # noqa: E402
 
@@ -314,6 +315,19 @@ def d1_degenerate(names: list[str]) -> None:
     check(renc.chunk_ids([0, 2], 0, 256) == [[0, 2]], "chunk_ids: только спецтокены → один кусок")
 
 
+def labels_for_checks(**kwargs) -> pd.DataFrame:
+    """Метки для проверок (тексты 620 документов) - закреплённые версии из git (tests/_pinned_labels.py), не рабочие
+    файлы: перепроверка v1.3 меняет рабочее золото (2026-10-20)."""
+    return PL.load_labels(**kwargs)
+
+
+def p0_pinned_labels() -> None:
+    with PL.tampered_live_gold() as fake, mock.patch.dict(rv.LABEL_FILES, {"gold": fake}):
+        err = raises(labels_for_checks)
+    check(err is None, "метки проверок не зависят от рабочих файлов: при изменённом рабочем золоте "
+                       f"(1 on-topic → off_topic) по-прежнему 620 / 233 ({err})")
+
+
 def main(out_dir: Path | None = None) -> None:
     """Все случаи; провал - AssertionError. / Барлық жағдай; сәтсіздік - AssertionError."""
     global OUT_DIR
@@ -327,6 +341,8 @@ def main(out_dir: Path | None = None) -> None:
         print("M3: длина входа, варианты длинных текстов, пулинг, память, кэш")
         print(f"Артефакты: {OUT_DIR}")
         print("=" * 78)
+        print("\n[P0] метки проверок — закреплённые версии из git")
+        p0_pinned_labels()
         try:
             _renc()
         except ImportError as exc:
@@ -335,7 +351,7 @@ def main(out_dir: Path | None = None) -> None:
             print("\n[HF] модели и токенизаторы не из git")
             names = [n for n in ("labse", "e5-base", "e5-small")
                      if ud.requires(TOKENIZER_DATA[n], OWNER, f"E1 E2 D1 ({n})", check)]
-            texts = rv.load_labels()["text"].tolist()
+            texts = labels_for_checks()["text"].tolist()
             e1_max_length(names)
             e2_variants(names, texts)
             e3_pool()
