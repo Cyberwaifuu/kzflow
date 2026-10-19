@@ -1123,3 +1123,47 @@ The `expected` column of the 14 documents and of W2-0604 is filled by these rule
 
 - **Expected labelling time ~ 1 h** (range 0.5-1.4 h). It comes from the frozen event log (first shown -> first save of these 236 items): median 14.7 s, IQR 8.0-21.2 s, sum of the actual first-labelling times 1.39 h.
 - The sweep joins the one recheck queue after v1.3 is written. No queue is opened before that.
+
+## v1.3 recheck queues (2026-10-19)
+
+Codebook v1.3 is committed (`50e9b59`). No label was changed. The queues are order files for the UI (`doc_id`, `priority`, `rules`).
+
+**Wave 2: one queue.** `data/annotation/wave2/recheck/wave2_v1.3_recheck_queue.csv`, 342 documents, SHA-256 `960524e442797344...`.
+
+| source | documents | priority |
+|---|---:|---|
+| affected list (v1.3 decisions) | 55 | 1 |
+| earlier 29-item queue | 29 | 2 |
+| §3.8: the 109 deferred documents (`off_topic`, an economic term, a foreign country or the world named) that carry a Kazakhstan marker | 40 | 3 |
+| sweep | 236 | 4 |
+| total -> deduplicated | 360 -> 342 | |
+
+- None of the 29 had been saved: there is no progress file, and after the freeze the event log has one «shown» and no «save».
+- A document in several sources keeps its highest priority; the rules cell joins all its sources. Overlaps: affected + 29: 7; affected + sweep: 2; 29 + sweep: 2; §3.8 + sweep: 7.
+- Kazakhstan markers (Python `re`):
+  - Казахстан, Қазақстан, тенге, теңге, Нацбанк, Ұлттық банк — case-insensitive;
+  - РК, ҚР — whole words, case-sensitive.
+  - Among the 40: казахстан 19, қазақстан 18, тенге 5, теңге 4, РК 2, ҚР 1 (a document can carry several).
+- Order: by priority; the sweep B4 before B3.
+- The rules cell of the 29 kappa documents says that the snapshot does not change and that they are corrected only by v1.3 rules, not toward the second annotator.
+- Expected time ~ 1.7 h: median 17.6 s x 342. The actual first-labelling times of these documents sum to 3.0 h. Source: the frozen event log, first shown -> first save.
+- The official-evaluation queue (72) stays separate.
+- Check: the real UI (Streamlit AppTest) opened the queue in blind list mode on a temporary copy: 342 documents in order, no error. A copy with a duplicated doc_id was refused.
+
+**Gold: one queue.** `data/annotation/recheck/gold_v1.3_recheck_queue.csv`, 108 documents, SHA-256 `81e20d1685451525...`. The gold file is unchanged: SHA-256 `c25bb1e5...` before and after. Drift stays computed against it.
+
+| source | documents | priority |
+|---|---:|---|
+| official candidates: sentiment = the author's own evaluation, plus the official-evaluation field | 41 | a |
+| documents the v1.3 decisions likely change | 12 | 1 |
+| documents to check under v1.3 | 53, of them 15 among the 41 | 2 |
+| §3.8 marker rule, as for wave 2 | 18, of them 1 in priority 2 | 3 |
+| deduplicated | 108 | |
+
+- Method: the wave-2 filters (#15, #6, #18, §3.8 and tree step 1), plus filters for the other v1.3 decisions; then every hit was read.
+  - The other filters: the closed +1 list, #20, #21, step-4 exceptions, fees and service prices, «наши налоги», wishes, digests, diplomacy, politics.
+  - #32 does not apply: gold has no code-switching label.
+- Hits read: utilities 14; transport 12; jobs 16; +1 without closed-list markers 15; 0 with closed-list markers 6; approval 3; two opposite evaluations 9; `off_topic` with an economic term and no foreign naming 78; exceptions 16; fees and service prices 2; «наши налоги» 4; wishes 1; digests 4; diplomacy 14; politics 11.
+- For documents outside the 41, the official-evaluation field is answered «нет».
+- Expected time ~ 1 h: the gold labelling pace (median gap 33 s) x 108.
+- Check: the real UI opened the queue with `--official-field` on a temporary copy: 108 documents in order, no error.
