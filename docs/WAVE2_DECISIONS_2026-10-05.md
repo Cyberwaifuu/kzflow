@@ -1203,3 +1203,25 @@ Recorded before any count below. Labels are read only; none was changed. The cou
   - wave 2 and gold together give **at most 100** candidates -> all are appended as topic-only checks (those already in a queue are skipped);
   - **more than 100** -> a simple random sample of 50 is checked, and the share whose topic changes is reported with a Wilson 95 % CI as the topic-precision limitation.
 - Sampling, fixed now: the candidates are listed wave 2 first, then gold, each sorted by `doc_id`. The sample is `numpy.random.default_rng(7319).choice(N, 50, replace=False)`, in sorted order. Seed **7319**.
+
+**Results (2026-10-19; the rules above are committed in `2923c51`, before these counts).**
+- 2a, fee rule:
+  - wave 2: 11 documents labelled `taxes`, 1 marker hit — W2-0631 («утиль»). It names an authority-set fee and was not in the queue -> appended. It is a kappa document; its rules cell carries the kappa note.
+  - gold: 24 documents labelled `taxes`, 0 hits.
+- 2b, named-good prices:
+  - W2-1449 was in no queue -> appended.
+  - The gold document on medicine-price deregulation (labelled `other` on 2026-06-07) was already in the gold queue: priority 1, rule «§4 inflation v1.3: цены на лекарства (названный товар без своей темы) -> inflation». It was not added again.
+- The wave-2 queue now has 344 documents. The two new rows are at the end, priority 5. SHA-256 `2e64c3a5d6970bec...` (was `960524e4...`). The gold queue is unchanged (`81e20d16...`).
+- A UI session that is already running keeps the list it loaded. The two rows appear after the page is reloaded; progress is kept in the progress file.
+- Check: the real UI opened the new queue in blind list mode on copies of the frozen snapshot: 344 documents in order, no error. The live labelling file was not read.
+- 3, topic completeness (count only; nothing appended):
+
+  | | on-topic | T (taxes / wages / currency) | P (price) | T ∩ P | candidates | already in the queue |
+  |---|---:|---:|---:|---:|---:|---:|
+  | wave 2 | 423 | 19 (9 / 4 / 6) | 9 | 1 | 27 | 6 |
+  | gold | 214 | 8 (6 / 1 / 1) | 11 | 0 | 19 | 3 |
+  | **together** | | | | | **46** | 9 |
+
+  - 46 <= 100, so under the rule all candidates are appended as topic-only checks: 37 new documents (21 wave 2, 16 gold). No sampling; seed 7319 is not used.
+  - Not appended yet, at the author's instruction.
+- Boundary checks of the markers: «доклад» does not match `оклад`; «центр» and «бағам» do not match the price markers; «фондсы» does not match `НДС`.
