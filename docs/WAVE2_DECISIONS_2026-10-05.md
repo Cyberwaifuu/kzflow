@@ -1225,3 +1225,16 @@ Recorded before any count below. Labels are read only; none was changed. The cou
   - 46 <= 100, so under the rule all candidates are appended as topic-only checks: 37 new documents (21 wave 2, 16 gold). No sampling; seed 7319 is not used.
   - Not appended yet, at the author's instruction.
 - Boundary checks of the markers: «доклад» does not match `оклад`; «центр» and «бағам» do not match the price markers; «фондсы» does not match `НДС`.
+
+**Topic completeness appended (yes, 2026-10-19).** The rule cell is «topic-only check (topic completeness)», followed by the markers that triggered (taxes, wages, currency, price).
+
+| | appended (priority) | new markers: taxes / wages / currency / price | already queued: rule added to their cell | queue rows | SHA-256 |
+|---|---|---|---|---:|---|
+| wave 2 | 21 (6); 1 kappa document, with the kappa note | 9 / 3 / 2 / 7 | 6: W2-0255, W2-1023, W2-1178, W2-1183, W2-1262, W2-1348 | 344 -> 365 | `3f5b1d17fb90a266...` |
+| gold | 16 (4); field «нет» | 4 / 1 / 1 / 10 | 3: the medicine-price document and 2 of the 41 | 108 -> 124 | `7e151c3e27e30943…` |
+
+- Of the 9 already-queued documents, one had been saved in this pass before the rule was added: **W2-0255** (saved 2026-10-19 19:53:36). It is to be reopened for the topic.
+- The progress files were read only, not changed. The gold queue had no progress file yet.
+- Checks:
+  - the queues keep their order; only the 9 rule cells changed (by appending the rule), and the new rows come at the end; no duplicates;
+  - the real UI opened both queues on copies (the wave-2 frozen snapshot, blind list mode; the gold blob, `--official-field`): 365 and 124 documents, no error.
