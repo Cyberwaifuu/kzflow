@@ -984,3 +984,55 @@ Topic coding of fraud stories is asymmetric. Texts that frame a story as fraud, 
 
 - Per marker in wave 2: кооператив 4, пирамид- 7, вкладчик 2, пайщик 1. A document can carry more than one marker.
 - The markers are Russian only, and a marker is not a fraud story (for example «пирамида» outside finance). So these counts locate candidates; they do not measure the asymmetry.
+
+## Codebook v1.3: the decisions (2026-10-19)
+
+Recorded before v1.3 is drafted; the disagreement review may add rules. The reconciliation they rest on is `docs/CODEBOOK_RECONCILIATION_v1.3_2026-10-19.md` (`c5653f6`).
+
+**Rules.**
+- **Foreign economy (§3.8).** `off_topic` only if the text is explicitly about another country or the global economy without Kazakhstan. If no country is named, Kazakhstan is assumed.
+- **#12 digests:** §3.10 stays unchanged (one economic item in one line -> `off_topic`).
+- **#15 utilities.** Complaints or requests about a utility service, including water quality -> `tariffs`. Water-supply construction without tariffs -> `other`. W2-0350 -> `tariffs`.
+- **#18 jobs: agreement 4 (§3.6) is refined in line with R1, «figures alone are not evaluation».**
+  - Jobs count as a named benefit (+1) only when the text links them to people or the region with words of benefit: «will give jobs to residents», «will provide employment», «жұмыспен қамтиды».
+  - A bare count of jobs created among project parameters («134 jobs were created», «134 жұмыс орны ашылды») -> 0.
+  - W2-0332 is decided by this test.
+- **#20:** symmetric, as in v1.2.3 (objection -> -1, defence or approval of a measure -> +1).
+- **#21:** two explicit opposite evaluations -> confidence **2**, sign by the stronger.
+- **#32 hybrids.**
+  - A Russian stem with a Kazakh affix -> yes (as «качествасы» in §5.2).
+  - A Kazakh stem with an international suffix -> no («жемқоризм», as in the glossary).
+  - A word in quotation marks -> no.
+  - W2-0098 stays «no»; W2-0753 stays «yes».
+- **#6 transport:** money named (refunds, ticket prices) -> `other`. W2-0402 -> `other`.
+- **#27:** OFFICIAL_QUOTE is removed from §3.3. §3.3 states the option-(a) definition instead: sentiment is the author's own evaluation, and officials' evaluations are recorded only in the separate sensitivity field.
+- **The 16 missing or partial conventions** go into v1.3 as proposed in the reconciliation; the author reviews the diff.
+
+**A one-page relevance decision tree at the start of v1.3.**
+1. Is there an economic object in the visible text? Economic objects are money, prices, wages, taxes, pensions, business and markets, utility services including outages, the budget and state funds.
+2. Is the text not only about another country? If no country is named - yes.
+3. Is the object the subject of the text, or of a digest item? A stock phrase does not count («discussed trade and economic cooperation», the name of a body).
+4. Is it none of the exceptions: fraud between private persons, a transport event without money, the appointment of an official?
+
+All «yes» -> on-topic, with the topic by §4. Any «no» -> `off_topic`. When drafting, the tree is checked against every codebook rule and against the 17 relevance disagreements of the kappa review.
+
+The documents these decisions change are added to `data/annotation/wave2/recheck/v1.3_affected_list.csv`. No recheck queue is opened until v1.3 is recorded.
+
+**How the list was extended (2026-10-19; read-only).**
+- Method: one pass over the wave-2 working labels with fixed markers (Python `re`), then reading of every hit. No label was changed.
+- The list now has 53 documents: the 19 of the reconciliation and 34 new. A new column `expected` gives the outcome under these decisions: decided, likely, or «check» where reading alone does not settle it. 5 of the 53 are kappa documents (column `kappa_document`).
+
+| decision | filter | hits read | added |
+|---|---|---:|---:|
+| #15 utilities | water, utility and outage terms | 40 | 9 (5 change, 3 check, W2-0604 tree conflict) |
+| #6 transport | transport and money terms, labelled `off_topic` | 16 | 3 (2 change, 1 check) |
+| #18 jobs | jobs terms, labelled on-topic | 20 | 4 (all check: 2 possibly +1 -> 0, 2 possibly 0 -> +1) |
+| #32 hybrids | comments with code-switching yes and quotation marks; a Kazakh stem with an international suffix | 0; 2 | 0. The one yes hit, «өзгеристер», is a misspelling, not a hybrid |
+| §3.8 foreign economy | `off_topic`, an economic term, no country or world named | 126 | 4 |
+| decision tree, step 1 | the same 126 | 126 | 14 |
+
+- **Found for the tree check.** Applied literally, step 1 («money ... the budget and state funds») turns 14 of the author's `off_topic` labels on-topic.
+  - Their kinds: fines; alimony; state education grants and a stipend; service fees; social projects of national companies; a small local business; private salaries; a question about a money total.
+  - Either these labels were errors under v1.2.3, or the tree needs exceptions for them. To be settled when the tree is checked against the codebook while v1.3 is drafted.
+- **A conflict to settle in drafting.** Tree step 1 counts «utility services including outages» as economic, while §4 (v1.2.3) sends outages in an emergency chronicle to `off_topic` (W2-0604).
+- **Not covered.** The 109 `off_topic` documents with an economic term and a named foreign country were not read, and gold was not scanned.
