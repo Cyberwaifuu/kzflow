@@ -1260,3 +1260,48 @@ venv\Scripts\python tests\_chain_mc.py
 ```
 
 It writes `logs/estimation_mc/chain.json`.
+
+**Addendum: feedback stress F = 0.60** (2026-10-19; recorded before the full run. The existing expectations and rule above are unchanged.)
+- **Decision.** F = 0.30 stays. F = 0.60 is added for the feedback cells only, as a stress test:
+  - Part A: N1f6, N2f6 and Pf6 (as N1f, N2f and Pf, with F = 0.60) x 4 shapes, calibrated, with the bootstrap: +12 cells;
+  - Part B: N1f6 and N2f6 x 4 shapes, v0 pattern: +8 cells;
+  - the grid now has **76 cells** (A 44, B 32).
+- **Stationarity, checked before the run.** The largest eigenvalue modulus of the companion matrix of the linear part of the DGP (without clipping and the constant; 21 x 21; E18):
+
+  | cells | largest modulus |
+  |---|---:|
+  | F = 0 | 0.600 (S_gov's own AR 0.6) |
+  | F = 0.30 | 0.742 |
+  | F = 0.60 | 0.804 |
+
+  - All 76 cells are inside the unit circle.
+  - The matrix was checked against the process recursion (a noise-free impulse, 32 steps) and against hand-written positions.
+  - An explosive control (F = 0.9 and path 2 = 1.5 at lag 1) gives 1.322.
+- **Rule.** The F = 0.60 cells are a stress test.
+  - They do not enter R1 or R2, so the confirmatory rule stays as pre-set on the F = 0.30 and no-feedback cells.
+  - `chain_rule` reports them separately: the largest stress size and every stress rate above 0.075 (chain in N1f6 and N2f6, P1 in N1f6, P2 in N2f6).
+  - If any exceeds 0.075, it is reported as a limitation of the chain test under strong feedback. The test is not changed.
+  - R5 is read in N1f6 as well.
+- **Code** (tests first; the new E18 checks failed on the previous code with an unknown configuration).
+  - E18 gains 4 checks, 27 in total: the stress rule; the companion matrix against hand-written positions; the companion matrix against the process recursion; all 76 cells stationary, plus the explosive control.
+  - 4 more in-memory mutations, all caught: the stress cells counted in R1; the feedback in the wrong cell; no own S_blog lag; Part B without N1f6.
+- **Noise-free reference** (E18 processes, U shapes, R = 300; not the grid):
+  - P1 with the S_mass controls: 0.043 at F = 0.30, 0.047 at F = 0.60;
+  - P1 without them: 0.053 at F = 0.30, **0.080** at F = 0.60.
+- **Expectations, set before the run** (deconvolution series):
+
+  | quantity | expected |
+  |---|---|
+  | P1 size in N1f6, with the S_mass controls | 0.05-0.10 |
+  | P1 size in N1f6, without the S_mass controls (R5 diagnostic) | 0.06-0.18 |
+  | P2 size in N2f6 | 0.04-0.08 |
+  | chain size in N1f6 (~ P1 size x P2 power) | <= 0.05 |
+  | chain size in N2f6 (~ P1 power x P2 size) | 0.03-0.07 |
+  | P1, P2 and chain power in Pf6 | as in Pf, ± 0.05 |
+  | product in Pf6: median; CBB coverage | 0.03-0.07; 0.80-0.95 |
+
+- **Smoke run** (5 replications per cell, uncommitted code, 2026-10-19):
+  - rate: Part A 0.180 s per replication, Part B 0.124 s; 62 s in total;
+  - sanity counts: 76 cells, 152 series cells, 267 rows in every regression, no non-finite series.
+  - **Projected full run: 3.30 h** (44,000 x 0.180 s + 32,000 x 0.124 s).
+- **Full run (2026-10-19).** From a clean git worktree at the committed HEAD, with the v5 parquet hard-linked. The parallel session's uncommitted files then do not make the run unclean. It starts only after the author's "yes".

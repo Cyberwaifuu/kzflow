@@ -853,3 +853,25 @@ The second annotator's export arrived in `data/annotation/wave2/coder2_returns/`
 | size | 44,224 bytes |
 
 - The frozen snapshot (step 1) was taken 2026-10-18T01:27:49Z, before the export arrived, as the kappa pre-registration requires.
+
+**Preflight before the import (2026-10-19).** `venv\Scripts\python scripts\wave2_kappa.py preflight` checks the recorded hashes in order and stops on the first failure. `RECORDED` in the code equals the hashes in this document and in `wave2_preregistration.json`.
+
+| # | check | recorded |
+|---|---|---|
+| 1 | the K2 map | `d8f75f7b...` (step 4) |
+| 2 | the final kappa list: commitment of the sealed nonce and the map's documents | `f93e211d...` (step 4) |
+| 3 | the items block hash in the manifest | `26858805...` (step 4) |
+| 4 | the package page file | `bd9e98c6...` (step 4) |
+| 5 | the page's items block | `26858805...` |
+| 6 | the frozen copies against their record | (record) |
+| 7 | the record against step 1 | `37ddfe65...`, `5d018a05...` |
+| 8 | the sealed drift list | `c89b3f2f...` (pre-registration) |
+| 9 | gold for the drift, read from git (`git cat-file blob 8edec17:data/annotation/sample_for_labeling.parquet`), the hash of the bytes read | `c25bb1e5...` (step 3) |
+| 10 | the coder-2 export: exactly one export file in `coder2_returns/` | `ac5820f5...` |
+
+- The import (`wave2_kappa.py import`) runs the preflight and then `coder2_import`. It writes into `coder2_returns/`, which is git-ignored, because its output carries the coder's name. It prints counts only.
+- Tests first: `tests/test_wave2_kappa.py` K7-K10.
+  - Synthetic files: everything matching passes; each check, and two exports, no export or an unreadable file, is refused with the check's name.
+  - Nine mutants, each with one check removed: each is caught, and the spoiled case then passes the preflight entirely.
+- **Run on the real files, 2026-10-19: passed** (10 checks; kappa 100, drift 20).
+- **Not imported yet.** The statistics and the drift computation wait for the answers on the points the pre-registration leaves open, and the import is one-shot.

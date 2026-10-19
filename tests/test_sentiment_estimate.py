@@ -1310,7 +1310,9 @@ CHAIN_RATES = ("P1", "P2", "D", "P1nc", "chain", "holm_chain", "holm_direct", "d
 CHAIN_NULL_CONFIGS = ("N0", "N1", "N2", "N1f", "N2f")             # R1: размер цепочки
 CHAIN_COMPONENT_NULLS = {"P2": ("N2", "N2f"), "P1": ("N1", "N1f")}  # R1: компонента, где другой путь ≠ 0
 DIRECT_NULL_CONFIGS = ("M",)                                        # R2: размер прямого эффекта
-CHAIN_CONFIGS = ("N0", "N1", "N2", "P", "N1f", "N2f", "Pf", "M")
+# Стресс F = 0.60 (дополнение §11 2026-10-19): в R1-R2 не входит, превышения описываются отдельно.
+STRESS_NULLS = {"chain": ("N1f6", "N2f6"), "P1": ("N1f6",), "P2": ("N2f6",)}
+CHAIN_CONFIGS = ("N0", "N1", "N2", "P", "N1f", "N2f", "Pf", "M", "N1f6", "N2f6", "Pf6")
 
 
 def dgp_chain(seed: int, T: int, w_p1: np.ndarray, w_fb: np.ndarray, w_gov: np.ndarray, w_blog: np.ndarray,
@@ -1418,7 +1420,7 @@ def chain_rule(cells: dict, size_max: float = SIZE_MAX) -> dict:
     """
     if not cells:
         raise ValueError("нет ячеек")
-    r1, r2 = [], []
+    r1, r2, stress = [], [], []
     for key, c in cells.items():
         cfg = c.get("config")
         if cfg not in CHAIN_CONFIGS:
@@ -1433,6 +1435,9 @@ def chain_rule(cells: dict, size_max: float = SIZE_MAX) -> dict:
                 r1.append({"rate": rates[comp], "cell": key, "what": comp})
         if cfg in DIRECT_NULL_CONFIGS:
             r2.append({"rate": rates["D"], "cell": key, "what": "D"})
+        for what, cfgs in STRESS_NULLS.items():
+            if cfg in cfgs:
+                stress.append({"rate": rates[what], "cell": key, "what": what})
 
     def worst(items: list) -> dict | None:
         return max(items, key=lambda x: (x["rate"], x["cell"], x["what"])) if items else None
@@ -1440,7 +1445,26 @@ def chain_rule(cells: dict, size_max: float = SIZE_MAX) -> dict:
     fail1 = [x for x in r1 if x["rate"] > size_max + 1e-12]
     fail2 = [x for x in r2 if x["rate"] > size_max + 1e-12]
     return {"size_max": size_max, "R1_pass": bool(r1) and not fail1, "R1_max": worst(r1), "R1_failures": fail1,
-            "R2_pass": bool(r2) and not fail2, "R2_max": worst(r2), "R2_failures": fail2}
+            "R2_pass": bool(r2) and not fail2, "R2_max": worst(r2), "R2_failures": fail2,
+            "stress_max": worst(stress), "stress_failures": [x for x in stress if x["rate"] > size_max + 1e-12]}
+
+
+def chain_companion(w_p1: np.ndarray, w_fb: np.ndarray, w_gov: np.ndarray, w_blog: np.ndarray) -> np.ndarray:
+    """
+    Сопровождающая матрица линейной части dgp_chain (без клиппинга и константы; u - внешний шум): состояние
+    (S_gov, S_blog, S_mass)_t, ..., (...)_{t-K+1}; верхний блок - A_1 ... A_K, ниже - единичная поддиагональ.
+    """
+    K = len(w_gov)
+    C = np.zeros((3 * K, 3 * K))
+    for k in range(1, K + 1):
+        A = np.zeros((3, 3))
+        A[1, 0], A[1, 2] = w_p1[k - 1], w_fb[k - 1]
+        A[2, 0], A[2, 1] = w_gov[k - 1], w_blog[k - 1]
+        if k == 1:
+            A[0, 0], A[1, 1] = 0.6, 0.3
+        C[:3, 3 * (k - 1):3 * k] = A
+    C[3:, :-3] = np.eye(3 * K - 3)
+    return C
 
 
 def e15_estimand_parts() -> None:
@@ -1845,21 +1869,66 @@ def e18_chain_parts() -> None:
     check(all(m is not None and m.startswith("ValueError") for m in errs),
           "правило: пусто, неизвестная конфигурация, NaN, доля > 1 → ValueError")
 
+    # Стресс F = 0.60 (дополнение 2026-10-19): в R1-R2 не входит, описывается отдельно.
+    st_ = chain_rule(dict(base, N1f6_U=cell("N1f6", chain=0.2, P1=0.3), N2f6_L1=cell("N2f6", P2=0.09), Pf6_U=cell("Pf6")))
+    check(st_["R1_pass"] and st_["R2_pass"] and st_["stress_max"] == {"rate": 0.3, "cell": "N1f6_U", "what": "P1"}
+          and {(x["cell"], x["what"]) for x in st_["stress_failures"]} == {("N1f6_U", "chain"), ("N1f6_U", "P1"),
+                                                                           ("N2f6_L1", "P2")},
+          "правило: ячейки стресса F = 0.60 не влияют на R1–R2, их превышения перечислены отдельно")
+
+    # Стационарность линейной части процесса: собственные числа сопровождающей матрицы внутри круга.
+    import _chain_mc as cm_
+    C = chain_companion(0.35 * lag_shape("L2"), 0.60 * lag_shape("G"), 0.25 * lag_shape("U"), 0.20 * lag_shape("L1"))
+    g_ = lag_shape("G")
+    check(C.shape == (3 * K, 3 * K) and C[0, 0] == 0.6 and C[1, 1] == 0.3 and abs(C[1, 3 + 0] - 0.35) < 1e-15
+          and abs(C[1, 2] - 0.60 * g_[0]) < 1e-15 and abs(C[1, 3 * 6 + 2] - 0.60 * g_[6]) < 1e-15
+          and abs(C[2, 3 * 6 + 0] - 0.25 / 7) < 1e-15 and abs(C[2, 1] - 0.20) < 1e-15
+          and (C[3:, :-3] == np.eye(3 * K - 3)).all() and not C[3:, -3:].any(),
+          "сопровождающая матрица: строки S_gov, S_blog, S_mass по лагам и единичная поддиагональ (позиции вручную)")
+    # Независимо: импульс без шума и без клиппинга по рекурсии процесса = степени матрицы.
+    w = (0.35 * lag_shape("U"), 0.60 * lag_shape("G"), 0.25 * lag_shape("L5"), 0.20 * lag_shape("U"))
+    hist = np.zeros((40, 3))
+    hist[K] = [1.0, 0.5, -0.5]
+    for t in range(K + 1, 40):
+        lagv = lambda j, c: hist[t - j, c]  # noqa: E731
+        hist[t, 0] = 0.6 * lagv(1, 0)
+        hist[t, 1] = 0.3 * lagv(1, 1) + sum(w[0][j - 1] * lagv(j, 0) + w[1][j - 1] * lagv(j, 2) for j in range(1, K + 1))
+        hist[t, 2] = sum(w[2][j - 1] * lagv(j, 0) + w[3][j - 1] * lagv(j, 1) for j in range(1, K + 1))
+    state = np.concatenate([hist[K - j] for j in range(K)])
+    Cw = chain_companion(*w)
+    check(np.allclose(np.linalg.matrix_power(Cw, 39 - K) @ state, np.concatenate([hist[39 - j] for j in range(K)]),
+                      atol=1e-12),
+          "сопровождающая матрица = рекурсии процесса (импульс без шума, 32 шага)")
+    rad = {c["key"]: float(np.abs(np.linalg.eigvals(chain_companion(c["A1"] * lag_shape(c["shape"]),
+                                                                    c["F"] * lag_shape(cm_.F_SHAPE),
+                                                                    c["G"] * lag_shape(c["shape"]),
+                                                                    c["B2"] * lag_shape(c["shape"])))).max())
+           for c in cm_.cells()}
+    r06 = max(v for k_, v in rad.items() if k_.split("_")[0].endswith("6"))
+    explosive = float(np.abs(np.linalg.eigvals(chain_companion(z0, 0.9 * lag_shape("L1"), z0, 1.5 * lag_shape("L1")))).max())
+    check(max(rad.values()) < 1 and explosive > 1,
+          f"все ячейки стационарны: наибольший модуль собственного числа {max(rad.values()):.3f} (F = 0.60: {r06:.3f}); "
+          f"взрывной контроль F = 0.9, путь 2 = 1.5 → {explosive:.3f} > 1")
+    MC["chain_companion_radius"] = {"max_all": max(rad.values()), "max_F060": r06, "explosive_control": explosive}
+
     import _chain_mc as cm_
     cl = {c["key"]: c for c in cm_.cells()}
     want_cfg = {"N0": (0, 0, 0.25, 0), "N1": (0, 0.20, 0.25, 0), "N2": (0.35, 0, 0.25, 0), "P": (0.35, 0.20, 0.25, 0),
                 "N1f": (0, 0.20, 0.25, 0.30), "N2f": (0.35, 0, 0.25, 0.30), "Pf": (0.35, 0.20, 0.25, 0.30),
-                "M": (0.35, 0.20, 0, 0)}
+                "M": (0.35, 0.20, 0, 0),
+                "N1f6": (0, 0.20, 0.25, 0.60), "N2f6": (0.35, 0, 0.25, 0.60), "Pf6": (0.35, 0.20, 0.25, 0.60)}
     shapes = ("L1", "L5", "U", "G")
     part_a = [c for c in cl.values() if c["part"] == "A"]
     part_b = [c for c in cl.values() if c["part"] == "B"]
-    check(len(cl) == 56 and len(part_a) == 32 and len(part_b) == 24
+    check(len(cl) == 76 and len(part_a) == 44 and len(part_b) == 32
           and {(c["config"], c["shape"]) for c in part_a} == {(k, s) for k in want_cfg for s in shapes}
           and all(c["calibration"] == "calibrated" and c["boot"] for c in part_a)
-          and {(c["config"], c["shape"]) for c in part_b} == {(k, s) for k in ("N0", "N1", "N2", "N1f", "N2f", "M") for s in shapes}
+          and {(c["config"], c["shape"]) for c in part_b} == {(k, s) for k in ("N0", "N1", "N2", "N1f", "N2f", "M",
+                                                                             "N1f6", "N2f6") for s in shapes}
           and all(c["calibration"] == "v0_pattern" and not c["boot"] for c in part_b)
           and all((c["A1"], c["B2"], c["G"], c["F"]) == want_cfg[c["config"]] for c in cl.values()),
-          "ячейки сетки = решениям §11 (2026-10-19): часть A 8 × 4 калиброванных с бутстрэпом, часть B 6 × 4 v0 без него")
+          "ячейки сетки = решениям §11 (2026-10-19): часть A 11 × 4 калиброванных с бутстрэпом, часть B 8 × 4 v0 без него "
+          "(в том числе стресс F = 0.60 только в ячейках обратной связи)")
     check(cm_.F_SHAPE == "G" and cm_.B_BOOT == 199 and cm_.SEED0 == 9000 and cm_.REPS == 1000 and cm_.T == 274
           and cm_.RHO == 0.8 and cm_.M == 1.0 and cm_.N_Z == 5000 and cm_.CALIB == {"calibrated": 1.0, "v0_pattern": 0.133 / 0.197}
           and cm_.SERIES == ("plain", "deconv"),

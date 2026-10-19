@@ -87,6 +87,19 @@ UNTRACKED: dict[str, Requirement] = {
             "backups/wave2_kappa_pass2_coder2_map_before_replacement_20261018_063348.parquet")),
         "не пересобирается из git: собран coder2_package.py kappa 2026-10-18 "
         "(docs/WAVE2_DECISIONS_2026-10-05.md, шаг 4); восстановить из резервной копии проекта"),
+    # Входы каппы и дрейфа: sealed/, снимок меток (labelling/frozen/ в .gitignore), ровно один экспорт
+    # второго разметчика в coder2_returns/ (в .gitignore: в имени файла - имя человека).
+    "wave2:kappa_inputs": Requirement(
+        "data/annotation/wave2 (sealed/, labelling/frozen/, coder2_returns/)",
+        lambda: all((PROJECT_ROOT / "data/annotation/wave2" / f).is_file() for f in (
+            "sealed/coder2_package_manifest.json", "sealed/wave2_kappa_pass2_coder2_map.parquet",
+            "sealed/wave2_kappa.json", "sealed/wave2_drift.json", "sealed/coder2_package/K2_labelling_tool.html",
+            "labelling/frozen/wave2_for_labeling_frozen.parquet",
+            "labelling/frozen/wave2_for_labeling_frozen.events.jsonl"))
+        and len([p for p in (PROJECT_ROOT / "data/annotation/wave2/coder2_returns").glob("*.json")
+                 if p.name != "kappa_coder2_import.json"]) == 1,
+        "не пересобирается из git: sealed/ и снимок — шаги 1 и 4 docs/WAVE2_DECISIONS_2026-10-05.md; "
+        "экспорт второго разметчика — из его письма; восстановить из резервной копии проекта"),
 }
 
 
