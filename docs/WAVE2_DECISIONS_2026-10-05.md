@@ -912,4 +912,21 @@ The second annotator's export arrived in `data/annotation/wave2/coder2_returns/`
   - Synthetic files: everything matching passes; each check, and two exports, no export or an unreadable file, is refused with the check's name.
   - Nine mutants, each with one check removed: each is caught, and the spoiled case then passes the preflight entirely.
 - **Run on the real files, 2026-10-19: passed** (10 checks; kappa 100, drift 20).
-- **Not imported yet.** The statistics and the drift computation wait for the answers on the points the pre-registration leaves open, and the import is one-shot.
+- **Imported and computed, 2026-10-19,** after the answers commit `2b91732` and the code commit `38114d1`.
+  - `wave2_kappa.py import`: the preflight passed again; 100 rows in and out (comments 56, posts 44); `label_codeswitching` is empty for the 44 posts only.
+  - `wave2_kappa.py compute`: 0 kappa documents without a save event; the secondary population has 53 documents.
+  - Summary: `logs/wave2/kappa_drift.json` (aggregates only; not in git).
+
+## Known limitation: topic coding of fraud stories (2026-10-19)
+
+Topic coding of fraud stories is asymmetric. Texts that frame a story as fraud, a pyramid scheme or a criminal case between private persons are coded off_topic (codebook §3.10), while texts about the same organisation framed through its economic activity (loans, contributions, payouts) are coded other. Positive framings of such stories therefore enter the series and accusatory framings do not, which can shift the series upward for these stories.
+
+**Affected labelled documents** (fixed markers кооператив, пирамида, вкладчик, пайщик). Python `re`, case-insensitive: `\b(кооператив\w*|пирамид\w*|вкладчик\w*|пайщик\w*)\b`. Counts only, 2026-10-19:
+
+| labelled documents | labelled | with a marker | of which `off_topic` | on-topic with `other` | on-topic without `other` |
+|---|---:|---:|---:|---:|---:|
+| wave 2 (frozen snapshot, 1,482 sample items; drift items excluded, they are gold documents) | 1,482 | **12** | 1 | 11 | 0 |
+| gold (git `8edec17`, SHA-256 `c25bb1e5...`) | 500 | **0** | 0 | 0 | 0 |
+
+- Per marker in wave 2: кооператив 4, пирамид- 7, вкладчик 2, пайщик 1. A document can carry more than one marker.
+- The markers are Russian only, and a marker is not a fraud story (for example «пирамида» outside finance). So these counts locate candidates; they do not measure the asymmetry.
