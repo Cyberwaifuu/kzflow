@@ -1305,3 +1305,45 @@ It writes `logs/estimation_mc/chain.json`.
   - sanity counts: 76 cells, 152 series cells, 267 rows in every regression, no non-finite series.
   - **Projected full run: 3.30 h** (44,000 x 0.180 s + 32,000 x 0.124 s).
 - **Full run (2026-10-19).** From a clean git worktree at the committed HEAD, with the v5 parquet hard-linked. The parallel session's uncommitted files then do not make the run unclean. It starts only after the author's "yes".
+
+**Chain grid: results** (full run, 2026-10-19, 16:37-19:49, 3.2 h)
+- **Run.**
+  - Commit 95f6f91; `code_clean` true; seeds 9000...9999; T = 274; 267 rows in every regression; no non-finite series.
+  - R = 1,000 replications x 76 cells (Part A 44, Part B 32).
+  - Summary: `logs/estimation_mc/chain.json` (gitignored, not in git), SHA-256 `86e44caf6707c670896bea1f406f257a2d526ee7ae1be4212467c2aeee7dbc3b`.
+- **Rule (deconvolution series, 0.075):**
+
+  | criterion | outcome | largest rate |
+  |---|---|---:|
+  | R1: chain size, and component size where the other path ≠ 0 | **pass** | 0.046 (N1f, L5, P1) |
+  | R2: direct-effect size | **pass** | 0.047 (M, L5, v0 pattern, D) |
+  | stress F = 0.60 (outside R1-R2) | no rate above 0.075 | 0.055 (N1f6, L5, P1) |
+
+- **Size in the null cells** (deconvolution; shapes L1, L5, U, G; Parts A and B alike):
+  - chain (IUT) in N0, N1, N2, N1f, N2f: 0.000-0.034;
+  - P1 in N1, N1f: 0.039-0.046;
+  - P2 in N2, N2f: 0.033-0.045;
+  - D in M: 0.037-0.047.
+- **Power** (Part A, calibrated, deconvolution):
+
+  | | L1 | L5 | U | G |
+  |---|---:|---:|---:|---:|
+  | chain (IUT) in P | 0.40 | 0.33 | 0.01 | 0.05 |
+  | chain in Pf / Pf6 | 0.42 / 0.43 | 0.34 / 0.33 | 0.01 / 0.02 | 0.05 / 0.05 |
+  | P1 / P2 in P | 0.85 / 0.47 | 0.82 / 0.39 | 0.22 / 0.07 | 0.40 / 0.13 |
+  | D in N0 | 0.54 | 0.42 | 0.12 | 0.19 |
+
+  With diffuse lags (U, G), the chain test has almost no power at these effects. The weaker link is P2.
+- **Product of effects** (secondary statistic, CBB, B = 199; Part A):
+  - CBB size: up to 0.069 in N2 and up to 0.072 in N2f (U shape); 0.000-0.025 in N0, N1, N1f;
+  - CBB rejection in P: 0.22-0.37;
+  - coverage of θ in P: 0.90-0.93 (nominal 0.95);
+  - median θ in P: 0.043-0.055, against the true 0.070 (attenuated).
+- **Plain series** (outside the rule; for comparison): it would fail R1-R2. P2 reaches 0.28 in N2, the chain 0.12 in N2, P1 0.086 in N1, and D 0.14 in M.
+- **Pre-set items reported with the results:**
+  - **R5 diagnostic** (P1 without the S_mass lags):
+    - N1f (F = 0.30): 0.049-0.063, so <= 0.075. As pre-set, the feedback stress at F = 0.30 was too weak to show an omitted-channel problem.
+    - N1f6 (F = 0.60): 0.067-0.098, above 0.075 in L1 and L5. With the controls, P1 stays at 0.043-0.055 there. The S_mass controls stay in the specification.
+  - **F = 0.60 expectations** (set before the run):
+    - inside the expected ranges: P1 without the controls 0.067-0.098 (0.06-0.18); chain size in N1f6 <= 0.015 (<= 0.05); Pf6 power within ± 0.05 of Pf; product in Pf6, median 0.052-0.063 (0.03-0.07) and CBB coverage 0.91-0.93 (0.80-0.95);
+    - below the expected ranges, that is, smaller sizes than expected: P1 with the controls 0.043-0.055 (0.05-0.10); P2 in N2f6 0.031-0.040 (0.04-0.08); chain in N2f6 0.009-0.034 (0.03-0.07).
