@@ -68,6 +68,8 @@ The rule will not be changed again, whatever the composition of the selection.
 
 **Cost:** about 10 minutes of labelling.
 
+**Statistics** (2026-10-19): see «Kappa and drift computation: the answers» below the kappa protocol.
+
 ## Blind labelling interface (checkpoint C, accepted 2026-10-05)
 
 The labelling file (`scripts/wave2_labelling.py build`) holds, per document: a neutral position id (`W2-0001`), the text, the date, the word count, whether it is a comment, and empty label fields. The interface (`annotation_ui.py`, blind mode) therefore cannot show the channel, layer, actor type, language, stratum, v0 score, keyword fields or the corpus doc_id.
@@ -623,6 +625,42 @@ The statistics are **not** weighted by inclusion probabilities: this is reliabil
 - He read the Kazakh texts himself.
 - On a couple of occasions he looked up individual unfamiliar words in a translator. He did not machine-translate whole texts.
 - This is his own account, not a logged count: the tool does not record translator use.
+
+### Kappa and drift computation: the answers (2026-10-19, recorded before the code)
+
+These settle the points the pre-registration above left open. The code (`scripts/wave2_kappa.py`) implements them as written.
+
+**Inputs.**
+- The primary annotator's labels come from the frozen snapshot, the second annotator's from the import, joined through the verified K2 map (K2 -> W2 item -> document).
+- The layer comes from v5 `actor_type` of the mapped document.
+- The time of the first labelling is the first `save` event of the item in the frozen event log.
+- The secondary cutoff is recomputed from git (`git show -s --format=%ct 9ea514f...`) and must equal 1792185732.
+
+**Kappa output.**
+- One table per statistic, for the primary and the secondary population: κ or AC1, % agreement, observed n, 95 % CI, and the prevalence of each category for each annotator. Aggregates only, nothing per document.
+- **Kappa is computed unweighted on the kappa sample, with its layer mix as drawn.** It describes agreement on that sample, not a corpus-weighted reliability. The layer composition of each population is reported next to the kappa table.
+
+**Bootstrap.**
+- Percentile intervals, 2,000 resamples, seed 20261019.
+- Each resample draws the documents of the defining population with replacement, at the population's size: all kappa documents for the primary, the post-cutoff documents for the secondary.
+- Every statistic is recomputed on its own subset inside each resample. For example, sentiment κ is computed on the documents that both annotators labelled on-topic in that resample, so the CI includes the variability of the subset size. The observed n is reported.
+- A statistic is undefined in a resample when its subset is empty or its chance-agreement denominator is zero (one single category). Such resamples are counted, reported and excluded.
+
+**Topics.**
+- κ per topic is computed on the documents both annotators labelled on-topic.
+- It is computed only for the topics where at least one of the two has >= 10 positive labels on that subset. Eligibility is fixed on the observed data, and the bootstrap recomputes κ for the same topics.
+- `off_topic` is relevance, not a topic.
+- The remaining topics are reported descriptively, as the number of positive labels by each annotator.
+
+**Drift.**
+- Proportion agreement between the frozen snapshot and gold at `c25bb1e5...` (read from git, `8edec17`), on four measures:
+  - relevance: on-topic or off_topic, all 20 documents;
+  - sentiment: on the documents both labelled on-topic;
+  - the four classes {-1, 0, +1, off_topic}: all 20;
+  - the identical topic set: on the documents both labelled on-topic.
+- Each is reported as k of n, the share, and an exact 95 % Clopper-Pearson interval. No kappa.
+- The drift items must match the sealed drift list (gold uuid and position) before anything is computed.
+- **Causes of disagreement: totals only now.** The author assigns causes after both wave-2 rechecks (the 29-item recheck and the official-evaluation queue). Only the count per cause is recorded.
 
 ## After wave 2 (2026-10-18)
 
