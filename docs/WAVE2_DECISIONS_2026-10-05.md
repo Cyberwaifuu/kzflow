@@ -1167,3 +1167,39 @@ Codebook v1.3 is committed (`50e9b59`). No label was changed. The queues are ord
 - For documents outside the 41, the official-evaluation field is answered «нет».
 - Expected time ~ 1 h: the gold labelling pace (median gap 33 s) x 108.
 - Check: the real UI opened the queue with `--official-field` on a temporary copy: 108 documents in order, no error.
+
+## v1.3 recheck: the rules before continuing (2026-10-19)
+
+Recorded before any count below. Labels are read only; none was changed. The counts use the label state before the v1.3 recheck: the wave-2 frozen snapshot (labels `37ddfe65...`) and gold at SHA-256 `c25bb1e5...` (the git blob). The live labelling files are not read while the primary annotator labels.
+
+**1. Stopping rule for the sweep.**
+- The primary annotator labels priorities 1-3 of the wave-2 queue, then band B4 (93 documents).
+- B4 change rate = share of the 93 B4 sweep documents whose relevance or topic set differs from the frozen snapshot after B4 is finished. B4 documents reviewed under a higher priority count too.
+- Fewer than 5 % (at most 4 of 93) -> band B3 is not relabelled. It is recorded as «not swept: B4 change rate below the pre-set threshold».
+- 5 % or more -> B3 is relabelled in full.
+- The B4 change rate is reported when the author finishes B4.
+- Items 2 and 3 below are outside the sweep bands; this rule does not apply to them.
+
+**2. Direct v1.3 changes, appended to the ends of the two v1.3 queues** (documents already in a queue are skipped).
+- a. Fee rule. Documents labelled `taxes` whose text names an authority-set fee.
+  - Markers (Python `re`, case-insensitive): `сбор`, `утиль`, `пошлин`, `мемлекеттік баж`; `алым` as a whole word.
+  - Every hit is read; documents that name an authority-set fee are appended.
+  - Rule cell: «topic: fee set by authorities -> other (§0, §4 v1.3)». W2-0631 is one known case.
+- b. Named-good prices: W2-1449 and the gold document on deregulation of medicine prices (labelled `other` in June). Rule cell: «topic: price of a named good -> inflation (§4 v1.3)».
+
+**3. Topic completeness: decision rule (count first; nothing is appended until the count is reported).**
+- Population: on-topic documents (no `off_topic`) in wave 2 and in gold.
+- Candidate if either of these holds:
+  - **T:** a marker of `taxes`, `wages` or `currency` is in the text, and that topic is not among the document's topics;
+  - **P:** a price marker is in the text, and none of `inflation`, `fuel`, `tariffs` is among the topics.
+  - A document is counted once.
+- Markers (Python `re`, case-insensitive):
+  - `taxes`: `налог…`, `салық…`; whole words `НДС`, `ИПН`, `КПН`, `ҚҚС`.
+  - `wages`: `зарплат…`, `заработн…`, `оклад…`, `жалақы…`, `еңбекақы…`; whole word `ЗП`.
+  - `currency`: `курс тенге`, `курс доллара`, `бағам…`, `валют…`, `обменн…`.
+  - price: whole words `цена`, `цены`, `баға`, `бағасы`; `подорож…`, `дорожа…`, `қымбатта…`.
+  - Every stem must start a word (`\b` before it). Otherwise «доклад» would count as «оклад» and «центр», «бағам» as price markers.
+- Decision:
+  - wave 2 and gold together give **at most 100** candidates -> all are appended as topic-only checks (those already in a queue are skipped);
+  - **more than 100** -> a simple random sample of 50 is checked, and the share whose topic changes is reported with a Wilson 95 % CI as the topic-precision limitation.
+- Sampling, fixed now: the candidates are listed wave 2 first, then gold, each sorted by `doc_id`. The sample is `numpy.random.default_rng(7319).choice(N, 50, replace=False)`, in sorted order. Seed **7319**.
