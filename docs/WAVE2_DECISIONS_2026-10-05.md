@@ -888,6 +888,8 @@ Hotkeys need the English layout. The official field has no hotkey (mouse only).
      - extend the existing CV grouping to gold, the rejection sample and wave 2 together: near-duplicates by the same 5-gram Jaccard >= 0.8 rule, and parallel halves;
      - no near-duplicate group may be split between training and evaluation folds;
      - no sampled document is dropped, because that would break the design weights.
+   - **The v1.3 training-label versions** (as each queue closes):
+     - wave 2: `data/annotation/wave2/labelling/backups/wave2_for_labeling_v1.3_training_labels_20261021.parquet`, SHA-256 `49ee08746608bb80bdc5e6ce2219e524ed94663fcadbdd71d7a185d082b4c5b5` (read-only copy; the working file is in `.gitignore`). Record: «Wave-2 v1.3 recheck queue closed».
 
 ## Coder-2 export (received 2026-10-19)
 
@@ -1439,3 +1441,26 @@ Collected during the v1.3 recheck; the codebook (v1.3) is not changed until the 
   - the old rows are unchanged, and the new rows come at the end; no duplicates;
   - the real UI opened both queues on copies: 372 (blind list mode, frozen snapshot) and 138 (`--official-field`), no error.
 - The wave-2 queue was in use in the UI while the rows were appended. The UI reads the order file when a session opens, so the 2 rows appear after the page is reloaded; the progress file was not touched.
+
+## Wave-2 v1.3 recheck queue closed (2026-10-21)
+
+- **All 372 items saved** (progress: 372 `saved`; no item reviewed outside the queue). B3 was relabelled in full, as the stopping rule required.
+- **Label changes against the frozen snapshot** (all 1,502 rows; 143 documents changed, all of them in the queue):
+
+  | field | changed | detail |
+  |---|---:|---|
+  | relevance | 45 | `off_topic` -> on-topic 44, on-topic -> `off_topic` 1 |
+  | topic set (relevance included) | 70 | |
+  | sentiment | 20 | 0 -> +1: 8; 0 -> -1: 7; +1 -> 0: 4; +1 -> -1: 1 |
+  | confidence | 86 | 2 -> 3: 45; 3 -> 2: 36; 1 -> 2: 4; 1 -> 3: 1 |
+  | code-switching | 1 | |
+
+  - On-topic rows: 423 in the snapshot -> 466 now. No row is unlabelled.
+  - 16 of the changed documents are kappa documents. They are corrected by the v1.3 rules in the working file only.
+- **The frozen kappa snapshot is unchanged** (`verify_frozen()` true; labels `37ddfe65...`). Kappa and drift stay computed on it.
+- **The recheck pass** (logs from 2026-10-19): 385 saves, none less than 2 s after the previous document; 1 save refused by the stale-form check (`01be7b9`).
+- **Files** (the label file and the events log are in `.gitignore`):
+  - working label file `data/annotation/wave2/labelling/wave2_for_labeling.parquet`: SHA-256 `49ee08746608bb80bdc5e6ce2219e524ed94663fcadbdd71d7a185d082b4c5b5`;
+  - **read-only dated copy, the wave-2 v1.3 training-label version for open task 3:** `data/annotation/wave2/labelling/backups/wave2_for_labeling_v1.3_training_labels_20261021.parquet`, SHA-256 `49ee08746608bb80bdc5e6ce2219e524ed94663fcadbdd71d7a185d082b4c5b5` (equal to the working file);
+  - events log `wave2_for_labeling.events.jsonl`: SHA-256 `25f2e44bb228a96074919949c3d1d167050e080e361859c9ba4f975f70829164`.
+- **Next:** the wave-2 official-evaluation queue (72), on the same working file. It writes only the official-evaluation field, so a training-label version taken after it should keep the same label values.
