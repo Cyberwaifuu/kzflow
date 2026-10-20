@@ -1021,6 +1021,14 @@ Recorded before v1.3 is drafted; the disagreement review may add rules. The reco
 
 **Rules.**
 - **Foreign economy (§3.8).** `off_topic` only if the text is explicitly about another country or the global economy without Kazakhstan. If no country is named, Kazakhstan is assumed.
+  - **Clarification** (2026-10-21, during the gold v1.3 recheck). «No country named -> Kazakhstan assumed» applies only when nothing in the text points abroad.
+    - It does not apply, and the text is `off_topic`, when the subject is one of these:
+      - a named foreign company or its results (AMD, Carnival);
+      - world commodity markets without Kazakhstan;
+      - an unnamed issuer whose description is clearly foreign, e.g. ~€5 bn hybrid bonds, or the dividend policy of a large European company.
+    - Confidence 2 when the country is not named literally.
+    - **A bond or loan in a foreign currency alone is not such a cue:** Kazakh issuers place Eurobonds too.
+    - Cases (gold): `53a36fa4-7c9f-4740-bc9f-d8eef65b96e0`, `81307a22-df37-4f07-bed9-bad685425c9e`, `fe56614e-e238-48f7-a237-20c5ea4f3176`.
 - **#12 digests:** §3.10 stays unchanged (one economic item in one line -> `off_topic`).
 - **#15 utilities.** Complaints or requests about a utility service, including water quality -> `tariffs`. Water-supply construction without tariffs -> `other`. W2-0350 -> `tariffs`.
 - **#18 jobs: agreement 4 (§3.6) is refined in line with R1, «figures alone are not evaluation».**
@@ -1126,7 +1134,8 @@ The `expected` column of the 14 documents and of W2-0604 is filled by these rule
     - **For the specification, a robustness variant:** S_gov without charity and CSR posts, so as to show that the results do not rest on these posts.
       - The posts are identified by markers fixed now, before any count: `благотвор|марафон|инклюзи|қайырымдылық|демеушілік|charity|samruk-kazyna trust` (Python `re`, case-insensitive).
       - «марафон» also removes races that are not for charity. That is acceptable for a robustness check: it removes more, not less.
-      - Placed in codebook §9 «Слой government: состав для анализа», the section that lists the specification of the government layer and its robustness check, as «Проверка устойчивости 2».
+      - **Location:** `docs/SENTIMENT_MODEL_DESIGN_2026-10-11.md`, §11, list «Robustness variants», item 2. The existing government-bodies-only check of codebook §9 is item 1 there, as a reference.
+      - It was first put into codebook §9 (`344baa7`) and reverted at the author's request (2026-10-21). The codebook equals the approved v1.3 text of `50e9b59` again, and §9 is unchanged.
 - **Officials' speech.** Evaluations in officials' speech, direct or reported, never set the sentiment field (option (a), #27).
 - **Kappa documents in the working file** are corrected by codebook rules like any other document, including where the correction matches the second annotator (e.g. W2-1073).
   - This is not relabelling toward him.
@@ -1444,7 +1453,11 @@ Collected during the v1.3 recheck; the codebook (v1.3) is not changed until the 
    - A benefit named for a stated group of people or business, including an organisation's standing activity -> +1, confidence 2.
    - It applies to social and charity projects as well (topic `other` when a sum is named); there is no charity exception.
    - Statements of importance alone («стратегическое значение», «важные функции», «маңызды элементі») and growth figures -> 0.
-3. **§10, the log:** record the second robustness check added to §9 on 2026-10-21 (S_gov without charity / CSR posts, fixed markers).
+3. **§9, the government layer for analysis:** §9 may then reference the specification's list «Robustness variants» (`docs/SENTIMENT_MODEL_DESIGN_2026-10-11.md`, §11). The list includes S_gov without charity / CSR posts (fixed markers, 2026-10-21). §9 itself is not changed in v1.3.
+4. **§3.8, foreign economy: when «Kazakhstan assumed» does not apply** (2026-10-21; record under «Codebook v1.3: the decisions», foreign economy).
+   - Kazakhstan is assumed only when nothing in the text points abroad.
+   - A named foreign company or its results, world commodity markets without Kazakhstan, or an unnamed issuer whose description is clearly foreign -> `off_topic`; confidence 2 when the country is not named literally.
+   - A bond or loan in a foreign currency alone is not a cue (Kazakh issuers place Eurobonds too).
 
 ## #18 Kazakh clarification: documents queued (2026-10-20)
 

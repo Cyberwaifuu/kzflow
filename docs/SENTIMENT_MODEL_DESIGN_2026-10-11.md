@@ -1382,3 +1382,15 @@ It writes `logs/estimation_mc/chain.json`.
   - at L5 it rises from 0.33 to 0.48-0.49;
   - with diffuse lags (U, G) it stays at or below 0.09;
   - every size stays at or below 0.051.
+
+**Robustness variants** (list for the specification; created 2026-10-21, author. Each variant re-runs the primary analysis on a changed S_gov and reports whether the conclusions hold; none is a confirmatory test.)
+
+1. **Government bodies only** (reference; recorded in codebook §9, v1.1, and unchanged there).
+   - S_gov from @KZgovernment, @aqorda_resmi and @nationalbankkz only (3,348 documents in v4), instead of all 7 government-layer channels.
+   - The series is built by weekdays or by weeks: on weekends it is too sparse for a daily series (codebook §9; `docs/RECALL_CHECK_2026-09-29.md` §D).
+2. **S_gov without charity and CSR posts** (2026-10-21; `docs/WAVE2_DECISIONS_2026-10-05.md`, under agreement 4, §3.6).
+   - Purpose: to show that the results do not rest on these posts. Under the §3.6 clarification of 2026-10-21, a benefit named for a stated group of people counts as +1 in social and charity projects too, with no charity exception.
+   - The posts are identified by markers fixed before any count: `благотвор|марафон|инклюзи|қайырымдылық|демеушілік|charity|samruk-kazyna trust` (Python `re`, case-insensitive).
+   - «марафон» also removes races that are not for charity. That is acceptable for a robustness check: it removes more, not less.
+
+Robustness reports recorded earlier in §11 stay where they are: the other two information criteria (VAR order), Granger results across orders, and the joint Wald test alongside gmax.
