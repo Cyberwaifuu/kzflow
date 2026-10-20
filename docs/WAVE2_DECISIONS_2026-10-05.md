@@ -1671,3 +1671,45 @@ Collected during the v1.3 recheck; the codebook (v1.3) is not changed until the 
   - Checked against the before-session backup (SHA-256 `921addc9...`, equal to the committed file): Arrow schema and row order equal. One row differs, `f904c8d8...`, only in `labeled_at`.
 - **Sessions** (2026-10-21 03:01-03:03): one save per file; no stale-form or hotkey refusal.
 - **Training-label versions** (open task 3): wave 2 -> the read-only copy `data/annotation/wave2/labelling/backups/wave2_for_labeling_v1.3_training_labels_20261021_named_benefit.parquet` (`b4809ed9...`); gold -> `de70b29c...`.
+
+## Unsealing of the wave-2 lists (2026-10-21)
+
+- **The condition**, from the pre-registration record («Sample (checkpoint B)», lines 9-10):
+  > «The sealed files are committed only after labelling ends.»
+  > «...is committed together with the list after labelling ends; without it the pre-registration could not be verified.»
+- **It is met.**
+  - The author's wave-2 labelling ended 2026-10-18 (frozen snapshot `2026-10-18T01:27:49+00:00`, `wave2_frozen_labels.json`).
+  - The second coder's export arrived 2026-10-19 (01:55 +05, «Coder-2 export»).
+- **Committed** (by explicit path, with `git add -f`; `sealed/` stays in `.gitignore` for the rest: the coder-2 package, `backups/`, the full sample and its report):
+
+  | file | what it holds | file SHA-256 |
+  |---|---|---|
+  | `data/annotation/wave2/sealed/wave2_kappa.json` | the original kappa list (100) with its nonce | `3ea522f6a0650a0db64f2e072787ef82c5e840ba2096a0e9b37ea37f55b039be` |
+  | `data/annotation/wave2/sealed/wave2_kappa_replacements.json` | the 2026-10-18 replacement: one pair, seed, the final list hash | `656a05a3fb0a10a4de89d9bb3985bc280454344892aca331f363bfa30597a9fd` |
+  | `data/annotation/wave2/sealed/wave2_kappa_pass2_coder2_map.parquet` | the K2 map: K2 id -> W2 id -> document, the final 100 | `d8f75f7bf0b58742ad22df61cc2828ecfa50af47f7241b4caa8ab701ebf1a31e` |
+  | `data/annotation/wave2/sealed/wave2_drift.json` | the drift list (20) with its nonce | `dff11bd2cf299c8a422c369bf825530c49e72497e83038643cf97c14daedc951` |
+  | `data/annotation/wave2/sealed/wave2_items.parquet` | the W2 -> v5 map (1,502 items: position, kind, source) | `43f5a45347037b6602a08b58d7cac20f8b81bc9ce1b728655d312090b440cd1f` |
+
+- **Hash comparison** (recomputed 2026-10-21, before the commit; only hashes and yes/no were printed):
+
+  | object | recomputed | recorded | where recorded | equal |
+  |---|---|---|---|---|
+  | original kappa list (nonce + sorted ids) | `d2b11a63...` | `d2b11a63...` | `wave2_preregistration.json` | yes |
+  | final kappa list after the replacement (original nonce + sorted K2-map documents) | `f93e211d...` | `f93e211d...` | `wave2_kappa.RECORDED`, step 4; `final_sha256` of the replacement record | yes |
+  | K2 map (file) | `d8f75f7b...` | `d8f75f7b...` | `wave2_kappa.K2_MAP_SHA256`, step 4 | yes |
+  | drift list (nonce + lines) | `c89b3f2f...` | `c89b3f2f...` | `wave2_preregistration.json` | yes |
+  | W2 -> v5 map (file) | `43f5a453...` | none | - | see below |
+
+- **Why the kappa list was replaced on 2026-10-18** («Step 4. Unsuitable content in the kappa sample»): one document of the 2026-10-17 list was unsuitable content. By the approved replacement rule (2026-10-16) it was replaced once, before the package was sent.
+  - Both versions are committed: the original list (`d2b11a63...`, as pre-registered) and the replacement record. Applying its one pair to the original list gives exactly the K2 map's documents, whose commitment is `f93e211d...`.
+- **The W2 -> v5 map had no pre-registered hash.** It was checked against git instead:
+  - the wave-2 items in position order equal the 1,482 documents of `wave2_sample.parquet` in its committed labelling order;
+  - its 20 drift items (position, gold document) equal the sealed drift list (`c89b3f2f...`).
+  - This commit is its first record in git (`43f5a453...`, table above). The training-label manifest (open task 3) records the same hash.
+- **Earlier partial disclosure.** `data/annotation/wave2/recheck/wave2_v1.3_recheck_queue.csv` (committed in `ea807e1`, 2026-10-19 19:19 +05) tags 31 of its rows «[каппа: …]»: exactly the 31 kappa documents in that queue. So kappa membership of 31 of the 100 documents was in git before this commit, after both labellings had ended.
+- **On 2026-10-21, before this commit,** the 100 kappa document ids were printed once to the terminal output while the file structure was inspected. Nothing was written to files; labelling had ended.
+- **Consequences:**
+  - From now on the lists are in git. A later blind recheck of wave 2 is blind only procedurally, as it already was («Limitation: blindness is procedural»).
+  - No planned step relies on the lists staying sealed (2026-10-21):
+    - the next agreement sample uses new documents and needs the old kappa list only to exclude it;
+    - drift is final, computed on the frozen snapshot.
