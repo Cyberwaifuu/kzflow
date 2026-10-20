@@ -1330,3 +1330,12 @@ Recorded before any count below. Labels are read only; none was changed. The cou
 - **On-topic in the rejection sample: 19 -> 20.** So `rv.load_labels()` on the working files now refuses: «620 строк / 234 on-topic, ожидали 620 / 233».
   - This is expected and covered by open task 3. No code was changed.
   - The tests are not affected: the relevance count checks read the pinned git versions (`8c41104`), and no test reaches the working-file loader (`test_relevance_score` replaces `labelled_units`).
+
+**One correction, and an overwrite undone (2026-10-20).**
+- **The overwrite.** A session at 20:33, meant to fix one document (`tgpost_@samrukkazynaofficial:8415`), made 8 saves in 9 s and wrote the form values of the neighbouring document into positions 5-10 (two topics changed; defect below, «Fast saves»).
+- **Undone.** The label file and `.official.json` were restored from `5ea18a5`: `2305eeff...` and `f7c67b04...`, each checked by SHA-256. Positions 5-10 keep the labels of the 20:25-20:27 pass.
+- **The correction.** 8415 was fixed through a one-document list, without `--official-field`: confidence 3 -> 2.
+- **Final SHA-256 after:** `ba4cc527f7b8c39bc6946aaea99d6e4fd1220a9d7c0a5389325366f4e034945b`.
+  - Against `2305eeff...`, only 8415 changed: its confidence and its `labeled_at`.
+  - `.official.json` is unchanged (`f7c67b04...`).
+  - The log shows two saves of 8415, at 20:51:41 and 20:51:44, with the same values: in a one-document list a second save stays on the same document.
