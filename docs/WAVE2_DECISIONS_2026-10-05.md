@@ -1339,3 +1339,49 @@ Recorded before any count below. Labels are read only; none was changed. The cou
   - Against `2305eeff...`, only 8415 changed: its confidence and its `labeled_at`.
   - `.official.json` is unchanged (`f7c67b04...`).
   - The log shows two saves of 8415, at 20:51:41 and 20:51:44, with the same values: in a one-document list a second save stays on the same document.
+
+## Fast saves: a defect of the labelling UI (2026-10-20)
+
+**The defect.**
+- A save sent faster than the page re-rendered carried the values of the previous form. The browser still showed the form of the document just saved, while the server had already moved on, so the values landed in the next document.
+- Found in the 20:33 session of the rejection sample: 8 saves in 9 s, and two topics changed. That session was undone (queue 4 above).
+- **Fixed in `01be7b9`:**
+  - the form carries the doc_id it was rendered for (`w_form_doc`), and saving is refused until the form of the document on screen has rendered (`form_ready_doc`);
+  - «Сохранить», «Без изменений» and «Пропустить» are refused otherwise; nothing is written, and the form is refilled with that document's saved values;
+  - tests: `tests/test_annotation_ui_stale_form.py`, written first; on the old code a stale form overwrote the next document.
+
+**Every save log, read-only.** A fast save is a save less than 2 s after the previous save of another document. An exact match is a fast save whose labels (sentiment, topics, confidence) equal the previous save's.
+
+| session | file | saves | fast | exact matches |
+|---|---|---:|---:|---:|
+| 2026-06-07 00:42-02:19 | gold (first labelling) | 89 | 12 | 4 |
+| 2026-06-07 23:57-01:15 | gold | 139 | 5 | 2 |
+| 2026-09-28 20:54-23:09 | rejection sample | 128 | 6 | 4 |
+| 2026-10-12 01:30-02:23 | wave 2, first pass | 85 | 12 | 2 |
+| 2026-10-20 20:33 | rejection sample (undone) | 8 | 6 | 1 |
+| the other 34 sessions | gold and rejection (v1.1 recheck), wave 2 (first pass and v1.3 recheck), rejection 20:05-20:13 and 20:23-20:27 | - | 0 | 0 |
+| second annotator (HTML tool, read separately) | 100 documents, 101 saves | - | 0 | 0 |
+
+- The official-evaluation field has no log of its own. Its `at` timestamps go with the label saves.
+- **The rule (2026-10-20).**
+  - The exact-match criterion misses carried-over displayed values (`tgcomment_@tengri_live:64421` at 20:33).
+  - So every fast save counts as unchecked, and all of them are queued.
+  - A document is queued even if it was saved again later: a later save at normal pace is no proof of review (today's first rejection pass, `7364d521...`, re-saved pre-filled labels at normal pace without review).
+  - Rule cell: «fast-save check: saved < 2 s after the previous document - check every field».
+
+**Queued**
+
+| source | fast saves | documents | fast save still the latest save | already queued (rule added to the row) | appended | queue | SHA-256 |
+|---|---:|---:|---:|---:|---:|---|---|
+| wave 2 (2026-10-12) | 12 | 9 | 8 | 4 | 5 (priority 7) | `wave2_v1.3_recheck_queue.csv`, 365 -> 370 | `6139909c27bb7864...` |
+| gold (June) | 17 | 17 | 13 | 5 | 12 (priority 5; official field «нет») | `gold_v1.3_recheck_queue.csv`, 124 -> 136 | `e0dc4d0387280960…` |
+| rejection sample (2026-09-28) | 6 | 6 | 5 | 1 was in queue 4 | 6 | new `data/annotation/recheck/rejection_fastsave_queue.csv`, without `--official-field` | `8d3c2113ec82b1b5...` |
+
+- The rejection-sample label file before this queue: `ba4cc527...`.
+- **Kappa and drift, counted on the first pass regardless of later saves:**
+  - 1 of the 12 wave-2 fast saves is a kappa document;
+  - 0 fast saves in wave 2 or gold are drift positions (counts only).
+- **The frozen kappa snapshot is unchanged:** `verify_frozen()` true, labels `37ddfe65...`.
+- **Checks:**
+  - the queues keep their order; only the rule cells of the already-queued rows changed, and the new rows come at the end; no duplicates;
+  - the real UI opened all three on copies: 370 (blind list mode, frozen snapshot), 136 (`--official-field`) and 6 documents, no error.
