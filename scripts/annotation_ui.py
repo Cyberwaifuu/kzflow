@@ -386,6 +386,7 @@ def load_row_into_model(row) -> None:
     """Кладёт сохранённые значения документа в session_state до отрисовки виджетов."""
     for key, value in model_from_row(row).items():
         st.session_state[key] = value
+    st.session_state.w_form_doc = str(row["doc_id"])      # форма несёт doc_id, для которого отрисована
     if official_mode():
         # Оценка чиновника - не метка: из файла оценок, в form_differs_from_row не входит.
         st.session_state.w_official = saved_official(row["doc_id"])
@@ -509,9 +510,35 @@ def _record_session_progress(doc_id) -> None:
         st.session_state.time_samples.append(dt)
 
 
+def form_mismatch() -> str | None:
+    """Причина отказа записи или None. Форма несёт doc_id, для которого её отрисовали (поле w_form_doc приходит из"""
+    on_screen = str(st.session_state.df.iloc[current_abs_pos()]["doc_id"])
+    form_doc = st.session_state.get("w_form_doc")
+    if form_doc != on_screen:
+        return f"форма относится к документу {form_doc}, а на экране {on_screen}"
+    if st.session_state.get("form_ready_doc") != on_screen:
+        return f"форма документа {on_screen} ещё не отрисована"
+    return None
+
+
+def refuse_stale_form(reason: str) -> None:
+    """Отказ записи: ничего не пишется; форма заново заполняется сохранёнными значениями документа на экране."""
+    row = st.session_state.df.iloc[current_abs_pos()]
+    load_row_into_model(row)
+    log_event("refused", reason="stale_form")
+    logger.warning("Отказ записи [{}] doc_id={}: {}", st.session_state.input_path.name, row["doc_id"], reason)
+    st.session_state.flash = ("error", f"НЕ СОХРАНЕНО: {reason}. Форма заново заполнена сохранёнными значениями "
+                                       f"этого документа — проверьте её и сохраните ещё раз.")
+
+
 def save_and_next() -> None:
     """on_click: валидирует, пишет строку, атомарно сохраняет всю таблицу, идёт
-    дальше. При ошибке валидации - flash и остаёмся на документе (ввод цел)."""
+    дальше. При ошибке валидации - flash и остаёмся на документе (ввод цел).
+    """
+    reason = form_mismatch()
+    if reason:
+        refuse_stale_form(reason)
+        return
     problems = validate()
     if problems:
         st.session_state.flash = ("error", "Нельзя сохранить: " + "; ".join(problems) + ".")
@@ -573,6 +600,10 @@ def unchanged_and_next() -> None:
     on_click «Без изменений -> дальше» (режим списка): метки верны, в parquet
     ничего не пишется (labeled_at не трогается), документ отмечается в прогрессе.
     """
+    reason = form_mismatch()
+    if reason:
+        refuse_stale_form(reason)
+        return
     row = st.session_state.df.iloc[current_abs_pos()]
     if form_differs_from_row(row):
         st.session_state.flash = (
@@ -597,6 +628,10 @@ def skip_doc() -> None:
     on_click «Пропустить»: помечает skip в notes, sentiment остаётся None (чтобы
     вернуться позже), сохраняет и идёт дальше. Валидация не требуется.
     """
+    reason = form_mismatch()
+    if reason:
+        refuse_stale_form(reason)
+        return
     abs_pos = current_abs_pos()
     df = st.session_state.df
     row = df.iloc[abs_pos]
@@ -918,6 +953,8 @@ def render_document() -> None:
             height=90,
             help="Кириллица и казахские буквы (ә ғ қ ң ө ұ ү і һ) поддерживаются.",
         )
+        # полями; запись проверяет, что это документ на экране (form_mismatch). Только для чтения.
+        st.text_input("Форма документа", key="w_form_doc", disabled=True)
 
     # --- Кнопки навигации (on_click - без st.rerun) ---
     st.divider()
@@ -932,6 +969,7 @@ def render_document() -> None:
                   on_click=unchanged_and_next)
     else:
         b3.button("Пропустить", key="nav_skip", use_container_width=True, on_click=skip_doc)
+    st.session_state.form_ready_doc = str(row["doc_id"])
 
     if blind:
         if st.session_state.get("use_hotkeys_blind", True):
