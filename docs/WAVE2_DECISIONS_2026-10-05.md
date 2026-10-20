@@ -1479,5 +1479,9 @@ Collected during the v1.3 recheck; the codebook (v1.3) is not changed until the 
   - **it is a marker rule, not a list of roles.** It also catches the speech of deputies, senators, experts and others, and texts with any quotation mark.
 - **The author applied the roles of rule (e) while labelling.** The «кто говорит» list of codebook v1.2.3 §3.3: executive authorities (the President and his Administration, the Government, ministries, akimats, the National Bank, state agencies) and the heads of state holdings and national companies. Not on it: deputies, ombudsmen, judges, experts, private persons, foreign officials.
   - So members of parliament got «нет»: W2-0085 (deputies) and W2-0762 (a senator).
-  - **«нет» therefore covers two cases:** no evaluation by an official, and a speaker outside the rule-(e) list. The field does not tell them apart.
+- **What the values mean** (correction, 2026-10-21):
+  - **«0»:** a listed official speaks without evaluating (directives, figures, plans).
+  - **«нет»:** either there is no attributed speech at all, or the speaker is outside the rule-(e) list (members of parliament, foreign leaders, industry associations, foreign companies).
+  - For the rule-(e) sensitivity analysis the two «нет» cases are equivalent: the rule does not fire in either.
+  - They would need separating only if the list were widened later.
 - The frozen kappa snapshot is unchanged (`verify_frozen()` true).
