@@ -908,6 +908,9 @@ Hotkeys need the English layout. The official field has no hotkey (mouse only).
        - `scripts/annotation_ui.py:818`: the «low_conf» walk mode of the UI.
        - The weights in `sentiment_finetune.py:135, 259` and `relevance_cv.py:73, 79, 396` are class or frame weights, not confidence.
      - **(c) The manifest records, per label file, the recheck commits that produced it.** The article can then state which codebook version the training labels follow.
+   - **Later decisions** (2026-10-21):
+     - the training text is `text_v5` from the pinned v5 for all three files; label-file text must equal it (`4d47b8f`);
+     - model selection with the three frames G, R and W: record «Model selection with three evaluation frames».
 4. **The next coder-2 package (v1.3 agreement sample): the page-file hash in the export** (2026-10-21; open, no code now).
    - The export must also carry the SHA-256 of the page file, or a build id tied to it.
    - `coder2_import` must check it, as it checks the items hash now.
@@ -1714,3 +1717,41 @@ Collected during the v1.3 recheck; the codebook (v1.3) is not changed until the 
   - No planned step relies on the lists staying sealed (2026-10-21):
     - the next agreement sample uses new documents and needs the old kappa list only to exclude it;
     - drift is final, computed on the frozen snapshot.
+
+## Model selection with three evaluation frames (2026-10-21, before any run on the new labels)
+
+**The frames.** The training labels (open task 3) come from three probability samples:
+
+| frame | file | documents (on-topic) | weight | population |
+|---|---|---|---|---|
+| G | gold | 500 (247) | 1/π, exact from the sampler code | eligible v1 documents, the 2026 gold draw |
+| R | rejection sample | 120 (20) | N_h/n_h; equal probability within a stratum is an assumption | keyword-rejected documents, 10-280 words |
+| W | wave 2 | 1,482 (455) | 1/π of the wave-2 design | the v5 frame, 282,414 documents (Σw = 282,406); Kish n_eff 741, on-topic 267 |
+
+W is the only probability sample of v5, the corpus the classifier scores.
+
+**1. Relevance: a clarification of rule item 9 of the checkpoint-2 review** (`scripts/relevance_select.py`), written before any run:
+- «All labelled documents» in item 9 meant G+R: the 620 documents that existed when the rule was written.
+- This is consistent with the recorded note that annotation wave 2 is the independent check («The independent check is annotation wave 2»). So:
+  - the winner, the indistinguishability test and the cheapest choice use the out-of-fold predictions on G+R only;
+  - W is in training and in the threshold selection (unweighted on-topic recall >= 0.90 inside each outer training fold), but not in the selection;
+  - W metrics are computed only after the choice is recorded.
+- The guards k/K and the Frame R false-positive share are unchanged (flags only).
+- The frames are not combined into one estimate.
+
+**2. The W check of the chosen configuration** (it never changes the choice):
+- Design-weighted precision, recall and calibration, overall and by layer.
+  - Calibration is CITL as in `relevance_diagnostics`: the mean Platt-calibrated p minus the observed on-topic share, with design weights.
+  - Every CI is a 95 % percentile bootstrap (`rcv.ci`) of near-duplicate groups resampled within the source (`rcv.bootstrap_stats`), as for the existing frame metrics.
+- **Two flags**, thresholds taken from the existing rules:
+  - (i) on-topic recall: the upper bound of the 95 % CI is below 0.90 (the recall target of the threshold rule);
+  - (ii) calibration: the CITL 95 % CI excludes 0 in any layer of W. This is the existing layer flag, applied to the three layers of W. It was quoted before this record and matches the author's description, so it is not adapted. From the `relevance_diagnostics` header:
+    > «Существенно» — CI CITL не содержит 0.
+    > «слой: CITL выбранной конфигурации существенно ≠ 0 хотя бы в одном слое Frame G — флаг. Слои Frame R флаг не поднимают.»
+- **Open, to be decided and recorded before any W metric is computed:** what a raised flag triggers. Either a recorded limitation, or recalibration with design weights and cross-fitting on W.
+
+**3. Sentiment: unchanged** as recorded on 2026-10-11 (`scripts/sentiment_select.py`, `docs/SENTIMENT_MODEL_DESIGN_2026-10-11.md`):
+- the main criterion is the out-of-fold MSE(S), unweighted, on all labelled on-topic documents: now 722 (247 + 20 + 455);
+- guard G2 is CITL per frame x layer with design weights in the frames gold and wave2;
+- G0, G1 and the fallback are as recorded.
+- **Limitation (the asymmetry).** For sentiment, W is part of the selection (the MSE and guard G2). So there is no independent check, and the W-based sentiment metrics of the chosen configuration are optimistic, unlike relevance.
