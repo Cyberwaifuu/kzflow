@@ -1362,6 +1362,16 @@ Recorded before any count below. Labels are read only; none was changed. The cou
   - the form carries the doc_id it was rendered for (`w_form_doc`), and saving is refused until the form of the document on screen has rendered (`form_ready_doc`);
   - «Сохранить», «Без изменений» and «Пропустить» are refused otherwise; nothing is written, and the form is refilled with that document's saved values;
   - tests: `tests/test_annotation_ui_stale_form.py`, written first; on the old code a stale form overwrote the next document.
+- **The likely mechanism (found 2026-10-21).** In the old blind-mode Enter handler (`hotkeys_js`, «enter» -> `nav_save`, since `72c35bc`), a held Enter produced **6 saves**: key auto-repeat was not ignored.
+  - Shown by running the handler's JS with a fake DOM: one keydown and five auto-repeat keydowns gave six button clicks.
+  - The same handler also saved on Shift+Enter, and it read `e.key`, so it depended on the keyboard layout.
+  - **Scope.** The blind handler was active in the wave-2 first pass, which contains the fast saves of 2026-10-12. The gold (June) and rejection-sample sessions (2026-09-28, 2026-10-20 20:33) ran in the normal mode. There Enter came only from the optional `streamlit-shortcuts` mapping, behind a sidebar switch that is off by default. That handler's auto-repeat behaviour was not tested, so for those sessions the mechanism is not established.
+- **Fixed by the new save hotkey (`95c24c6`):**
+  - Enter / Shift+Enter by `event.code`, with `event.repeat` ignored;
+  - a hotkey save is refused within 2 s after the document has rendered, with a visible message;
+  - the form guard (`01be7b9`) still applies;
+  - Enter was removed from the `streamlit-shortcuts` mapping;
+  - tests: `tests/test_annotation_ui_save_hotkey.py`.
 
 **Every save log, read-only.** A fast save is a save less than 2 s after the previous save of another document. An exact match is a fast save whose labels (sentiment, topics, confidence) equal the previous save's.
 

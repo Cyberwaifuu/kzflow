@@ -1,5 +1,6 @@
 # Pinned environment of the Windows runs (Python 3.14.2), from pip freeze.
 # Install torch first: pip install torch==2.14.0+cpu --index-url https://download.pytorch.org/whl/cpu
+# The annotation UI hotkey tests need Node.js in PATH.
 altair==6.1.0
 annotated-doc==0.0.5
 anyio==4.13.0
