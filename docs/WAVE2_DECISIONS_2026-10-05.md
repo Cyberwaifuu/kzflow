@@ -890,6 +890,8 @@ Hotkeys need the English layout. The official field has no hotkey (mouse only).
      - no sampled document is dropped, because that would break the design weights.
    - **The v1.3 training-label versions** (as each queue closes):
      - wave 2: `data/annotation/wave2/labelling/backups/wave2_for_labeling_v1.3_training_labels_20261021.parquet`, SHA-256 `49ee08746608bb80bdc5e6ce2219e524ed94663fcadbdd71d7a185d082b4c5b5` (read-only copy; the working file is in `.gitignore`). Record: «Wave-2 v1.3 recheck queue closed».
+     - gold: `data/annotation/sample_for_labeling.parquet` as committed with the record «Gold v1.3 recheck queue closed», SHA-256 `921addc9573b70ac1a251c2993d2b63832d0c1cf98f11dbd87211aedb3403d89` (in git).
+     - rejection sample: `data/annotation/filter_rejected_sample_2026-09-10.parquet` of `2df939d`, SHA-256 `f718ef347d8d203c60d5dbe619012cb0cc911566ed730d58c2d474a7aca163e0` (in git).
 4. **The next coder-2 package (v1.3 agreement sample): the page-file hash in the export** (2026-10-21; open, no code now).
    - The export must also carry the SHA-256 of the page file, or a build id tied to it.
    - `coder2_import` must check it, as it checks the items hash now.
@@ -1550,3 +1552,31 @@ Collected during the v1.3 recheck; the codebook (v1.3) is not changed until the 
   - For the rule-(e) sensitivity analysis the two «нет» cases are equivalent: the rule does not fire in either.
   - They would need separating only if the list were widened later.
 - The frozen kappa snapshot is unchanged (`verify_frozen()` true).
+
+## Gold v1.3 recheck queue closed (2026-10-21)
+
+- **All 138 items saved** (progress: 138 `saved`, none outside the queue), and **every one of the 138 has an official-field value**.
+- **The gold label file** `data/annotation/sample_for_labeling.parquet`:
+  - SHA-256 before the queue: `c25bb1e55655fb61db3a9fa6e3f0f9e11a8ff76c8000dd19c53b8ca21d01ae86`;
+  - SHA-256 after: `921addc9573b70ac1a251c2993d2b63832d0c1cf98f11dbd87211aedb3403d89`.
+- **Label changes against the pinned gold** (`c25bb1e5...`, git `8edec17`; all 500 rows). 97 documents changed, all of them in the queue. `label_actor_confirmed` and the notes are unchanged.
+
+  | field | changed | detail |
+  |---|---:|---|
+  | relevance | 41 | `off_topic` -> on-topic 37, on-topic -> `off_topic` 4 |
+  | topic set (relevance included) | 60 | |
+  | sentiment | 28 | 0 -> +1: 13; +1 -> 0: 7; -1 -> 0: 4; 0 -> -1: 4 |
+  | confidence | 70 | 3 -> 2: 36; 2 -> 3: 34 |
+
+  - On-topic: 214 -> 247 (gold has no code-switching field).
+- **Drift is unchanged.** It is computed against the pinned gold (`wave2_kappa.gold_at_commit`, `c25bb1e5...`) and the frozen wave-2 snapshot.
+  - Recomputed in memory (aggregates only), it equals the recorded `logs/wave2/kappa_drift.json`.
+  - `verify_frozen()` true.
+- **The official-field file** `data/annotation/recheck/gold_v1.3_recheck_queue.official.json`, SHA-256 `06817f04f59debdbbeffdc6f554abf3e79c5889bdd8d74ebe776d62ea22c4a2e`.
+  - The 41 candidates: +1: 9, 0: 9, -1: 1, «нет»: 22.
+  - The other 97: «нет» 92, 0: 5.
+- **The sessions** (2026-10-21 00:30-02:30, code of `95c24c6`): 150 saves.
+  - 6 saves came less than 2 s after the previous document: 01:10:06-01:10:11, queue positions 21-26, about 1 s apart.
+  - All 6 re-saved values identical to each document's earlier save at normal pace (01:01-01:03), so the burst changed no label.
+  - At about 1 s per save, these were mouse saves. The hotkey's 2 s rule would have refused them.
+  - No save was refused by the stale-form guard or by the hotkey rule.
