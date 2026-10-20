@@ -876,7 +876,7 @@ Hotkeys need the English layout. The official field has no hotkey (mouse only).
        - on the real files: the map is accepted, and the copy from `sealed/backups/` under the map's name is refused by its hash.
      - Negative controls: three module mutants (hash, name and structure checks removed), each caught.
 3. **The training loader for the final training set** (2026-10-20; open, no code now).
-   - **When:** after the three v1.3 queues close: the wave-2 v1.3 recheck queue, the wave-2 official-evaluation queue (72) and the gold v1.3 queue.
+   - **When:** after the four v1.3 queues close: the wave-2 v1.3 recheck queue, the wave-2 official-evaluation queue (72), the gold v1.3 queue and the rejection-sample v1.3 queue (2026-10-20; was «three»).
    - **Why:** the training, scoring and sentiment code reads the labels through `rv.load_labels()`, that is `rv.LABEL_FILES` (the working gold and recall files). `load_labels` checks the hard-coded `EXPECTED_ROWS` = 620 and `EXPECTED_ON_TOPIC` = 233 (`scripts/relevance_v0.py`). Once the gold v1.3 recheck changes the on-topic count, every caller stops. The versions pinned in `8c41104` (gold `8edec17`, recall `7bd83f9`) serve only the drift rule and the test count checks; the final relevance classifier and the sentiment model must read the labels after the recheck.
    - **The redesign:**
      - add the wave-2 labels;
@@ -1251,3 +1251,50 @@ Recorded before any count below. Labels are read only; none was changed. The cou
 - Checks:
   - the queues keep their order; only the 9 rule cells changed (by appending the rule), and the new rows come at the end; no duplicates;
   - the real UI opened both queues on copies (the wave-2 frozen snapshot, blind list mode; the gold blob, `--official-field`): 365 and 124 documents, no error.
+
+## v1.3 recheck queue 4: the rejection sample (2026-10-20)
+
+**Near-duplicates across the label files** (read-only, 2026-10-20)
+- Rule: the rule of the CV grouping and of the wave-2 frame (`build_wave2_sample`): character 5-grams of the normalized text, Jaccard >= 0.8, exact pair search.
+- Population: the 1,482 wave-2 sample items (the drift positions are not included), the 500 gold documents and the 120 rejection-sample documents. Parallel halves belong to one document and add no groups.
+- Counts:
+
+  | where | groups | documents |
+  |---|---:|---:|
+  | within wave 2 | 10 | 29 |
+  | within gold | 2 | 5 (the CV's `NEAR_DUP_GROUPS`) |
+  | within the rejection sample | 0 | - |
+  | wave 2 ↔ gold or the rejection sample | 0 | - |
+  | gold ↔ the rejection sample | 0 | - |
+
+- **How this relates to the 12 duplicated texts** (checkpoint record above):
+  - the «12 rows with duplicated texts» are the rows of 3 texts repeated verbatim (6 + 4 + 2 rows, so 9 extra copies);
+  - all 12 lie in 3 of the 10 groups, which hold 13 rows (one more near copy);
+  - the other 7 groups (16 rows) are near but not identical texts.
+- **Groups whose members carry different relevance or sentiment labels: 0** (working labels of wave 2 and gold). Nothing was appended under the §3.11 rule.
+
+**The rejection sample was in no v1.3 queue.** It is training data under `rv.LABEL_FILES`, and it had not been checked against the v1.3 decisions.
+- The same filters as for gold were applied, and every hit was read.
+- The fee rule gave 0 hits.
+- Topic completeness gave 1 candidate, which is already in the queue.
+
+**The queue.** `data/annotation/recheck/rejection_v1.3_recheck_queue.csv`, 10 documents, SHA-256 `2f70dad1ccf82cb08c93aa4e2714b13b89241f76c380a8f075a0933cd5cc4ed4`.
+
+| priority | what | documents |
+|---|---|---:|
+| a | official-evaluation candidates: government, on-topic, official-speech marker (the criterion that gave the 41 in gold); sentiment = the author's own evaluation, plus the official-evaluation field | 5 |
+| 1 | likely change: `off_topic` -> on-topic by §3.8 | 1 |
+| 2 | to check: §3.6, fines as policy, private money for study, debates with an economic theme | 3 after merging with a |
+| 3 | the §3.8 marker rule only | 1 after merging |
+
+- For documents outside priority a, the official-evaluation field is answered «нет».
+- **The official-evaluation sensitivity set is now 72 wave-2 + 41 gold + 5 rejection-sample = 118 documents.**
+- The rejection-sample label file `data/annotation/filter_rejected_sample_2026-09-10.parquet`: SHA-256 `ae5415578e1cc7ca3ce3d117f0c8de3614af07cdddb447c7e273e4858598de62` before and after building the queue. It equals the git blob.
+- **Checks:**
+  - R1 still passes with the file in `data/annotation/recheck/`: the drift rule reads only its six pinned lists (`8c41104`). `test_wave2_labelling`: 41 PASS, 0 FAIL.
+  - The real UI opened the queue with `--official-field` on a temporary copy: 10 documents in order, no error.
+- **UI command:**
+
+  ```powershell
+  venv\Scripts\python -m streamlit run scripts/annotation_ui.py -- --input data/annotation/filter_rejected_sample_2026-09-10.parquet --order-file data/annotation/recheck/rejection_v1.3_recheck_queue.csv --official-field
+  ```
