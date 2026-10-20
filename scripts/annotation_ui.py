@@ -80,6 +80,8 @@ except Exception:  # noqa: BLE001 - любой сбой импорта = про�
 # Подписи кнопок тональности (используются и для hot-keys по тексту кнопки).
 SENT_LABELS = {1: "⊕ Позитив (+1)", 0: "○ Нейтрал (0)", -1: "⊖ Негатив (−1)"}
 SAVE_LABEL = "Сохранить и далее →"
+# Сохранение клавишей (Enter / Shift+Enter) - не раньше чем через столько секунд после показа документа (2026-10-21).
+HOTKEY_MIN_SECONDS = 2.0
 CONF_LABELS = {1: "1 — low", 2: "2 — med", 3: "3 — high"}
 # Подписи кнопок пресетов слепого режима (annotation_helpers.BLIND_PRESETS).
 PRESET_LABELS = {"A": "[0] off_topic · тон 0 · уверенность 3",
@@ -650,6 +652,44 @@ def skip_doc() -> None:
     advance()
 
 
+# Горячие клавиши сохранения
+def hotkey_refusal() -> str | None:
+    """Причина отказа сохранения клавишей или None: документ показан меньше HOTKEY_MIN_SECONDS назад."""
+    ready_at = st.session_state.get("form_ready_at")
+    if ready_at is None:
+        return "форма документа ещё не отрисована"
+    dt = time.time() - ready_at
+    if dt < HOTKEY_MIN_SECONDS:
+        return (f"документ показан {dt:.1f} с назад — клавишей можно сохранить не раньше чем через "
+                f"{HOTKEY_MIN_SECONDS:.0f} с")
+    return None
+
+
+def _refuse_hotkey(reason: str, keys: str) -> None:
+    row = st.session_state.df.iloc[current_abs_pos()]
+    log_event("refused", reason="hotkey_early")
+    logger.info("Клавиша {} отклонена [{}] doc_id={}: {}", keys, st.session_state.input_path.name, row["doc_id"], reason)
+    st.session_state.flash = ("warning", f"НЕ СОХРАНЕНО ({keys}): {reason}. Проверьте документ и нажмите ещё раз.")
+
+
+def hotkey_save() -> None:
+    """on_click скрытой кнопки Enter: правило 2 с, затем save_and_next (проверка формы - внутри него)."""
+    reason = hotkey_refusal()
+    if reason:
+        _refuse_hotkey(reason, "Enter")
+        return
+    save_and_next()
+
+
+def hotkey_unchanged() -> None:
+    """on_click скрытой кнопки Shift+Enter: правило 2 с, затем unchanged_and_next (проверка формы - внутри)."""
+    reason = hotkey_refusal()
+    if reason:
+        _refuse_hotkey(reason, "Shift+Enter")
+        return
+    unchanged_and_next()
+
+
 # Фильтры
 def set_filter(name: str) -> None:
     """on_click: меняет набор обхода (order) и сбрасывает указатель."""
@@ -776,16 +816,20 @@ def render_sidebar() -> None:
             st.subheader("Горячие клавиши")
             st.checkbox("Включить", value=True, key="use_hotkeys_blind",
                         help="1/2/3 — тональность +1/0/−1; 4/5/6 — уверенность 1/2/3; "
-                             "y/n — code-switching да/нет; Enter — сохранить. "
+                             "y/n — code-switching да/нет; Enter — сохранить, Shift+Enter — без изменений "
+                             "(режим списка); клавишей — не раньше чем через 2 с после показа документа. "
                              "0 — пресет off_topic: тон 0, уверенность 3; 9 — то же, уверенность 2. "
                              "Пресет только заполняет форму: code-switching — вручную, сохранить — Enter. "
                              "В поле ввода (темы, примечания) клавиши не срабатывают.")
             return
         st.subheader("Hot-keys (β)")
+        st.checkbox("Enter — сохранить, Shift+Enter — без изменений", value=True, key="use_save_hotkey",
+                    help="Shift+Enter — только в режиме списка. Клавишей — не раньше чем через 2 с после показа "
+                         "документа; в примечаниях Enter — перевод строки. Раскладка не важна.")
         if _SHORTCUTS_AVAILABLE:
             st.checkbox(
-                "Включить 1/2/3 + Enter", key="use_hotkeys",
-                help="1=Позитив, 2=Нейтрал, 3=Негатив, Enter=Сохранить. Бета — если мешает, выключите.",
+                "Включить 1/2/3", key="use_hotkeys",
+                help="1=Позитив, 2=Нейтрал, 3=Негатив. Бета — если мешает, выключите.",
             )
         else:
             st.session_state.use_hotkeys = False
@@ -969,21 +1013,30 @@ def render_document() -> None:
                   on_click=unchanged_and_next)
     else:
         b3.button("Пропустить", key="nav_skip", use_container_width=True, on_click=skip_doc)
+    # Скрытые кнопки клавиш сохранения (2026-10-21): Enter / Shift+Enter жмут их, а не видимые кнопки, - колбэк
+    st.html("<style>.st-key-nav_save_hotkey, .st-key-nav_unchanged_hotkey {display: none;}</style>")
+    st.button("Enter", key="nav_save_hotkey", on_click=hotkey_save)
+    if st.session_state.list_mode:
+        st.button("Shift+Enter", key="nav_unchanged_hotkey", on_click=hotkey_unchanged)
+    # время первой отрисовки - для правила 2 с у клавиш.
+    if st.session_state.get("form_ready_doc") != str(row["doc_id"]):
+        st.session_state.form_ready_at = time.time()
     st.session_state.form_ready_doc = str(row["doc_id"])
 
+    if st.session_state.get("use_hotkeys_blind", True) if blind else st.session_state.get("use_save_hotkey", True):
+        st.iframe(H.save_hotkey_js("nav_save_hotkey", "nav_unchanged_hotkey" if st.session_state.list_mode else None),
+                  width=1, height=1)
     if blind:
         if st.session_state.get("use_hotkeys_blind", True):
-            st.iframe(H.hotkeys_js({**H.BLIND_HOTKEYS, **H.BLIND_PRESET_HOTKEYS}), width=1, height=1)
+            st.iframe(H.hotkeys_js(H.BLIND_UI_HOTKEYS), width=1, height=1)
         return
 
-    # Опциональные hot-keys: связываем клавиши с кнопками по тексту.
     if st.session_state.get("use_hotkeys") and _SHORTCUTS_AVAILABLE:
         try:
             add_keyboard_shortcuts({
                 "1": SENT_LABELS[1],
                 "2": SENT_LABELS[0],
                 "3": SENT_LABELS[-1],
-                "Enter": SAVE_LABEL,
             })
         except Exception:  # noqa: BLE001 - hot-keys необязательны, рендер не ломаем
             pass

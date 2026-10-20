@@ -100,6 +100,8 @@ BLIND_PRESETS: dict[str, dict] = {
     "B": {"sentiment": 0, "topics": ["off_topic"], "confidence": 2},
 }
 BLIND_PRESET_HOTKEYS: dict[str, str] = {"0": "btn_preset_A", "9": "btn_preset_B"}
+# (2026-10-21). BLIND_HOTKEYS не меняется: из него собирается пакет второго разметчика.
+BLIND_UI_HOTKEYS: dict[str, str] = {k: v for k, v in {**BLIND_HOTKEYS, **BLIND_PRESET_HOTKEYS}.items() if k != "enter"}
 
 
 def hotkeys_js(mapping: dict[str, str]) -> str:
@@ -119,6 +121,31 @@ def hotkeys_js(mapping: dict[str, str]) -> str:
         "  };\n"
         "  if (doc.__w2HotkeyHandler) doc.removeEventListener('keydown', doc.__w2HotkeyHandler);\n"
         "  doc.__w2HotkeyHandler = handler;\n"
+        "  doc.addEventListener('keydown', handler);\n"
+        "})();\n</script>"
+    )
+
+
+def save_hotkey_js(save_key: str, unchanged_key: str | None = None) -> str:
+    """JS клавиши сохранения (2026-10-21): Enter жмёт кнопку save_key, Shift+Enter - unchanged_key (если задан)."""
+    return (
+        "<script>\n(function () {\n"
+        "  const doc = window.parent.document;\n"
+        f"  const SAVE = {json.dumps(save_key)}, UNCHANGED = {json.dumps(unchanged_key)};\n"
+        "  const handler = function (e) {\n"
+        "    if (e.code !== 'Enter' && e.code !== 'NumpadEnter') return;\n"
+        "    const t = e.target, tag = ((t && t.tagName) || '').toLowerCase();\n"
+        "    if (tag === 'input' || tag === 'textarea' || tag === 'select' || (t && t.isContentEditable)) return;\n"
+        "    if (e.ctrlKey || e.altKey || e.metaKey) return;\n"
+        "    if (e.repeat) { e.preventDefault(); return; }\n"
+        "    const key = e.shiftKey ? UNCHANGED : SAVE;\n"
+        "    if (!key) return;\n"
+        "    const box = doc.querySelector('.st-key-' + CSS.escape(key));\n"
+        "    const btn = box && box.querySelector('button');\n"
+        "    if (btn) { e.preventDefault(); btn.click(); }\n"
+        "  };\n"
+        "  if (doc.__w2SaveHotkeyHandler) doc.removeEventListener('keydown', doc.__w2SaveHotkeyHandler);\n"
+        "  doc.__w2SaveHotkeyHandler = handler;\n"
         "  doc.addEventListener('keydown', handler);\n"
         "})();\n</script>"
     )

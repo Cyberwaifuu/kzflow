@@ -164,7 +164,9 @@ def preset_scenario(d: Path, script: Path = UI_SCRIPT) -> tuple[dict[str, bool],
     with ui(path, d / "logs", script) as at:
         hk = injected_map(at)
         seen = {"map": hk, "help": str(at.checkbox(key="use_hotkeys_blind").help or ""),
-                "labels": [str(b.label) for b in at.button if b.key and b.key in {hk.get("0"), hk.get("9")}]}
+                "labels": [str(b.label) for b in at.button if b.key and b.key in {hk.get("0"), hk.get("9")}],
+                "save_js": any('const SAVE = "nav_save_hotkey"' in str(getattr(el.proto, "srcdoc", ""))
+                               for el in at.get("iframe"))}
         # Комментарий без ответа о code-switching: 0 -> форма заполнена, файл не тронут; Enter - отказ.
         go(at, c1)
         raw = path.read_bytes()
@@ -423,9 +425,13 @@ def main(out_dir: Path | None = None) -> None:
     print("\n[B8] пресеты off_topic")
     r, seen = preset_scenario(case_dir("preset"))
     hk = seen["map"]
-    check({k: hk.get(k) for k in OLD_HOTKEYS_LITERAL} == OLD_HOTKEYS_LITERAL
-          and set(hk) == set(OLD_HOTKEYS_LITERAL) | set(PRESET_LITERAL),
-          f"на странице прежние клавиши без изменений и новые 0, 9 ({sorted(hk)})")
+    # С 2026-10-21 Enter - отдельный обработчик save_hotkey_js (скрытая кнопка nav_save_hotkey, правило 2 с,
+    # event.code, без автоповтора): в карте цифр его нет.
+    old_no_enter = {k: v for k, v in OLD_HOTKEYS_LITERAL.items() if k != "enter"}
+    check({k: hk.get(k) for k in old_no_enter} == old_no_enter
+          and set(hk) == set(old_no_enter) | set(PRESET_LITERAL),
+          f"на странице прежние клавиши без изменений (кроме Enter) и новые 0, 9 ({sorted(hk)})")
+    check(seen["save_js"], "Enter на странице — обработчик клавиши сохранения (nav_save_hotkey)")
     check(H.BLIND_HOTKEYS == OLD_HOTKEYS_LITERAL,
           "BLIND_HOTKEYS не изменён: пакет второго разметчика собирается как прежде")
     check(all(s in seen["help"] for s in ("0 —", "9 —", "off_topic")),
