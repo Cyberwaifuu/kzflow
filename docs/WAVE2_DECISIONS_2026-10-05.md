@@ -1311,3 +1311,22 @@ Recorded before any count below. Labels are read only; none was changed. The cou
   - the 5 candidates (priority a): 0, 0, +1, «нет», «нет»;
   - the other 5: «нет».
   - On-topic and the counts the training loader expects do not change (19 on-topic in this file).
+
+**Queue 4 reopened and relabelled (2026-10-20).** The first pass (`7364d521...`) re-saved the pre-filled labels without applying the v1.3 decisions. The queue was reopened and relabelled.
+- **Final SHA-256 after:** `2305eeff15f00b1dc8199ea5a065441b955b4c299c8f6fc8e843e6f6ae47ae14` (the previous committed version was `7364d521...`).
+- **Against `7364d521...`:** only the 10 queued documents changed. All 10 have a new `labeled_at`, and 6 label values changed:
+
+  | doc_id | field | old -> new |
+  |---|---|---|
+  | `tgpost_@KZgovernment:22898` | topic | `tariffs` -> `other` |
+  | `tgpost_@ulysmediatg:23258` | topic | `off_topic` -> `other` |
+  | `tgpost_@kursivm:41830` | confidence | 2 -> 3 |
+  | `tgcomment_@tengri_live:64421` | confidence | 3 -> 2 |
+  | `tgpost_@samrukkazynaofficial:9086` | confidence | 3 -> 2 |
+  | `tgpost_@samrukkazynaofficial:8415` | confidence | 2 -> 3 |
+
+  - No sentiment changed. The same 120 rows in the same order; the Arrow schema is unchanged.
+- **`.official.json` is unchanged in its values:** the 5 candidates are still 0, 0, +1, «нет», «нет», and the other 5 «нет». The file was re-saved, so only its `at` timestamps are new.
+- **On-topic in the rejection sample: 19 -> 20.** So `rv.load_labels()` on the working files now refuses: «620 строк / 234 on-topic, ожидали 620 / 233».
+  - This is expected and covered by open task 3. No code was changed.
+  - The tests are not affected: the relevance count checks read the pinned git versions (`8c41104`), and no test reaches the working-file loader (`test_relevance_score` replaces `labelled_units`).
