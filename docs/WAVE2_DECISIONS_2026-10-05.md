@@ -1385,3 +1385,14 @@ Recorded before any count below. Labels are read only; none was changed. The cou
 - **Checks:**
   - the queues keep their order; only the rule cells of the already-queued rows changed, and the new rows come at the end; no duplicates;
   - the real UI opened all three on copies: 370 (blind list mode, frozen snapshot), 136 (`--official-field`) and 6 documents, no error.
+
+**The rejection-sample fast-save queue closed (2026-10-20): 6 of 6.**
+- Label file `data/annotation/filter_rejected_sample_2026-09-10.parquet`:
+  - SHA-256 before: `ba4cc527f7b8c39bc6946aaea99d6e4fd1220a9d7c0a5389325366f4e034945b`;
+  - SHA-256 after: `f718ef347d8d203c60d5dbe619012cb0cc911566ed730d58c2d474a7aca163e0`;
+  - an intermediate state `c231ed08...`, with 5 of 6 reviewed (`tgpost_@KZgovernment:22898` not yet), was not committed.
+- **Against `ba4cc527...`:**
+  - only the 6 queued documents changed, all saved (progress: 6 `saved`);
+  - no label value changed; only `labeled_at`, in those 6 rows;
+  - the same 120 rows in the same order; the Arrow schema is unchanged; on-topic is still 20.
+- **The sessions** (21:01-21:07): 6 saves, none less than 2 s after the previous document, and no save refused by the stale-form check (`01be7b9`).
