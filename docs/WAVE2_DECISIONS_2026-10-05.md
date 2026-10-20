@@ -1298,3 +1298,16 @@ Recorded before any count below. Labels are read only; none was changed. The cou
   ```powershell
   venv\Scripts\python -m streamlit run scripts/annotation_ui.py -- --input data/annotation/filter_rejected_sample_2026-09-10.parquet --order-file data/annotation/recheck/rejection_v1.3_recheck_queue.csv --official-field
   ```
+
+**Queue 4 closed (2026-10-20): 10 of 10.**
+- The rejection-sample label file `data/annotation/filter_rejected_sample_2026-09-10.parquet`:
+  - SHA-256 before: `ae5415578e1cc7ca3ce3d117f0c8de3614af07cdddb447c7e273e4858598de62`;
+  - SHA-256 after: `7364d521074b40dde093e14f8ca9be539f2169478e5c0a1c811b7c5ca72593ca`.
+- **Against the git version** (every column, matched by `doc_id`):
+  - no label value changed: sentiment, topic, confidence, actor and notes are the same in all 120 rows;
+  - the only change is `labeled_at` in 10 rows, exactly the 10 queued documents. All 10 were saved (`saved` in the progress file), so the re-saves only updated the timestamp;
+  - the same 120 rows in the same order; the Arrow schema is unchanged.
+- **The official-evaluation field** (`rejection_v1.3_recheck_queue.official.json`):
+  - the 5 candidates (priority a): 0, 0, +1, «нет», «нет»;
+  - the other 5: «нет».
+  - On-topic and the counts the training loader expects do not change (19 on-topic in this file).
