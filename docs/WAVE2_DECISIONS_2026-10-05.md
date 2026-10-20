@@ -876,7 +876,7 @@ Hotkeys need the English layout. The official field has no hotkey (mouse only).
        - on the real files: the map is accepted, and the copy from `sealed/backups/` under the map's name is refused by its hash.
      - Negative controls: three module mutants (hash, name and structure checks removed), each caught.
 3. **The training loader for the final training set** (2026-10-20; open, no code now).
-   - **When:** after the four v1.3 queues close: the wave-2 v1.3 recheck queue, the wave-2 official-evaluation queue (72), the gold v1.3 queue and the rejection-sample v1.3 queue (2026-10-20; was «three»).
+   - **When:** after the four v1.3 queues close: the wave-2 v1.3 recheck queue, the wave-2 official-evaluation queue (72), the gold v1.3 queue and the rejection-sample v1.3 queue (2026-10-20; was «three»). The four are closed. Also after the two §3.6 named-benefit queues close (2026-10-21; record «§3.6 named-benefit search: documents queued»).
    - **Why:** the training, scoring and sentiment code reads the labels through `rv.load_labels()`, that is `rv.LABEL_FILES` (the working gold and recall files). `load_labels` checks the hard-coded `EXPECTED_ROWS` = 620 and `EXPECTED_ON_TOPIC` = 233 (`scripts/relevance_v0.py`). Once the gold v1.3 recheck changes the on-topic count, every caller stops. The versions pinned in `8c41104` (gold `8edec17`, recall `7bd83f9`) serve only the drift rule and the test count checks; the final relevance classifier and the sentiment model must read the labels after the recheck.
    - **The redesign:**
      - add the wave-2 labels;
@@ -892,6 +892,22 @@ Hotkeys need the English layout. The official field has no hotkey (mouse only).
      - wave 2: `data/annotation/wave2/labelling/backups/wave2_for_labeling_v1.3_training_labels_20261021.parquet`, SHA-256 `49ee08746608bb80bdc5e6ce2219e524ed94663fcadbdd71d7a185d082b4c5b5` (read-only copy; the working file is in `.gitignore`). Record: «Wave-2 v1.3 recheck queue closed».
      - gold: `data/annotation/sample_for_labeling.parquet` as committed with the record «Gold v1.3 recheck queue closed», SHA-256 `921addc9573b70ac1a251c2993d2b63832d0c1cf98f11dbd87211aedb3403d89` (in git).
      - rejection sample: `data/annotation/filter_rejected_sample_2026-09-10.parquet` of `2df939d`, SHA-256 `f718ef347d8d203c60d5dbe619012cb0cc911566ed730d58c2d474a7aca163e0` (in git).
+     - **The wave-2 and gold versions are provisional** until the two named-benefit queues close (2026-10-21).
+       - Then the wave 2 version becomes a new dated read-only copy of the label file (path and SHA-256 recorded), replacing `49ee0874...`.
+       - The gold version becomes the new committed hash, replacing `921addc9...`.
+       - The rejection sample has no named-benefit queue, so `f718ef34...` stays.
+   - **The author's additions to the approved plan** (2026-10-21):
+     - **(a) The official-evaluation field is never a training target.**
+       - The sentiment target is the post author's evaluation (option (a) of «Step 3. §11 rule (e)»).
+       - The field stays in its own files (`*.official.json` next to the queues), used only by the rule-(e) sensitivity analysis.
+       - The loader does not read these files.
+     - **(b) Label confidence** (read-only check, 2026-10-21). No training, selection or evaluation code of the models uses `label_confidence` as a weight or a filter. The places that read it:
+       - `scripts/relevance_cv.py:575-577`: `conf3` feeds only the reported metric `k_of_K_conf3` (k of K on confidence-3 documents, next to `k_of_K`). It does not touch training, the threshold or calibration. `relevance_report.py:477, 921` print it.
+       - `scripts/relevance_v0.py:583-584` and `relevance_report.py:178-181`: the confidence distribution in reports.
+       - `scripts/coder2_package.py:271`: a filter, but not in a model. The wave-2 calibration pool for the second coder excludes confidence 1.
+       - `scripts/annotation_ui.py:818`: the «low_conf» walk mode of the UI.
+       - The weights in `sentiment_finetune.py:135, 259` and `relevance_cv.py:73, 79, 396` are class or frame weights, not confidence.
+     - **(c) The manifest records, per label file, the recheck commits that produced it.** The article can then state which codebook version the training labels follow.
 4. **The next coder-2 package (v1.3 agreement sample): the page-file hash in the export** (2026-10-21; open, no code now).
    - The export must also carry the SHA-256 of the page file, or a build id tied to it.
    - `coder2_import` must check it, as it checks the items hash now.
@@ -1580,3 +1596,62 @@ Collected during the v1.3 recheck; the codebook (v1.3) is not changed until the 
   - All 6 re-saved values identical to each document's earlier save at normal pace (01:01-01:03), so the burst changed no label.
   - At about 1 s per save, these were mouse saves. The hotkey's 2 s rule would have refused them.
   - No save was refused by the stale-form guard or by the hotkey rule.
+
+## §3.6 named-benefit search: documents queued (2026-10-21)
+
+- **Why:** the §3.6 clarification «a benefit named for a stated group -> +1» (agreement 4 of «Codebook v1.3: the decisions», committed in `344baa7`) came after most saves. Documents saved earlier could carry 0 where the clarification gives +1.
+- **Selection** (read-only, author's markers):
+  - layer `government`, on-topic, sentiment 0;
+  - a benefit marker in the text;
+  - last save earlier than the `344baa7` commit time, 2026-10-21 01:35:46 +05 (`labeled_at` is local time).
+  - Wave 2: the 1,482 sample items; the 20 drift positions are not searched.
+- **Markers** (Python `re`, case-insensitive):
+
+  ```
+  обеспечива\w*[^.\n]{0,80}?для\s+населени\w*|доступност\w*
+  |поддерж\w*\s+(?:\w+\s+){0,2}(?:дет(?:ей|и|ям|ьми|ях|ск\w*)|сем(?:ей|ьи|ьям|ьями|ьях|ья|ью)|многодетн\w*|предпринимател\w*)
+  |қолжетімді\w*[^.\n]{0,80}?қамтамасыз|халық\s+үшін|тұрғындар\w*\s+(?:\w+\s+){0,2}үшін
+  ```
+
+  - The pattern is one line; it is split here for reading.
+  - Controls: 7 positive and 6 negative phrases, all classified correctly.
+  - The markers are narrow, so the search is not exhaustive.
+- **Result:**
+
+  | file | with a marker | saved after `344baa7` | queued | kappa documents |
+  |---|---:|---:|---:|---:|
+  | wave 2 | 1 | 0 | 1 | 0 |
+  | gold | 1 | 0 | 1 | - |
+  | rejection sample | 0 | 0 | 0 (no queue) | - |
+
+- **Queue rule** (in each row): «§3.6 named-benefit clarification (1431b7eb): a benefit named for a stated group -> +1; importance alone -> 0».
+- **Files:**
+  - `data/annotation/wave2/recheck/wave2_named_benefit_queue.csv`, SHA-256 `10324aed53e019382f4ec646c17ceacd85b3b7697f46351c6a570765aeb03f21`; wave-2 label file before: `9cad1d473120738fa31ab99817caab1e3cab0ace4c1cfda6e25f6fa49e9f44b7`.
+  - `data/annotation/recheck/gold_named_benefit_queue.csv`, SHA-256 `ce419c02c20211d5cf17cd8529f86aaf891f0a4cde0c688eef6042aad2436404`; gold before: `921addc9573b70ac1a251c2993d2b63832d0c1cf98f11dbd87211aedb3403d89`.
+- **After the two queues** (2026-10-21):
+  - verify that only these two documents changed, and only in sentiment or confidence;
+  - record the new training-label versions (open task 3);
+  - update the article table below.
+
+## Article table: v1.3 recheck change counts (2026-10-21; provisional until the two named-benefit queues close)
+
+| | wave 2 | gold |
+|---|---|---|
+| documents in the set | 1,482 | 500 |
+| documents in the v1.3 queue | 371 | 138 |
+| documents changed (share of the queue) | 142 (38.3 %) | 97 (70.3 %) |
+| relevance | 45: `off_topic` -> on-topic 44, on-topic -> `off_topic` 1 | 41: `off_topic` -> on-topic 37, on-topic -> `off_topic` 4 |
+| topic set (relevance included) | 70 | 60 |
+| sentiment | 20: 0 -> +1 8; 0 -> -1 7; +1 -> 0 4; +1 -> -1 1 | 28: 0 -> +1 13; +1 -> 0 7; -1 -> 0 4; 0 -> -1 4 |
+| confidence | 86: 2 -> 3 45; 3 -> 2 36; 1 -> 2 4; 1 -> 3 1 | 70: 3 -> 2 36; 2 -> 3 34 |
+| on-topic, before -> after | 412 -> 455 | 214 -> 247 |
+
+- **The queues were targeted.** Their items were chosen by the v1.3 rule triggers, topic completeness and fast saves. The change rates describe the queues, not the whole sets.
+- **Wave 2: the 1,482 sample items, without the 20 drift positions.**
+  - The record «Wave-2 v1.3 recheck queue closed» counts all 1,502 rows: 143 documents changed, on-topic 423 -> 466.
+  - Of the 20 drift positions, 1 was in the queue and none changed.
+  - The 143rd document changed only in the code-switching field, which is not a table row.
+- **Comparison bases:**
+  - wave 2: the frozen snapshot (labels `37ddfe65...`) against the training-label copy `49ee0874...`;
+  - gold: the pinned gold `c25bb1e5...` against `921addc9...`.
+- **Provisional:** the two named-benefit queues are not in the table yet.
