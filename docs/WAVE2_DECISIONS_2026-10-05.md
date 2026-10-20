@@ -890,6 +890,10 @@ Hotkeys need the English layout. The official field has no hotkey (mouse only).
      - no sampled document is dropped, because that would break the design weights.
    - **The v1.3 training-label versions** (as each queue closes):
      - wave 2: `data/annotation/wave2/labelling/backups/wave2_for_labeling_v1.3_training_labels_20261021.parquet`, SHA-256 `49ee08746608bb80bdc5e6ce2219e524ed94663fcadbdd71d7a185d082b4c5b5` (read-only copy; the working file is in `.gitignore`). Record: «Wave-2 v1.3 recheck queue closed».
+4. **The next coder-2 package (v1.3 agreement sample): the page-file hash in the export** (2026-10-21; open, no code now).
+   - The export must also carry the SHA-256 of the page file, or a build id tied to it.
+   - `coder2_import` must check it, as it checks the items hash now.
+   - Reason: see «Known limitation: the kappa export does not carry the page-file hash».
 
 ## Coder-2 export (received 2026-10-19)
 
@@ -1000,6 +1004,17 @@ The 23 kappa disagreements (17 on relevance, 6 on sentiment where both labelled 
 | rule gap | 1 | 0 | 0 | 1 |
 | author's error | 1 | 0 | 0 | 1 |
 | total | 15 | 2 | 6 | 23 |
+
+## Known limitation: the kappa export does not carry the page-file hash (2026-10-21)
+
+- **Two hashes of the package** (step 4, after the rebuild of 2026-10-18):
+  - the items block inside the page, the 100 kappa documents and their order: `26858805...`. It is `package_sha256` in the manifest and in every export, and `coder2_import` checks it. Before the rebuild it was `92522b85...`;
+  - the page file `K2_labelling_tool.html`: `bd9e98c6...`. Only the preflight checks it (item 4).
+- **What is provable.**
+  - The page file we hold is unchanged since the rebuild: its SHA-256 equals the step-4 record, and it was last written at the rebuild (2026-10-18 06:33).
+  - The second annotator's export carries the items hash `26858805...`, so he labelled the same documents in the same order.
+- **What is not provable.** The export carries the items hash but not the page-file hash. So the byte identity of the page the second annotator opened on his machine cannot be proved from the export.
+- **No action on the kappa package.** For the next package: open task 4.
 
 ## Known limitation: topic coding of fraud stories (2026-10-19)
 
@@ -1458,6 +1473,17 @@ Collected during the v1.3 recheck; the codebook (v1.3) is not changed until the 
    - Kazakhstan is assumed only when nothing in the text points abroad.
    - A named foreign company or its results, world commodity markets without Kazakhstan, or an unnamed issuer whose description is clearly foreign -> `off_topic`; confidence 2 when the country is not named literally.
    - A bond or loan in a foreign currency alone is not a cue (Kazakh issuers place Eurobonds too).
+5. **Tree step 3: history and biography** (2026-10-21, during the gold v1.3 recheck).
+   - Money, wages or trade in a past era, as part of a personal or historical story, are not an economic object in the sense of tree step 3 -> `off_topic`.
+   - **Confidence:**
+     - 2 when past money is the subject of the story;
+     - 3 when it is mentioned in passing.
+   - **First cases (gold):**
+     - `1cc36b79-bbfa-4a16-a7ed-7371c8622023`, a businessman's memoir of student earnings in the 1980s-90s -> confidence 2;
+     - `9821ef74-5ae5-426f-a4e6-27d24c44eb31`, the President on Golden Horde coinage and trade -> confidence 2 (the coinage and trade passage is the subject);
+     - `f1d4d5a0-59f2-468f-be90-d8395d55a4d4`, the President on the Golden Horde: a thesis summary with only the etymology of «tenge» and a call to study the Horde's economy -> confidence 3.
+   - The two President documents are different texts, not §3.11 duplicates, so their confidence may differ.
+   - Current figures in the same text (e.g. a person's present fortune or company) do not change this unless they are the subject.
 
 ## #18 Kazakh clarification: documents queued (2026-10-20)
 
