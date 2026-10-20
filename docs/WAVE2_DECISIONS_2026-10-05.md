@@ -1464,3 +1464,20 @@ Collected during the v1.3 recheck; the codebook (v1.3) is not changed until the 
   - **read-only dated copy, the wave-2 v1.3 training-label version for open task 3:** `data/annotation/wave2/labelling/backups/wave2_for_labeling_v1.3_training_labels_20261021.parquet`, SHA-256 `49ee08746608bb80bdc5e6ce2219e524ed94663fcadbdd71d7a185d082b4c5b5` (equal to the working file);
   - events log `wave2_for_labeling.events.jsonl`: SHA-256 `25f2e44bb228a96074919949c3d1d167050e080e361859c9ba4f975f70829164`.
 - **Next:** the wave-2 official-evaluation queue (72), on the same working file. It writes only the official-evaluation field, so a training-label version taken after it should keep the same label values.
+
+## Wave-2 official-evaluation queue closed (2026-10-21)
+
+- **Every one of the 72 items has an official-field value** (progress: 72 `saved`; no value outside the queue).
+- **Distribution of the official values:** +1: 27, 0: 16, -1: 5, «нет»: 24.
+  - For comparison, the frozen sentiment labels of the same 72: -1 / 0 / +1 = 1 / 52 / 19.
+- **No main label changed.** Against the v1.3 training copy (`49ee0874…`), the only change is `labeled_at` in the 72 queued rows: they were saved with the «Сохранить» button, not with «Без изменений».
+  - The working label file is now SHA-256 `9cad1d473120738fa31ab99817caab1e3cab0ace4c1cfda6e25f6fa49e9f44b7`.
+  - The training-label copy `wave2_for_labeling_v1.3_training_labels_20261021.parquet` (`49ee0874...`) keeps the same label values and stays the v1.3 training-label version.
+- **The official-field file:** `data/annotation/wave2/recheck/wave2_official_queue.official.json`, SHA-256 `ec15f9ab43141b9321b2666d0c50fdc3853bdac85a74874600c728e1d73468ac`.
+- **How the 72 were selected** (record of 2026-10-19 above):
+  - government layer, on-topic in the frozen snapshot, and any official-speech marker (`wave2_recheck_markers.OFFICIAL_MARKERS`): speech verbs RU / KZ, «по словам / по мнению», a position with a colon or dash before a quotation mark, and any quotation mark;
+  - **it is a marker rule, not a list of roles.** It also catches the speech of deputies, senators, experts and others, and texts with any quotation mark.
+- **The author applied the roles of rule (e) while labelling.** The «кто говорит» list of codebook v1.2.3 §3.3: executive authorities (the President and his Administration, the Government, ministries, akimats, the National Bank, state agencies) and the heads of state holdings and national companies. Not on it: deputies, ombudsmen, judges, experts, private persons, foreign officials.
+  - So members of parliament got «нет»: W2-0085 (deputies) and W2-0762 (a senator).
+  - **«нет» therefore covers two cases:** no evaluation by an official, and a speaker outside the rule-(e) list. The field does not tell them apart.
+- The frozen kappa snapshot is unchanged (`verify_frozen()` true).
