@@ -876,7 +876,7 @@ Hotkeys need the English layout. The official field has no hotkey (mouse only).
        - on the real files: the map is accepted, and the copy from `sealed/backups/` under the map's name is refused by its hash.
      - Negative controls: three module mutants (hash, name and structure checks removed), each caught.
 3. **The training loader for the final training set** (2026-10-20; open, no code now).
-   - **When:** after the four v1.3 queues close: the wave-2 v1.3 recheck queue, the wave-2 official-evaluation queue (72), the gold v1.3 queue and the rejection-sample v1.3 queue (2026-10-20; was «three»). The four are closed. Also after the two §3.6 named-benefit queues close (2026-10-21; record «§3.6 named-benefit search: documents queued»).
+   - **When:** after the four v1.3 queues close: the wave-2 v1.3 recheck queue, the wave-2 official-evaluation queue (72), the gold v1.3 queue and the rejection-sample v1.3 queue (2026-10-20; was «three»). The four are closed. Also after the two §3.6 named-benefit queues close (2026-10-21; record «§3.6 named-benefit search: documents queued»). Both are closed (record «§3.6 named-benefit queues closed»).
    - **Why:** the training, scoring and sentiment code reads the labels through `rv.load_labels()`, that is `rv.LABEL_FILES` (the working gold and recall files). `load_labels` checks the hard-coded `EXPECTED_ROWS` = 620 and `EXPECTED_ON_TOPIC` = 233 (`scripts/relevance_v0.py`). Once the gold v1.3 recheck changes the on-topic count, every caller stops. The versions pinned in `8c41104` (gold `8edec17`, recall `7bd83f9`) serve only the drift rule and the test count checks; the final relevance classifier and the sentiment model must read the labels after the recheck.
    - **The redesign:**
      - add the wave-2 labels;
@@ -889,13 +889,13 @@ Hotkeys need the English layout. The official field has no hotkey (mouse only).
      - no near-duplicate group may be split between training and evaluation folds;
      - no sampled document is dropped, because that would break the design weights.
    - **The v1.3 training-label versions** (as each queue closes):
-     - wave 2: `data/annotation/wave2/labelling/backups/wave2_for_labeling_v1.3_training_labels_20261021.parquet`, SHA-256 `49ee08746608bb80bdc5e6ce2219e524ed94663fcadbdd71d7a185d082b4c5b5` (read-only copy; the working file is in `.gitignore`). Record: «Wave-2 v1.3 recheck queue closed».
-     - gold: `data/annotation/sample_for_labeling.parquet` as committed with the record «Gold v1.3 recheck queue closed», SHA-256 `921addc9573b70ac1a251c2993d2b63832d0c1cf98f11dbd87211aedb3403d89` (in git).
-     - rejection sample: `data/annotation/filter_rejected_sample_2026-09-10.parquet` of `2df939d`, SHA-256 `f718ef347d8d203c60d5dbe619012cb0cc911566ed730d58c2d474a7aca163e0` (in git).
-     - **The wave-2 and gold versions are provisional** until the two named-benefit queues close (2026-10-21).
-       - Then the wave 2 version becomes a new dated read-only copy of the label file (path and SHA-256 recorded), replacing `49ee0874...`.
-       - The gold version becomes the new committed hash, replacing `921addc9...`.
-       - The rejection sample has no named-benefit queue, so `f718ef34...` stays.
+     - wave 2: `data/annotation/wave2/labelling/backups/wave2_for_labeling_v1.3_training_labels_20261021_named_benefit.parquet`, SHA-256 `b4809ed95aeb4d6618b39f847e17e3838c98a0f75ca4d1a46f358a5b29615490` (read-only copy, equal to the working file; the working file is in `.gitignore`). Record: «§3.6 named-benefit queues closed».
+     - gold: `data/annotation/sample_for_labeling.parquet` as committed with the record «§3.6 named-benefit queues closed», SHA-256 `de70b29c660d6eaa19c416569427b3e5b845fff8a0fd6e87f474f125e3aa93e3` (in git).
+     - rejection sample: `data/annotation/filter_rejected_sample_2026-09-10.parquet` of `2df939d`, SHA-256 `f718ef347d8d203c60d5dbe619012cb0cc911566ed730d58c2d474a7aca163e0` (in git; it had no named-benefit queue).
+     - **Replaced** after the two named-benefit queues (2026-10-21):
+       - wave 2 `49ee08746608bb80bdc5e6ce2219e524ed94663fcadbdd71d7a185d082b4c5b5`: the copy `..._training_labels_20261021.parquet` is kept read-only;
+       - gold `921addc9573b70ac1a251c2993d2b63832d0c1cf98f11dbd87211aedb3403d89`.
+       - Label values are identical across the replacement; only `labeled_at` differs.
    - **The author's additions to the approved plan** (2026-10-21):
      - **(a) The official-evaluation field is never a training target.**
        - The sentiment target is the post author's evaluation (option (a) of «Step 3. §11 rule (e)»).
@@ -1633,7 +1633,7 @@ Collected during the v1.3 recheck; the codebook (v1.3) is not changed until the 
   - record the new training-label versions (open task 3);
   - update the article table below.
 
-## Article table: v1.3 recheck change counts (2026-10-21; provisional until the two named-benefit queues close)
+## Article table: v1.3 recheck change counts (2026-10-21; final)
 
 | | wave 2 | gold |
 |---|---|---|
@@ -1654,4 +1654,20 @@ Collected during the v1.3 recheck; the codebook (v1.3) is not changed until the 
 - **Comparison bases:**
   - wave 2: the frozen snapshot (labels `37ddfe65...`) against the training-label copy `49ee0874...`;
   - gold: the pinned gold `c25bb1e5...` against `921addc9...`.
-- **Provisional:** the two named-benefit queues are not in the table yet.
+- **Final** (2026-10-21): the two named-benefit queues changed no label value (record «§3.6 named-benefit queues closed»). The table stays as it is.
+  - The label values of the training-label versions (wave 2 `b4809ed9...`, gold `de70b29c...`) equal those of the comparison bases above.
+
+## §3.6 named-benefit queues closed (2026-10-21)
+
+- **Both items saved**, progress `saved`; no item reviewed outside the queue. No label value changed:
+  - wave 2: W2-1006, 0 / `other` / confidence 2;
+  - gold: `f904c8d8...`, 0 / `other` / confidence 3.
+  - In both, the benefit phrases are in attributed speech.
+- **Wave-2 label file:** `9cad1d47...` -> `b4809ed95aeb4d6618b39f847e17e3838c98a0f75ca4d1a46f358a5b29615490`.
+  - Checked against the before-session backup (SHA-256 `9cad1d47...`): Arrow schema and row order equal. One row differs, W2-1006, only in `labeled_at`. No drift position differs.
+  - Against the copy `49ee0874...` (the previous training-label version): no label value differs; only `labeled_at`, in 72 rows.
+  - `verify_frozen()` true; the kappa snapshot is unchanged.
+- **Gold:** `921addc9...` -> `de70b29c660d6eaa19c416569427b3e5b845fff8a0fd6e87f474f125e3aa93e3`.
+  - Checked against the before-session backup (SHA-256 `921addc9...`, equal to the committed file): Arrow schema and row order equal. One row differs, `f904c8d8...`, only in `labeled_at`.
+- **Sessions** (2026-10-21 03:01-03:03): one save per file; no stale-form or hotkey refusal.
+- **Training-label versions** (open task 3): wave 2 -> the read-only copy `data/annotation/wave2/labelling/backups/wave2_for_labeling_v1.3_training_labels_20261021_named_benefit.parquet` (`b4809ed9...`); gold -> `de70b29c...`.
