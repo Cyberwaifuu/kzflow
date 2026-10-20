@@ -1116,6 +1116,17 @@ The `expected` column of the 14 documents and of W2-0604 is filled by these rule
 - **Agreement 4 (§3.6): a closed list of +1 markers.**
   - The markers: «successfully», «record», «an important step / маңызды қадам», and a benefit stated for people or the economy.
   - Descriptions of growth («increased», «expanded significantly») remain a favourable state -> 0.
+  - **Clarification: a benefit named for a stated group** (2026-10-21, during the gold v1.3 recheck).
+    - A benefit named for a stated group of people or business counts as a named benefit -> **+1, confidence 2**. This includes an organisation's standing activity, e.g. «обеспечивает доступность почтовых услуг для населения и бизнеса… в отдалённых сёлах».
+    - Statements of importance alone («стратегическое значение», «важные функции», «маңызды элементі») and growth figures stay **0**.
+    - First case: gold `1431b7eb-67c4-46ed-9849-ae671a20d740`. Consistent with the earlier rejection-sample decision on `tgpost_@samrukkazynaofficial:8415` («инвестирует в… улучшение условий труда» -> +1).
+  - **Scope: social and charity projects too** (2026-10-21).
+    - A benefit named for a stated group of people (e.g. inclusion rooms for children with special educational needs) -> +1, confidence 2. The topic is `other` when a sum is named.
+    - There is no exception for charity, so that no new boundary between «social» and «economic» projects is drawn.
+    - **For the specification, a robustness variant:** S_gov without charity and CSR posts, so as to show that the results do not rest on these posts.
+      - The posts are identified by markers fixed now, before any count: `благотвор|марафон|инклюзи|қайырымдылық|демеушілік|charity|samruk-kazyna trust` (Python `re`, case-insensitive).
+      - «марафон» also removes races that are not for charity. That is acceptable for a robustness check: it removes more, not less.
+      - Placed in codebook §9 «Слой government: состав для анализа», the section that lists the specification of the government layer and its robustness check, as «Проверка устойчивости 2».
 - **Officials' speech.** Evaluations in officials' speech, direct or reported, never set the sentiment field (option (a), #27).
 - **Kappa documents in the working file** are corrected by codebook rules like any other document, including where the correction matches the second annotator (e.g. W2-1073).
   - This is not relabelling toward him.
@@ -1429,6 +1440,11 @@ Collected during the v1.3 recheck; the codebook (v1.3) is not changed until the 
    - A current employment statistic («N адамды жұмыспен қамтып отыр», a sector's employment) -> 0, like «занято N человек».
    - +1 only when the jobs are framed as a benefit for people or a region («жергілікті тұрғындарды жұмыспен қамтиды» as an effect of a project).
    - §3.6 now lists «жұмыспен қамтиды» among the words of benefit without this distinction.
+2. **§3.6, the closed +1 list: a benefit named for a stated group** (2026-10-21; record under «Codebook v1.3: the decisions», agreement 4).
+   - A benefit named for a stated group of people or business, including an organisation's standing activity -> +1, confidence 2.
+   - It applies to social and charity projects as well (topic `other` when a sum is named); there is no charity exception.
+   - Statements of importance alone («стратегическое значение», «важные функции», «маңызды элементі») and growth figures -> 0.
+3. **§10, the log:** record the second robustness check added to §9 on 2026-10-21 (S_gov without charity / CSR posts, fixed markers).
 
 ## #18 Kazakh clarification: documents queued (2026-10-20)
 
