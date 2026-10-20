@@ -1198,6 +1198,11 @@ Recorded before any count below. Labels are read only; none was changed. The cou
 - 5 % or more -> B3 is relabelled in full.
 - The B4 change rate is reported when the author finishes B4.
 - Items 2 and 3 below are outside the sweep bands; this rule does not apply to them.
+- **Result (author finished B4, 2026-10-20):**
+  - all 93 B4 documents were reviewed (93 `saved` in the progress file);
+  - against the frozen snapshot, **5 of 93 changed relevance (5.4 %)**, all `off_topic` -> on-topic; no other topic change;
+  - 5.4 % is not below 5 % (more than 4 of 93), so **B3 is relabelled in full**, as pre-set;
+  - remaining in the wave-2 queue: 167 documents, of which B3 137 (6 of the 143 B3 documents were already reviewed under a higher priority), priority 5: 2, 6: 21, 7: 5, 8: 2.
 
 **2. Direct v1.3 changes, appended to the ends of the two v1.3 queues** (documents already in a queue are skipped).
 - a. Fee rule. Documents labelled `taxes` whose text names an authority-set fee.
@@ -1412,3 +1417,25 @@ Collected during the v1.3 recheck; the codebook (v1.3) is not changed until the 
    - A current employment statistic («N адамды жұмыспен қамтып отыр», a sector's employment) -> 0, like «занято N человек».
    - +1 only when the jobs are framed as a benefit for people or a region («жергілікті тұрғындарды жұмыспен қамтиды» as an effect of a project).
    - §3.6 now lists «жұмыспен қамтиды» among the words of benefit without this distinction.
+
+## #18 Kazakh clarification: documents queued (2026-10-20)
+
+- **The #18 filter that built the v1.3 queues matched both markers.**
+  - It is `JOBS`: «рабоч… мест…», «жұмыс орн…», «жұмыспен қамт…», «трудоустро…», «занятост…», «жұмыс орындар…», Python `re`, case-insensitive.
+  - It was applied to on-topic documents, and every hit was read. Only the documents whose label the reading changed went into the queues: 4 in wave 2 (of 20 hits), and the §3.6 checks in gold.
+- **This pass:**
+  - on-topic documents whose text has «жұмыспен қамт» or «жұмыс орн», whatever their sentiment, and which are not in their v1.3 queue;
+  - working labels;
+  - rule cell: «#18 Kazakh clarification: employment statistic -> 0, jobs framed as a benefit for people -> +1».
+
+| file | on-topic with a marker | already in the v1.3 queue | appended (by sentiment) | queue | SHA-256 |
+|---|---:|---:|---|---|---|
+| wave 2 | 7 | 5 | 2 (0: 1, +1: 1), priority 8; no kappa document | `wave2_v1.3_recheck_queue.csv`, 370 -> 372 | `80f4ba1ad1ab561e...` |
+| gold | 3 | 1 | 2 (0: 2), priority 6; official field «нет» | `gold_v1.3_recheck_queue.csv`, 136 -> 138 | `8e905430d78056b9…` |
+| rejection sample | 0 | 0 | 0, so no `rejection_jobs_queue.csv` is created | - | - |
+
+- On-topic documents with the plural «жұмыс орындар…» only (in the queue filter, not among the two markers): wave 2: 2, gold: 0, rejection: 0. They were not appended.
+- **Checks:**
+  - the old rows are unchanged, and the new rows come at the end; no duplicates;
+  - the real UI opened both queues on copies: 372 (blind list mode, frozen snapshot) and 138 (`--official-field`), no error.
+- The wave-2 queue was in use in the UI while the rows were appended. The UI reads the order file when a session opens, so the 2 rows appear after the page is reloaded; the progress file was not touched.
