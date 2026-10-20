@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+from collections import defaultdict
 from pathlib import Path
 
-import os
-
+import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.parquet as pq
+from sklearn.model_selection import StratifiedGroupKFold
 
 import build_wave2_sample as bws
 import relevance_v0 as rv
@@ -222,6 +224,77 @@ def load_training_labels(manifest_path: Path = MANIFEST_PATH, *, root: Path = PR
         raise LabelVersionError(f"doc_id_v3 повторяется: {int(dup.sum())} строк, файлы "
                                 f"{sorted(labels.loc[dup, 'label_source'].unique())}")
     return labels
+
+
+# Группы CV и фолды по всем файлам
+# Малая ячейка «метка|источник|слой» сливается сначала с той же меткой другого источника (в этом
+# порядке), затем с другой меткой того же источника. gold ↔ recall - как в relevance_v0.fold_strata.
+MERGE_ORDER: dict[str, tuple[str, ...]] = {"gold": ("recall", "wave2"), "recall": ("gold", "wave2"),
+                                           "wave2": ("gold", "recall")}
+
+
+def near_dup_groups(labels: pd.DataFrame) -> pd.Series:
+    ids = labels["doc_id_v3"].astype(str).tolist()
+    if len(set(ids)) != len(ids):
+        raise ValueError("doc_id_v3 повторяется: группы не определены")
+    sets = {d: bws.shingle_set(t) for d, t in zip(ids, labels["text"].tolist())}
+    pairs = bws.near_duplicate_pairs(sets, sets.items())
+    parent = {d: d for d in ids}
+
+    def find(x: str) -> str:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for a, b, _, _ in pairs:
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            parent[max(ra, rb)] = min(ra, rb)
+    members: dict[str, list[str]] = defaultdict(list)
+    for d in ids:
+        members[find(d)].append(d)
+    name = {d: (f"neardup:{min(m)}" if len(m) > 1 else d) for m in members.values() for d in m}
+    return pd.Series([name[d] for d in ids], index=labels.index, name="group", dtype=object)
+
+
+def fold_strata(labels: pd.DataFrame) -> tuple[pd.Series, dict[str, str]]:
+    """
+    Ключ стратификации «метка|источник|слой»; ячейка < relevance_v0.MIN_CELL сливается по MERGE_ORDER
+    (наименьшая первой, при равенстве - по имени). Возвращает (ключ, {из: в}). / Стратификация кілті.
+    """
+    part = [labels["on_topic"].map({True: "on", False: "off"}).astype(object),
+            labels["label_source"].astype(object), labels["actor_type"].astype(object)]
+    key = part[0] + "|" + part[1] + "|" + part[2]
+    merges: dict[str, str] = {}
+    while True:
+        sizes = key.value_counts()
+        small = sizes[sizes < rv.MIN_CELL].sort_index().sort_values(kind="stable")
+        if small.empty:
+            return key, merges
+        cell = small.index[0]
+        label, source, layer = cell.split("|")
+        other_label = "off" if label == "on" else "on"
+        targets = [f"{label}|{s}|{layer}" for s in MERGE_ORDER[source]] + [f"{other_label}|{source}|{layer}"]
+        target = next((t for t in targets if t in sizes.index), None)
+        if target is None:
+            raise ValueError(f"ячейке {cell} не с кем слиться в слое {layer}")
+        merges[cell] = target
+        key = key.where(key != cell, target)
+
+
+def make_folds(labels: pd.DataFrame, n_splits: int = rv.N_FOLDS, seed: int = rv.FOLD_SEED) -> pd.Series:
+    """
+    Фолд каждой строки (индекс labels): StratifiedGroupKFold по fold_strata и near_dup_groups - ни одна
+    группа почти-дубликатов не делится между фолдами; ни один документ не выбрасывается. / Әр жолдың фолды.
+    """
+    key, _ = fold_strata(labels)
+    groups = near_dup_groups(labels)
+    fold = np.full(len(labels), -1)
+    splitter = StratifiedGroupKFold(n_splits=n_splits, shuffle=True, random_state=seed)
+    for i, (_, test) in enumerate(splitter.split(np.zeros(len(labels)), key, groups)):
+        fold[test] = i
+    return pd.Series(fold, index=labels.index, name="fold")
 
 
 # Выгрузка меток волны 2

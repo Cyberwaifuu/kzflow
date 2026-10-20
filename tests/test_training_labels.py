@@ -401,6 +401,154 @@ def d1_degenerate(mod, base: Path) -> None:
     check(exc is None and len(load(mod, root)) == 1, f"D1 файл из одной строки загружается ({exc})")
 
 
+# Шаг 3: группы CV и фолды по трём файлам
+# a~b 0.819 (граница: >= 0.8, < 0.9); d~e 0.853, e~f 0.859, d~f 0.733 (цепочка); c - ни с кем.
+_RATE = "Национальный банк сохранил базовую ставку на уровне шестнадцати процентов годовых до конца квартала"
+_TARIFF = "Тарифы на электроэнергию в Караганде повысят с первого января на восемь процентов для всех потребителей"
+TXT = {"a": _RATE, "b": _RATE + " сообщает пресс-служба",
+       "c": "Погода в Астане завтра будет солнечной и безветренной без осадков",
+       "d": _TARIFF, "e": _TARIFF + " города и области", "f": _TARIFF + " города и области сообщили в акимате"}
+
+
+def group_frame() -> pd.DataFrame:
+    rows = [("gold", "tgpost_@gov:1", TXT["a"]), ("gold", "tgpost_@mass:2", TXT["c"]),
+            ("recall", "tgcomment_@mass:10", TXT["d"]), ("wave2", "tgpost_@mass:20", TXT["b"]),
+            ("wave2", "tgcomment_@blog:21", TXT["e"]), ("wave2", "tgpost_@gov:22", TXT["f"]),
+            ("wave2", "tgpost_@mass:23", "Совсем другой текст про погоду и футбол без экономики"),
+            ("wave2", "tgcomment_@mass:24", ""), ("wave2", "tgpost_@x:25", None)]
+    return pd.DataFrame(rows, columns=["label_source", "doc_id_v3", "text"], index=range(100, 109))
+
+
+GROUPS_WANT = {"tgpost_@gov:1": "neardup:tgpost_@gov:1", "tgpost_@mass:20": "neardup:tgpost_@gov:1",
+               "tgcomment_@mass:10": "neardup:tgcomment_@blog:21", "tgcomment_@blog:21": "neardup:tgcomment_@blog:21",
+               "tgpost_@gov:22": "neardup:tgcomment_@blog:21", "tgpost_@mass:2": "tgpost_@mass:2",
+               "tgpost_@mass:23": "tgpost_@mass:23", "tgcomment_@mass:24": "tgcomment_@mass:24",
+               "tgpost_@x:25": "tgpost_@x:25"}
+
+
+def g1_groups(mod, base: Path) -> None:
+    df = group_frame()
+    exc = raises(lambda: mod.near_dup_groups(df))
+    check(exc is None, f"G1 группы считаются{'' if exc is None else f' ({type(exc).__name__}: {exc})'}")
+    if exc is not None:
+        return
+    g = mod.near_dup_groups(df)
+    check(list(g.index) == list(df.index), "G1 индекс групп = индексу таблицы")
+    got = dict(zip(df["doc_id_v3"], g))
+    check(got == GROUPS_WANT, f"G1 группы = литералу: пара через файлы (J 0.819), цепочка d~e~f при d≁f, "
+                              f"остальные — сами по себе ({got if got != GROUPS_WANT else 'ok'})")
+    check(mod.near_dup_groups(df.iloc[0:0]).empty, "G1 пустая таблица → пустые группы")
+    dup = pd.concat([df.iloc[:1], df.iloc[:1]])
+    check(isinstance(raises(lambda: mod.near_dup_groups(dup)), ValueError), "G1 повтор doc_id_v3 → ValueError")
+
+
+def fold_frame() -> pd.DataFrame:
+    """3 источника x 3 слоя x on/off по 12 строк + 30 групп по 3 одинаковых текста (случайный hex)."""
+    rows = []
+    for s in ("gold", "recall", "wave2"):
+        for layer in ("government", "blogger", "mass"):
+            for on in (True, False):
+                for i in range(12):
+                    rows.append({"label_source": s, "actor_type": layer, "on_topic": on,
+                                 "doc_id_v3": f"{s}:{layer}:{on}:{i}",
+                                 "text": hashlib.sha256(f"single {s} {layer} {on} {i}".encode()).hexdigest()})
+    dup_groups = {}
+    for g in range(30):
+        s, layer, on = ("gold", "recall", "wave2")[g % 3], ("government", "blogger", "mass")[(g // 3) % 3], g % 2 == 0
+        text = hashlib.sha256(f"group {g}".encode()).hexdigest() * 2
+        for k in range(3):
+            d = f"dup{g}:{k}"
+            dup_groups[d] = g
+            rows.append({"label_source": s, "actor_type": layer, "on_topic": on, "doc_id_v3": d, "text": text})
+    df = pd.DataFrame(rows)
+    df.attrs["dup_groups"] = dup_groups
+    return df
+
+
+def g2_folds(mod, base: Path) -> None:
+    df = fold_frame()
+    exc = raises(lambda: mod.make_folds(df))
+    check(exc is None, f"G2 фолды строятся{'' if exc is None else f' ({type(exc).__name__}: {exc})'}")
+    if exc is not None:
+        return
+    fold = mod.make_folds(df)
+    check(list(fold.index) == list(df.index) and set(fold) == {0, 1, 2, 3, 4}, "G2 фолд у каждой строки, 0–4")
+    dup = df["doc_id_v3"].map(df.attrs["dup_groups"])
+    split = int(pd.DataFrame({"g": dup, "f": fold}).dropna().groupby("g")["f"].nunique().gt(1).sum())
+    check(split == 0, f"G2 ни одна из 30 групп одинаковых текстов не разрезана между фолдами (разрезано {split})")
+    check(fold.equals(mod.make_folds(df)), "G2 повтор с тем же seed — те же фолды")
+
+
+def strata_frame(cells: dict[str, int]) -> pd.DataFrame:
+    rows = []
+    for cell, n in cells.items():
+        label, s, layer = cell.split("|")
+        rows += [{"label_source": s, "actor_type": layer, "on_topic": label == "on", "doc_id_v3": f"{cell}:{i}",
+                  "text": ""} for i in range(n)]
+    return pd.DataFrame(rows, columns=["label_source", "actor_type", "on_topic", "doc_id_v3", "text"])
+
+
+def g3_strata(mod, base: Path) -> None:
+    cells = {"on|wave2|blogger": 2, "on|recall|blogger": 6, "on|gold|blogger": 7, "on|recall|mass": 3,
+             "on|gold|mass": 10, "on|wave2|mass": 10, "off|gold|government": 4, "on|gold|government": 8,
+             "off|gold|mass": 10, "off|wave2|blogger": 9}
+    exc = raises(lambda: mod.fold_strata(strata_frame(cells)))
+    check(exc is None, f"G3 страты считаются{'' if exc is None else f' ({type(exc).__name__}: {exc})'}")
+    if exc is not None:
+        return
+    key, merges = mod.fold_strata(strata_frame(cells))
+    want = {"on|wave2|blogger": "on|gold|blogger", "on|recall|mass": "on|gold|mass",
+            "off|gold|government": "on|gold|government"}
+    check(merges == want, f"G3 слияния малых ячеек: та же метка другого источника (порядок gold, recall, wave2), "
+                          f"затем другая метка того же источника: {merges}")
+    check(key.value_counts().min() >= 5, "G3 после слияний ячеек меньше 5 нет")
+    lone = strata_frame({"on|gold|government": 3, "off|gold|mass": 10})
+    check(isinstance(raises(lambda: mod.fold_strata(lone)), ValueError), "G3 малой ячейке не с кем слиться → ValueError")
+    key0, merges0 = mod.fold_strata(strata_frame({}))
+    check(key0.empty and merges0 == {}, "G3 пустая таблица → пустой ключ, слияний нет")
+
+
+# Две группы золота (pre-check I; = relevance_v0.NEAR_DUP_GROUPS), переписаны вручную.
+GOLD_NEAR_DUP = [{"tgpost_@aqorda_resmi:32621", "tgpost_@tv24kz_rus:25635"},
+                 {"tgcomment_@manualanomics:1717", "tgcomment_@manualanomics:1862", "tgcomment_@manualanomics:1972"}]
+
+
+def r3_real_groups(mod) -> None:
+    if not ud.requires("wave2:training_labels", OWNER, "R3", check):
+        return
+    df = mod.load_training_labels()
+    g = mod.near_dup_groups(df)
+    multi = g[g.duplicated(keep=False)]
+    comp = df.loc[multi.index].groupby(multi)["label_source"].agg(lambda s: "+".join(sorted(set(s))))
+    sizes = multi.value_counts()
+    by = {k: (int((comp == k).sum()), int(sizes[comp[comp == k].index].sum())) for k in sorted(set(comp))}
+    check(by == {"gold": (2, 5), "wave2": (10, 29)},
+          f"R3 группы почти-дубликатов: внутри волны 2 10 / 29, внутри золота 2 / 5, между файлами 0 "
+          f"(запись 2026-10-20): {by}")
+    gold_sets = [set(df.loc[multi.index[multi == k], "doc_id_v3"]) for k in comp[comp == "gold"].index]
+    check(sorted(map(sorted, gold_sets)) == sorted(map(sorted, GOLD_NEAR_DUP)), "R3 группы золота = NEAR_DUP_GROUPS")
+    key, merges = mod.fold_strata(df)
+    check(merges == {"on|recall|mass": "on|gold|mass"}, f"R3 слияния ячеек: только on|recall|mass (3) → on|gold|mass: {merges}")
+    fold = mod.make_folds(df)
+    split = int(pd.DataFrame({"g": g, "f": fold}).groupby("g")["f"].nunique().gt(1).sum())
+    check(split == 0 and set(fold) == {0, 1, 2, 3, 4}, f"R3 ни одна группа не разрезана (разрезано {split}); фолды 0–4")
+    sizes_f = fold.value_counts()
+    check(sizes_f.min() >= 0.15 * len(df) and sizes_f.max() <= 0.25 * len(df),
+          f"R3 ни один фолд не вырожден (15–25 % строк): {sizes_f.sort_index().to_dict()}")
+
+
+def r4_real_parallel(mod) -> None:
+    if not (ud.requires("wave2:training_labels", OWNER, "R4", check) and ud.requires("v5", OWNER, "R4", check)):
+        return
+    import relevance_v0 as rv
+    df = mod.load_training_labels()
+    joined = rv.join_v5(df).assign(fold=mod.make_folds(df).values, group=mod.near_dup_groups(df).values)
+    units = rv.expand_parallel(joined)
+    n_par = int((joined["lang_v5"] == "parallel").sum())
+    check(n_par > 0 and len(units) == len(joined) + n_par, f"R4 половины parallel: документов {n_par}, единиц {len(units)}")
+    check(rv.group_violations(units) == [], "R4 ни группа, ни документ (обе половины) не разрезаны между фолдами")
+
+
 def git(*args: str) -> str:
     return subprocess.run(["git", "-C", str(PROJECT_ROOT), *args], capture_output=True, check=True).stdout.decode("utf-8")
 
@@ -468,12 +616,19 @@ def r2_real_full(mod) -> None:
 
 
 # Мутанты
-MUTANTS = [("снята проверка SHA-256", "    if actual != expected:", "    if False:"),
-           ("снято исключение дрейфа", "    w2 = w2[~w2[\"doc_id\"].isin(drift_ids)]", "    w2 = w2"),
-           ("снята проверка on-topic", "    if n_on != entry[\"on_topic\"]:", "    if False:"),
-           ("снята проверка хеша дрейфа", "    if commitment != drift[\"commitment\"]:", "    if False:"),
-           ("снята проверка типов", "    if wrong_types:", "    if False:"),
-           ("снята сверка выгрузки с копией", "    if mismatched:", "    if False:")]
+MUTANTS = [("снята проверка SHA-256", "    if actual != expected:", "    if False:", "T"),
+           ("снято исключение дрейфа", "    w2 = w2[~w2[\"doc_id\"].isin(drift_ids)]", "    w2 = w2", "T"),
+           ("снята проверка on-topic", "    if n_on != entry[\"on_topic\"]:", "    if False:", "T"),
+           ("снята проверка хеша дрейфа", "    if commitment != drift[\"commitment\"]:", "    if False:", "T"),
+           ("снята проверка типов", "    if wrong_types:", "    if False:", "T"),
+           ("снята сверка выгрузки с копией", "    if mismatched:", "    if False:", "T"),
+           ("пары почти-дубликатов не объединяются", "    for a, b, _, _ in pairs:", "    for a, b, _, _ in []:", "G"),
+           ("порог Jaccard 0.9 вместо 0.8", "pairs = bws.near_duplicate_pairs(sets, sets.items())",
+            "pairs = bws.near_duplicate_pairs(sets, sets.items(), __import__('fractions').Fraction(9, 10))", "G"),
+           ("группы не переданы в разбиение", "splitter.split(np.zeros(len(labels)), key, groups)",
+            "splitter.split(np.zeros(len(labels)), key, labels[\"doc_id_v3\"])", "G"),
+           ("порядок источников при слиянии изменён", "\"wave2\": (\"gold\", \"recall\")",
+            "\"wave2\": (\"recall\", \"gold\")", "G")]
 
 
 def load_module(text: str, name: str, base: Path):
@@ -488,7 +643,8 @@ def load_module(text: str, name: str, base: Path):
 def n1_mutants(base: Path) -> None:
     global FAILURES, QUIET
     src = SOURCE.read_text(encoding="utf-8")
-    for i, (name, anchor, repl) in enumerate(MUTANTS):
+    groups = {"T": (t1_synthetic, t2_refusals), "G": (g1_groups, g2_folds, g3_strata)}
+    for i, (name, anchor, repl, which) in enumerate(MUTANTS):
         if src.count(anchor) != 1:
             check(False, f"N1 мутант «{name}»: якорь встречается {src.count(anchor)} раз, нужен 1")
             continue
@@ -496,12 +652,12 @@ def n1_mutants(base: Path) -> None:
         try:
             mod = load_module(src.replace(anchor, repl), f"training_labels_mut{i}", base)
             mbase = base / f"n1_{i}"
-            t1_synthetic(mod, mbase)
-            t2_refusals(mod, mbase)
+            for fn in groups[which]:
+                fn(mod, mbase)
             caught = bool(FAILURES)
         finally:
             FAILURES, QUIET = saved, False
-        check(caught, f"N1 мутант «{name}» пойман группами T1/T2")
+        check(caught, f"N1 мутант «{name}» пойман группами {'/'.join(f.__name__.split('_')[0].upper() for f in groups[which])}")
 
 
 def main(out_dir: Path | None = None) -> None:
@@ -518,8 +674,13 @@ def main(out_dir: Path | None = None) -> None:
                       ("T3 поле оценки должностного лица не читается", lambda: t3_official(TL, base)),
                       ("T4 выгрузка меток волны 2", lambda: t4_extract(TL, base)),
                       ("D1 вырожденный ввод", lambda: d1_degenerate(TL, base)),
+                      ("G1 группы почти-дубликатов", lambda: g1_groups(TL, base)),
+                      ("G2 фолды не режут группы", lambda: g2_folds(TL, base)),
+                      ("G3 страты фолдов: слияние малых ячеек", lambda: g3_strata(TL, base)),
                       ("R1 настоящий манифест: файлы из git", lambda: r1_real_git(TL)),
                       ("R2 настоящий манифест целиком", lambda: r2_real_full(TL)),
+                      ("R3 настоящие группы и фолды", lambda: r3_real_groups(TL)),
+                      ("R4 настоящие половины parallel", lambda: r4_real_parallel(TL)),
                       ("N1 мутанты", lambda: n1_mutants(base))):
         print(f"\n[{title}]")
         fn()
