@@ -1,2 +1,4 @@
 # .gitignore - только LF: при CRLF git check-ignore даёт ложные совпадения.
 .gitignore text eol=lf
+# Запечатанные списки волны 2 - байты как есть (CRLF), чтобы SHA-256 совпадал в любой копии.
+data/annotation/wave2/sealed/*.json -text

@@ -1690,6 +1690,7 @@ Collected during the v1.3 recheck; the codebook (v1.3) is not changed until the 
   | `data/annotation/wave2/sealed/wave2_drift.json` | the drift list (20) with its nonce | `dff11bd2cf299c8a422c369bf825530c49e72497e83038643cf97c14daedc951` |
   | `data/annotation/wave2/sealed/wave2_items.parquet` | the W2 -> v5 map (1,502 items: position, kind, source) | `43f5a45347037b6602a08b58d7cac20f8b81bc9ce1b728655d312090b440cd1f` |
 
+- **Byte-exact storage** (follow-up commit, 2026-10-21): `.gitattributes` marks `data/annotation/wave2/sealed/*.json` `-text`, so git stores the original CRLF bytes. The SHA-256 of each committed blob equals the file SHA-256 in this table (the unsealing commit had stored them with LF). The list hashes below pass on the committed blobs.
 - **Hash comparison** (recomputed 2026-10-21, before the commit; only hashes and yes/no were printed):
 
   | object | recomputed | recorded | where recorded | equal |
