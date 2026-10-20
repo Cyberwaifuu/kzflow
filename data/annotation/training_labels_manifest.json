@@ -7,7 +7,22 @@
   "approved_commit": "50e9b59",
   "clarifications": "docs/WAVE2_DECISIONS_2026-10-05.md, «Edits for the next codebook version»"
  },
- "official_evaluation": "never a training target: the sentiment target is the post author's evaluation; the *.official.json files are not label files and are not listed here (owner, 2026-10-21, addition (a))",
+ "v5": {
+  "path": "data/filtered/all_documents_v5.parquet",
+  "storage": "local (not in git: about 92 MB and user_hash of 148 thousand comments)",
+  "what": "the corpus the training text is read from: text = text_v5 for all three label files (owner, 2026-10-21); where a label file has text, it must equal text_v5",
+  "sha256": "a726e96db679d48752be8e8f5d3ca2fd93b4ce1501e825e31bfa9a2111048d26",
+  "rows": 283093,
+  "rebuild": {
+   "command": "venv\\Scripts\\python scripts\\filter_and_annotate.py --output data/filtered/all_documents_v5.parquet",
+   "commit": "5503119",
+   "report": "data/filtered/all_documents_v5_report.json",
+   "run_id": "2026-10-01_042952_19a349",
+   "input_fingerprint": "bae0642d868c",
+   "input": "data/raw/telegram/*.parquet (not in git) + data/keywords_economic_discourse.json"
+  }
+ },
+ "official_evaluation":"never a training target: the sentiment target is the post author's evaluation; the *.official.json files are not label files and are not listed here (owner, 2026-10-21, addition (a))",
  "files": {
   "gold": {
    "kind": "labels",

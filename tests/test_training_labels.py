@@ -55,6 +55,9 @@ REAL = {
 }
 REAL_DRIFT = {"commitment": "c89b3f2fc5eb5b19b9809448ab0ce195af55faf0b02e20d61e0648cf4c152160", "n_excluded": 20}
 REAL_EXTRACT = {"path": "data/annotation/wave2/wave2_training_labels_extract.parquet", "rows": 1502, "on_topic": 466}
+REAL_V5_PATH = "data/filtered/all_documents_v5.parquet"
+REAL_V5_ROWS = 283093
+REAL_V5_RUN_ID = "2026-10-01_042952_19a349"
 
 
 def check(condition: bool, label: str) -> None:
@@ -135,7 +138,9 @@ SAMPLE = [("tgpost_@mass:20", "mass|rej|B0|other|normal", 1000, 10, 0.01, 100.0,
 
 
 def wave2_rows() -> list[dict]:
-    return [{"doc_id": i, "text": f"текст {i}", "date": "", "word_count": 2, "is_comment": src.startswith("tgcomment"),
+    # У W2-0005 текста в файле меток нет: текст для обучения - text_v5 (решение 2026-10-21).
+    return [{"doc_id": i, "text": None if i == "W2-0005" else f"текст {i}", "date": "", "word_count": 2,
+             "is_comment": src.startswith("tgcomment"),
              "label_sentiment": WAVE2_LABELS[i][1], "label_topic": json.dumps(WAVE2_LABELS[i][0]),
              "label_actor_confirmed": None, "labeled_by": "owner", "labeled_at": "2026-10-21T01:00:00",
              "label_confidence": WAVE2_LABELS[i][2], "notes": "", "label_codeswitching": WAVE2_LABELS[i][3]}
@@ -160,6 +165,16 @@ def extract_rows() -> list[dict]:
              "label_codeswitching": WAVE2_LABELS[i][3], "labeled_at": "2026-10-21T01:00:00"} for i, *_ in ITEMS]
 
 
+V5_SCHEMA = pa.schema([("doc_id", pa.large_string()), ("text", pa.large_string())])
+
+
+def v5_rows() -> list[dict]:
+    """Корпус-образец: тексты всех документов меток (позиция дрейфа - это g-0002) и два лишних документа."""
+    rows = [{"doc_id": r["doc_id_v3"], "text": r["text"]} for r in gold_rows() + recall_rows()]
+    rows += [{"doc_id": EXTRACT_V3[i], "text": f"текст {i}"} for i, _, kind, _ in ITEMS if kind == "wave2"]
+    return rows + [{"doc_id": "tgpost_@other:1", "text": "лишний"}, {"doc_id": "tgpost_@other:2", "text": "ещё"}]
+
+
 def drift_commitment(lines: list[str]) -> str:
     return hashlib.sha256((NONCE + "\n" + "\n".join(lines)).encode("utf-8")).hexdigest()
 
@@ -173,10 +188,14 @@ def write_fixture(root: Path, *, drift_lines: list[str] | None = None) -> dict:
     write_parquet([dict(zip(ITEMS_SCHEMA.names, r)) for r in ITEMS], ITEMS_SCHEMA, root / "items.parquet")
     write_parquet([dict(zip(SAMPLE_SCHEMA.names, r)) for r in SAMPLE], SAMPLE_SCHEMA, root / "sample.parquet")
     write_parquet(extract_rows(), EXTRACT_SCHEMA, root / "extract.parquet")
+    write_parquet(v5_rows(), V5_SCHEMA, root / "v5.parquet")
     lines = ["g-0002\t2"] if drift_lines is None else drift_lines
     (root / "drift.json").write_text(json.dumps({"nonce": NONCE, "scheme": "test", "lines": lines}), encoding="utf-8")
     hist = [{"commit": "0000000", "codebook": "1.3", "what": "test"}]
-    manifest = {"manifest_version": 1, "files": {
+    manifest = {"manifest_version": 1,
+                "v5": {"path": "v5.parquet", "sha256": sha(root / "v5.parquet"), "rows": 13,
+                       "rebuild": {"command": "test", "commit": "0000000"}},
+                "files": {
         "gold": {"kind": "labels", "path": "gold.parquet", "sha256": sha(root / "gold.parquet"), "rows": 4, "on_topic": 2,
                  "label_arrow_types": LABEL_TYPES, "history": hist},
         "recall": {"kind": "labels", "path": "recall.parquet", "sha256": sha(root / "recall.parquet"), "rows": 2,
@@ -239,6 +258,10 @@ def t1_synthetic(mod, base: Path) -> None:
     check(str(df["label_sentiment"].dtype) == "int64" and str(df["label_confidence"].dtype) == "int64"
           and str(df["on_topic"].dtype) == "bool", "T1 типы: тональность и уверенность int64, on_topic bool")
     check(df["doc_id_v3"].is_unique, "T1 doc_id_v3 уникален")
+    v5 = {r["doc_id"]: r["text"] for r in v5_rows()}
+    check(df.set_index("doc_id_v3")["text"].to_dict() == {d: v5[d] for d in df["doc_id_v3"]},
+          "T1 текст каждой строки — text_v5")
+    check(w2.at["W2-0005", "text"] == "текст W2-0005", "T1 нет текста в файле меток → text_v5 (W2-0005)")
 
 
 def refusal_cases(base: Path) -> list[tuple[str, str, Path]]:
@@ -332,6 +355,21 @@ def refusal_cases(base: Path) -> list[tuple[str, str, Path]]:
          lambda r, m: m["files"]["wave2"]["extract"].update(sha256=flip(m["files"]["wave2"]["extract"]["sha256"])))
     case("выгрузка: on-topic ≠ манифесту", "wave2", lambda r, m: m["files"]["wave2"]["extract"].update(on_topic=3))
     case("нет выгрузки в манифесте", "wave2", lambda r, m: m["files"]["wave2"].pop("extract"))
+
+    def v5_edit(change):
+        def edit(r, m):
+            rows = v5_rows()
+            change(rows)
+            write_parquet(rows, V5_SCHEMA, r / "v5.parquet")
+            m["v5"].update(sha256=sha(r / "v5.parquet"), rows=len(rows))
+        return edit
+    case("чужой SHA-256 v5", "v5", lambda r, m: m["v5"].update(sha256=flip(m["v5"]["sha256"])))
+    case("число строк v5 ≠ манифесту", "v5", lambda r, m: m["v5"].update(rows=14))
+    case("в v5 нет документа", "v5", v5_edit(lambda rows: rows.pop(next(i for i, x in enumerate(rows)
+                                                                        if x["doc_id"] == "tgpost_@gov:22"))))
+    case("пустой text_v5", "v5", v5_edit(lambda rows: rows[4].update(text=None)))
+    case("text_v5 ≠ тексту файла меток", "gold", v5_edit(lambda rows: rows[0].update(text="Инфляция ускорилась")))
+    case("нет записи о v5 в манифесте", "v5", lambda r, m: m.pop("v5"))
     return cases
 
 
@@ -514,7 +552,7 @@ GOLD_NEAR_DUP = [{"tgpost_@aqorda_resmi:32621", "tgpost_@tv24kz_rus:25635"},
 
 
 def r3_real_groups(mod) -> None:
-    if not ud.requires("wave2:training_labels", OWNER, "R3", check):
+    if not (ud.requires("wave2:training_labels", OWNER, "R3", check) and ud.requires("v5", OWNER, "R3", check)):
         return
     df = mod.load_training_labels()
     g = mod.near_dup_groups(df)
@@ -558,8 +596,18 @@ def r1_real_git(mod) -> None:
     check(path.is_file(), f"R1 манифест есть: {path.relative_to(PROJECT_ROOT).as_posix()}")
     if not path.is_file():
         return
-    files = json.loads(path.read_text(encoding="utf-8"))["files"]
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    files = manifest["files"]
     check(sorted(files) == ["gold", "recall", "wave2"], "R1 в манифесте gold, recall, wave2")
+    v5 = manifest.get("v5", {})
+    rebuild = v5.get("rebuild", {})
+    check(v5.get("path") == "data/filtered/all_documents_v5.parquet" and v5.get("rows") == REAL_V5_ROWS
+          and "filter_and_annotate.py --output data/filtered/all_documents_v5.parquet" in rebuild.get("command", ""),
+          "R1 v5: путь, 283 093 строки, команда пересборки")
+    report = subprocess.run(["git", "-C", str(PROJECT_ROOT), "show",
+                             f"{rebuild.get('commit')}:data/filtered/all_documents_v5_report.json"], capture_output=True)
+    run_id = json.loads(report.stdout.decode("utf-8"))["run_identity"]["run_id"] if report.returncode == 0 else None
+    check(run_id == REAL_V5_RUN_ID, f"R1 v5: отчёт сборки в коммите пересборки — прогон {REAL_V5_RUN_ID} ({run_id})")
     for key, want in REAL.items():
         e = files.get(key, {})
         check({k: e.get(k) for k in want} == want, f"R1 {key}: путь, SHA-256, строки, on-topic = записанным")
@@ -588,8 +636,10 @@ def r1_real_git(mod) -> None:
 
 
 def r2_real_full(mod) -> None:
-    if not ud.requires("wave2:training_labels", OWNER, "R2", check):
+    if not (ud.requires("wave2:training_labels", OWNER, "R2", check) and ud.requires("v5", OWNER, "R2", check)):
         return
+    v5_entry = json.loads(mod.MANIFEST_PATH.read_text(encoding="utf-8")).get("v5", {})
+    check(sha(PROJECT_ROOT / REAL_V5_PATH) == v5_entry.get("sha256"), "R2 SHA-256 рабочего v5 = манифесту")
     exc = raises(mod.load_training_labels)
     check(exc is None, f"R2 настоящий манифест загружается{'' if exc is None else f' ({type(exc).__name__}: {exc})'}")
     if exc is not None:
@@ -622,6 +672,7 @@ MUTANTS = [("снята проверка SHA-256", "    if actual != expected:",
            ("снята проверка хеша дрейфа", "    if commitment != drift[\"commitment\"]:", "    if False:", "T"),
            ("снята проверка типов", "    if wrong_types:", "    if False:", "T"),
            ("снята сверка выгрузки с копией", "    if mismatched:", "    if False:", "T"),
+           ("снята сверка text_v5 с текстом файла меток", "    if bad_text:", "    if False:", "T"),
            ("пары почти-дубликатов не объединяются", "    for a, b, _, _ in pairs:", "    for a, b, _, _ in []:", "G"),
            ("порог Jaccard 0.9 вместо 0.8", "pairs = bws.near_duplicate_pairs(sets, sets.items())",
             "pairs = bws.near_duplicate_pairs(sets, sets.items(), __import__('fractions').Fraction(9, 10))", "G"),

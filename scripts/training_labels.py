@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.parquet as pq
 from sklearn.model_selection import StratifiedGroupKFold
 
@@ -207,6 +208,27 @@ def _finish(df: pd.DataFrame, key: str, entry: dict) -> pd.DataFrame:
     return df[OUTPUT_COLUMNS]
 
 
+def _v5_text(root: Path, manifest: dict, doc_ids: pd.Series) -> pd.Series:
+    """text_v5 для doc_ids из корпуса, закреплённого в манифесте (SHA-256 и число строк файла). Нет"""
+    v5 = manifest.get("v5")
+    if not v5:
+        raise LabelVersionError("манифест: нет записи о корпусе v5")
+    path = root / v5["path"]
+    _verify_sha(path, v5["sha256"], "v5")
+    n_rows = pq.ParquetFile(path).metadata.num_rows
+    if n_rows != v5["rows"]:
+        raise LabelVersionError(f"v5: {n_rows} строк, в манифесте {v5['rows']}")
+    ids = pa.array(doc_ids.astype(str).tolist(), type=pq.read_schema(path).field("doc_id").type)
+    found = pq.read_table(path, columns=["doc_id", "text"], filters=pc.field("doc_id").isin(ids)).to_pandas()
+    if found["doc_id"].duplicated().any():
+        raise LabelVersionError("v5: doc_id не уникален")
+    text = doc_ids.astype(str).map(dict(zip(found["doc_id"], found["text"])))
+    n_missing = int(text.map(lambda t: not isinstance(t, str)).sum())
+    if n_missing:
+        raise LabelVersionError(f"v5: нет документа или текста у {n_missing} строк")
+    return text
+
+
 def load_training_labels(manifest_path: Path = MANIFEST_PATH, *, root: Path = PROJECT_ROOT) -> pd.DataFrame:
     """Все файлы манифеста одной таблицей (колонки OUTPUT_COLUMNS, порядок файлов - манифеста)."""
     manifest = load_manifest(manifest_path)
@@ -223,6 +245,15 @@ def load_training_labels(manifest_path: Path = MANIFEST_PATH, *, root: Path = PR
     if dup.any():
         raise LabelVersionError(f"doc_id_v3 повторяется: {int(dup.sum())} строк, файлы "
                                 f"{sorted(labels.loc[dup, 'label_source'].unique())}")
+    # Текст для обучения - text_v5 (2026-10-21); где у файла меток есть текст, он обязан совпасть.
+    text_v5 = _v5_text(root, manifest, labels["doc_id_v3"])
+    has_text = labels["text"].map(lambda t: isinstance(t, str))
+    differs = has_text & (labels["text"].where(has_text, "") != text_v5)
+    bad_text = int(differs.sum())
+    if bad_text:
+        raise LabelVersionError(f"текст файла меток ≠ text_v5: {bad_text} строк, файлы "
+                                f"{sorted(labels.loc[differs, 'label_source'].unique())}")
+    labels["text"] = text_v5.to_numpy()
     return labels
 
 
