@@ -875,6 +875,19 @@ Hotkeys need the English layout. The official field has no hotkey (mouse only).
        - a synthetic map is accepted, another map under the same name is refused, a manifest naming `backups/` is refused even when the hash matches, and degenerate input is refused;
        - on the real files: the map is accepted, and the copy from `sealed/backups/` under the map's name is refused by its hash.
      - Negative controls: three module mutants (hash, name and structure checks removed), each caught.
+3. **The training loader for the final training set** (2026-10-20; open, no code now).
+   - **When:** after the three v1.3 queues close: the wave-2 v1.3 recheck queue, the wave-2 official-evaluation queue (72) and the gold v1.3 queue.
+   - **Why:** the training, scoring and sentiment code reads the labels through `rv.load_labels()`, that is `rv.LABEL_FILES` (the working gold and recall files). `load_labels` checks the hard-coded `EXPECTED_ROWS` = 620 and `EXPECTED_ON_TOPIC` = 233 (`scripts/relevance_v0.py`). Once the gold v1.3 recheck changes the on-topic count, every caller stops. The versions pinned in `8c41104` (gold `8edec17`, recall `7bd83f9`) serve only the drift rule and the test count checks; the final relevance classifier and the sentiment model must read the labels after the recheck.
+   - **The redesign:**
+     - add the wave-2 labels;
+     - exclude the 20 wave-2 drift positions: they are gold documents, and their gold label after the v1.3 recheck is used;
+     - replace the hard-coded counts with a committed label-version manifest: per file, SHA-256, rows and on-topic, checked on load.
+   - **Constraint from the existing rules:** the drift positions are taken from the sealed drift list (checked against `c89b3f2f...`), and the loader prints counts only. Drift membership is never shown to the author.
+     - The author confirmed this on 2026-10-20. The drift items are inserted gold documents, not part of the wave-2 probability sample, so excluding them does not touch the design weights.
+   - **Duplicates across label files:**
+     - extend the existing CV grouping to gold, the rejection sample and wave 2 together: near-duplicates by the same 5-gram Jaccard >= 0.8 rule, and parallel halves;
+     - no near-duplicate group may be split between training and evaluation folds;
+     - no sampled document is dropped, because that would break the design weights.
 
 ## Coder-2 export (received 2026-10-19)
 
