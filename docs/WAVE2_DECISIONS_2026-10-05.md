@@ -1025,6 +1025,12 @@ Recorded before v1.3 is drafted; the disagreement review may add rules. The reco
   - Jobs count as a named benefit (+1) only when the text links them to people or the region with words of benefit: «will give jobs to residents», «will provide employment», «жұмыспен қамтиды».
   - A bare count of jobs created among project parameters («134 jobs were created», «134 жұмыс орны ашылды») -> 0.
   - W2-0332 is decided by this test.
+  - **Clarification for Kazakh (2026-10-20, during the v1.3 recheck):**
+    - «жұмыспен қамту» is also the neutral verb for «employ / employment».
+    - A current employment statistic («N адамды жұмыспен қамтып отыр», a sector's employment) -> 0, like «занято N человек».
+    - +1 only when the jobs are framed as a benefit for people or a region, for example «жергілікті тұрғындарды жұмыспен қамтиды» as an effect of a project.
+    - First case: W2-0428.
+    - The codebook (§3.6, v1.3) lists «жұмыспен қамтиды» among the words of benefit without this distinction. It is not changed now; the edit is listed under «Edits for the next codebook version» (end of this document).
 - **#20:** symmetric, as in v1.2.3 (objection -> -1, defence or approval of a measure -> +1).
 - **#21:** two explicit opposite evaluations -> confidence **2**, sign by the stronger.
 - **#32 hybrids.**
@@ -1396,3 +1402,13 @@ Recorded before any count below. Labels are read only; none was changed. The cou
   - no label value changed; only `labeled_at`, in those 6 rows;
   - the same 120 rows in the same order; the Arrow schema is unchanged; on-topic is still 20.
 - **The sessions** (21:01-21:07): 6 saves, none less than 2 s after the previous document, and no save refused by the stale-form check (`01be7b9`).
+
+## Edits for the next codebook version (open list, from 2026-10-20)
+
+Collected during the v1.3 recheck; the codebook (v1.3) is not changed until the primary annotator opens the next version.
+
+1. **§3.6, jobs (#18): the Kazakh clarification** (2026-10-20; record under «Codebook v1.3: the decisions», #18).
+   - «жұмыспен қамту» is also the neutral verb for «employ / employment».
+   - A current employment statistic («N адамды жұмыспен қамтып отыр», a sector's employment) -> 0, like «занято N человек».
+   - +1 only when the jobs are framed as a benefit for people or a region («жергілікті тұрғындарды жұмыспен қамтиды» as an effect of a project).
+   - §3.6 now lists «жұмыспен қамтиды» among the words of benefit without this distinction.
