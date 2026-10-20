@@ -100,6 +100,14 @@ UNTRACKED: dict[str, Requirement] = {
                  if p.name != "kappa_coder2_import.json"]) == 1,
         "не пересобирается из git: sealed/ и снимок — шаги 1 и 4 docs/WAVE2_DECISIONS_2026-10-05.md; "
         "экспорт второго разметчика — из его письма; восстановить из резервной копии проекта"),
+    # список дрейфа (sealed/ в .gitignore): data/annotation/training_labels_manifest.json.
+    "wave2:training_labels": Requirement(
+        "data/annotation/wave2 (labelling/backups/, sealed/)",
+        lambda: all((PROJECT_ROOT / "data/annotation/wave2" / f).is_file() for f in (
+            "labelling/backups/wave2_for_labeling_v1.3_training_labels_20261021_named_benefit.parquet",
+            "sealed/wave2_items.parquet", "sealed/wave2_drift.json")),
+        "не пересобирается из git: копия — запись «§3.6 named-benefit queues closed», sealed/ — шаг 3 "
+        "docs/WAVE2_DECISIONS_2026-10-05.md; восстановить из резервной копии проекта"),
 }
 
 

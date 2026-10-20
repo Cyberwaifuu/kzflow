@@ -1,0 +1,284 @@
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+import os
+
+import pandas as pd
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+import build_wave2_sample as bws
+import relevance_v0 as rv
+
+PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
+MANIFEST_PATH: Path = PROJECT_ROOT / "data" / "annotation" / "training_labels_manifest.json"
+MANIFEST_VERSION = 1
+KINDS: tuple[str, ...] = ("labels", "blind_wave2")
+LAYERS: tuple[str, ...] = ("government", "blogger", "mass")
+# Контракт результата: поля оценки должностного лица нет. / Нәтиже бағандары.
+OUTPUT_COLUMNS: list[str] = [
+    "label_source", "doc_id", "doc_id_v3", "actor_type", "language", "stratum_id", "text",
+    "label_sentiment", "label_topic", "label_actor_confirmed", "labeled_by", "labeled_at",
+    "label_confidence", "notes", "label_codeswitching", "on_topic", "design_pi", "design_weight",
+]
+# Выгрузка меток волны 2 в git (2026-10-21, вариант (A)): все позиции файла, id W2 и id v5 (у позиции
+EXTRACT_SCHEMA = pa.schema([
+    ("item_id", pa.string()), ("doc_id_v3", pa.string()), ("label_sentiment", pa.int64()),
+    ("label_topic", pa.large_string()), ("label_confidence", pa.int64()),
+    ("label_codeswitching", pa.large_string()), ("labeled_at", pa.large_string()),
+])
+EXTRACT_PATH: Path = PROJECT_ROOT / "data" / "annotation" / "wave2" / "wave2_training_labels_extract.parquet"
+
+
+class LabelVersionError(ValueError):
+    """Файл меток не той версии или не сходится с манифестом. / Белгі файлы манифеске сәйкес емес."""
+
+
+def load_manifest(path: Path = MANIFEST_PATH) -> dict:
+    """Манифест с проверкой структуры. / Манифест, құрылымы тексеріледі."""
+    if not Path(path).is_file():
+        raise LabelVersionError(f"нет манифеста {path}")
+    manifest = json.loads(Path(path).read_text(encoding="utf-8"))
+    if manifest.get("manifest_version") != MANIFEST_VERSION:
+        raise LabelVersionError(f"манифест: версия {manifest.get('manifest_version')!r}, нужна {MANIFEST_VERSION}")
+    files = manifest.get("files")
+    if not isinstance(files, dict) or not files:
+        raise LabelVersionError("манифест: пустой список файлов")
+    for key, entry in files.items():
+        if entry.get("kind") not in KINDS:
+            raise LabelVersionError(f"{key}: kind {entry.get('kind')!r} не из {KINDS}")
+        if not entry.get("history"):
+            raise LabelVersionError(f"{key}: нет истории перепроверок")
+    return manifest
+
+
+def _verify_sha(path: Path, expected: str, what: str) -> None:
+    if not path.is_file():
+        raise LabelVersionError(f"{what}: нет файла {path.name}")
+    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    if actual != expected:
+        raise LabelVersionError(f"{what}: SHA-256 {actual[:8]}… ≠ манифесту {expected[:8]}…")
+
+
+def _check_types(path: Path, entry: dict, key: str) -> None:
+    schema = pq.read_schema(path)
+    wrong_types = {c: (str(schema.field(c).type) if c in schema.names else None)
+                   for c, t in entry["label_arrow_types"].items()
+                   if c not in schema.names or str(schema.field(c).type) != t}
+    if wrong_types:
+        raise LabelVersionError(f"{key}: Arrow-типы меток {wrong_types} ≠ манифесту")
+
+
+def _read(path: Path, key: str) -> pd.DataFrame:
+    try:
+        return rv.read_labelled(path).to_pandas()
+    except ValueError as exc:
+        raise LabelVersionError(f"{key}: {exc}") from exc
+
+
+def _plain(root: Path, key: str, entry: dict) -> pd.DataFrame:
+    """Файл разметки gold / recall. / Белгілеу файлы."""
+    path = root / entry["path"]
+    _verify_sha(path, entry["sha256"], key)
+    _check_types(path, entry, key)
+    df = _read(path, key)
+    return df.assign(label_codeswitching=None, design_pi=float("nan"), design_weight=float("nan"))
+
+
+def _drift_item_ids(root: Path, key: str, entry: dict, items: pd.DataFrame) -> set[str]:
+    """
+    Позиции дрейфа по запечатанному списку: хеш = записанному, (позиция, документ) = карте,
+    число = манифесту. Возвращает id W2 (наружу не печатаются).
+    """
+    drift = entry["drift"]
+    sealed = json.loads((root / drift["path"]).read_text(encoding="utf-8"))
+    commitment = bws.commitment(sealed["nonce"], sealed["lines"])
+    if commitment != drift["commitment"]:
+        raise LabelVersionError(f"{key}: запечатанный список дрейфа ≠ хешу pre-registration")
+    listed = {(int(pos), uid) for uid, pos in (line.split("\t") for line in sealed["lines"])}
+    mapped = items[items["kind"] == "drift"]
+    in_map = {(int(p), str(s)) for p, s in zip(mapped["position"], mapped["source_id"])}
+    if listed != in_map:
+        raise LabelVersionError(f"{key}: позиции дрейфа в карте ≠ списку ({len(in_map)} и {len(listed)})")
+    if len(listed) != drift["n_excluded"]:
+        raise LabelVersionError(f"{key}: позиций дрейфа {len(listed)}, в манифесте {drift['n_excluded']}")
+    return set(mapped["item_id"].astype(str))
+
+
+def _extract_table(w2: pd.DataFrame, items: pd.DataFrame, known_v3: dict[str, str], key: str) -> pa.Table:
+    """
+    Строки выгрузки из файла волны 2 (все позиции, по id W2): id v5 - source_id карты, у позиции дрейфа -
+    doc_id_v3 её документа золота (known_v3: doc_id -> doc_id_v3 файлов, загруженных раньше).
+    """
+    it = items.set_index("item_id")
+    src = w2["doc_id"].map(it["source_id"]).astype(str)
+    drift = (w2["doc_id"].map(it["kind"]) == "drift").to_numpy()
+    v3 = src.where(~drift, src.map(known_v3))
+    if v3.isna().any():
+        raise LabelVersionError(f"{key}: документы дрейфа не найдены в файлах меток, загруженных раньше")
+    frame = pd.DataFrame({"item_id": w2["doc_id"].astype(str).to_numpy(), "doc_id_v3": v3.to_numpy()})
+    for col in EXTRACT_SCHEMA.names[2:]:
+        frame[col] = w2[col].to_numpy()
+    frame = frame.sort_values("item_id").reset_index(drop=True)
+    return pa.Table.from_pandas(frame, schema=EXTRACT_SCHEMA, preserve_index=False)
+
+
+def _check_extract(root: Path, key: str, entry: dict, w2: pd.DataFrame, items: pd.DataFrame,
+                   known_v3: dict[str, str]) -> None:
+    """Выгрузка в git: SHA-256, схема, строки и on-topic = манифесту; каждая позиция = файлу волны 2."""
+    ex = entry.get("extract")
+    if not ex:
+        raise LabelVersionError(f"{key}: в манифесте нет выгрузки меток")
+    path = root / ex["path"]
+    _verify_sha(path, ex["sha256"], f"{key} (выгрузка)")
+    committed = pq.read_table(path)
+    if not committed.schema.equals(EXTRACT_SCHEMA):
+        raise LabelVersionError(f"{key}: схема выгрузки ≠ EXTRACT_SCHEMA")
+    rows = {r["item_id"]: r for r in committed.to_pylist()}
+    try:
+        n_on = sum(rv.parse_on_topic(r["label_topic"]) for r in rows.values())
+    except ValueError as exc:
+        raise LabelVersionError(f"{key} (выгрузка): {exc}") from exc
+    if committed.num_rows != ex["rows"] or n_on != ex["on_topic"]:
+        raise LabelVersionError(f"{key}: выгрузка {committed.num_rows} строк / {n_on} on-topic, "
+                                f"в манифесте {ex['rows']} / {ex['on_topic']}")
+    expected = {r["item_id"]: r for r in _extract_table(w2, items, known_v3, key).to_pylist()}
+    mismatched = sum(rows.get(i) != r for i, r in expected.items()) + len(set(rows) - set(expected))
+    if mismatched:
+        raise LabelVersionError(f"{key}: выгрузка меток ≠ файлу волны 2: {mismatched} позиций")
+
+
+def _wave2(root: Path, key: str, entry: dict, known_v3: dict[str, str]) -> pd.DataFrame:
+    """Слепой файл волны 2: карта, сверка с выгрузкой, исключение дрейфа, слой и вес из выборки. / Толқын 2."""
+    path = root / entry["path"]
+    _verify_sha(path, entry["sha256"], key)
+    _verify_sha(root / entry["items_map"]["path"], entry["items_map"]["sha256"], f"{key} (карта W2)")
+    _verify_sha(root / entry["design"]["path"], entry["design"]["sha256"], f"{key} (выборка)")
+    _check_types(path, entry, key)
+    w2 = _read(path, key)
+    items = pd.read_parquet(root / entry["items_map"]["path"])
+    if len(w2) != len(items) or set(w2["doc_id"]) != set(items["item_id"]):
+        raise LabelVersionError(f"{key}: строки файла ({len(w2)}) ≠ карте W2 ({len(items)})")
+    drift_ids = _drift_item_ids(root, key, entry, items)
+    _check_extract(root, key, entry, w2, items, known_v3)
+    w2 = w2[~w2["doc_id"].isin(drift_ids)]
+    w2 = w2.assign(doc_id_v3=w2["doc_id"].map(items.set_index("item_id")["source_id"]).astype(str))
+    design = pd.read_parquet(root / entry["design"]["path"])
+    if design["doc_id"].duplicated().any() or set(design["doc_id"]) != set(w2["doc_id_v3"]):
+        raise LabelVersionError(f"{key}: документы выборки ({len(design)}) ≠ документам волны 2 ({len(w2)})")
+    d = design.set_index("doc_id").reindex(w2["doc_id_v3"])
+    layer = d["stratum"].str.split("|").str[0]
+    if not layer.isin(LAYERS).all():
+        raise LabelVersionError(f"{key}: слой страты вне {LAYERS}")
+    return w2.assign(actor_type=layer.to_numpy(), language=None, stratum_id=d["stratum"].to_numpy(),
+                     design_pi=d["pi"].to_numpy(dtype=float), design_weight=d["weight"].to_numpy(dtype=float))
+
+
+def _check_counts(df: pd.DataFrame, entry: dict, key: str) -> None:
+    n_on = int(df["on_topic"].sum())
+    if len(df) != entry["rows"]:
+        raise LabelVersionError(f"{key}: {len(df)} строк, в манифесте {entry['rows']}")
+    if n_on != entry["on_topic"]:
+        raise LabelVersionError(f"{key}: {n_on} on-topic, в манифесте {entry['on_topic']}")
+
+
+def _finish(df: pd.DataFrame, key: str, entry: dict) -> pd.DataFrame:
+    """label_source, on_topic, целые метки без пропусков, счётчики = манифесту."""
+    df = df.copy()
+    df["label_source"] = key
+    missing = [c for c in OUTPUT_COLUMNS if c not in df.columns and c != "on_topic"]
+    if missing:
+        raise LabelVersionError(f"{key}: нет колонок {missing}")
+    try:
+        df["on_topic"] = df["label_topic"].map(rv.parse_on_topic).astype(bool)
+    except ValueError as exc:
+        raise LabelVersionError(f"{key}: {exc}") from exc
+    for col in ("label_sentiment", "label_confidence"):
+        n_missing = int(df[col].isna().sum())
+        if n_missing:
+            raise LabelVersionError(f"{key}: {n_missing} неразмеченных строк ({col} пуст)")
+        df[col] = df[col].astype("int64")
+    _check_counts(df, entry, key)
+    return df[OUTPUT_COLUMNS]
+
+
+def load_training_labels(manifest_path: Path = MANIFEST_PATH, *, root: Path = PROJECT_ROOT) -> pd.DataFrame:
+    """Все файлы манифеста одной таблицей (колонки OUTPUT_COLUMNS, порядок файлов - манифеста)."""
+    manifest = load_manifest(manifest_path)
+    frames = []
+    known_v3: dict[str, str] = {}
+    for key, entry in manifest["files"].items():
+        blind = entry["kind"] == "blind_wave2"
+        df = _finish(_wave2(root, key, entry, known_v3) if blind else _plain(root, key, entry), key, entry)
+        if not blind:
+            known_v3.update(zip(df["doc_id"].astype(str), df["doc_id_v3"].astype(str)))
+        frames.append(df)
+    labels = pd.concat(frames, ignore_index=True)
+    dup = labels["doc_id_v3"].duplicated(keep=False)
+    if dup.any():
+        raise LabelVersionError(f"doc_id_v3 повторяется: {int(dup.sum())} строк, файлы "
+                                f"{sorted(labels.loc[dup, 'label_source'].unique())}")
+    return labels
+
+
+# Выгрузка меток волны 2
+def build_wave2_extract(manifest_path: Path = MANIFEST_PATH, *, root: Path = PROJECT_ROOT) -> pa.Table:
+    """
+    Выгрузка из файла волны 2 манифеста (SHA-256 файла, карты и файлов меток сверяются; запись манифеста
+    о самой выгрузке не читается). / Манифестегі толқын 2 файлынан үзінді.
+    """
+    if not Path(manifest_path).is_file():
+        raise LabelVersionError(f"нет манифеста {manifest_path}")
+    files = json.loads(Path(manifest_path).read_text(encoding="utf-8")).get("files") or {}
+    blind = [(k, e) for k, e in files.items() if e.get("kind") == "blind_wave2"]
+    if len(blind) != 1:
+        raise LabelVersionError(f"манифест: файлов kind blind_wave2 {len(blind)}, нужен один")
+    key, entry = blind[0]
+    known_v3: dict[str, str] = {}
+    for k, e in files.items():
+        if e.get("kind") == "labels":
+            _verify_sha(root / e["path"], e["sha256"], k)
+            ids = pq.read_table(root / e["path"], columns=["doc_id", "doc_id_v3"]).to_pandas()
+            known_v3.update(zip(ids["doc_id"].astype(str), ids["doc_id_v3"].astype(str)))
+    path = root / entry["path"]
+    _verify_sha(path, entry["sha256"], key)
+    _verify_sha(root / entry["items_map"]["path"], entry["items_map"]["sha256"], f"{key} (карта W2)")
+    return _extract_table(_read(path, key), pd.read_parquet(root / entry["items_map"]["path"]), known_v3, key)
+
+
+def write_wave2_extract(out_path: Path = EXTRACT_PATH, manifest_path: Path = MANIFEST_PATH, *,
+                        root: Path = PROJECT_ROOT) -> str:
+    """Пишет выгрузку (файл уже есть - FileExistsError: выгрузка в git не перезаписывается). Схема файла"""
+    out_path = Path(out_path)
+    if out_path.exists():
+        raise FileExistsError(f"{out_path} уже есть")
+    tbl = build_wave2_extract(manifest_path, root=root)
+    tmp = out_path.with_name(out_path.name + ".tmp")
+    pq.write_table(tbl, tmp)
+    os.replace(tmp, out_path)
+    if not pq.read_schema(out_path).equals(EXTRACT_SCHEMA):
+        raise LabelVersionError(f"{out_path.name}: схема после записи ≠ EXTRACT_SCHEMA")
+    return hashlib.sha256(out_path.read_bytes()).hexdigest()
+
+
+if __name__ == "__main__":
+    import argparse
+    import sys
+
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    parser = argparse.ArgumentParser(description="Метки для обучения: выгрузка меток волны 2")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+    ex = sub.add_parser("extract", help="записать выгрузку меток волны 2 (без текста)")
+    ex.add_argument("--out", type=Path, default=EXTRACT_PATH)
+    args = parser.parse_args()
+    digest = write_wave2_extract(args.out)
+    t = pq.read_table(args.out)
+    n_on = sum(rv.parse_on_topic(v) for v in t.column("label_topic").to_pylist())
+    print(f"{args.out}: строк {t.num_rows}, on-topic {n_on}, SHA-256 {digest}")

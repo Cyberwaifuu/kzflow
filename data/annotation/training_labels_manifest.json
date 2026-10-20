@@ -1,0 +1,109 @@
+{
+ "manifest_version": 1,
+ "created": "2026-10-21",
+ "rule": "docs/WAVE2_DECISIONS_2026-10-05.md, open task 3 (the training loader) and the record «§3.6 named-benefit queues closed»",
+ "codebook": {
+  "version": "1.3",
+  "approved_commit": "50e9b59",
+  "clarifications": "docs/WAVE2_DECISIONS_2026-10-05.md, «Edits for the next codebook version»"
+ },
+ "official_evaluation": "never a training target: the sentiment target is the post author's evaluation; the *.official.json files are not label files and are not listed here (owner, 2026-10-21, addition (a))",
+ "files": {
+  "gold": {
+   "kind": "labels",
+   "path": "data/annotation/sample_for_labeling.parquet",
+   "storage": "git",
+   "sha256": "de70b29c660d6eaa19c416569427b3e5b845fff8a0fd6e87f474f125e3aa93e3",
+   "rows": 500,
+   "on_topic": 247,
+   "label_arrow_types": {
+    "label_sentiment": "int64",
+    "label_topic": "large_string",
+    "label_actor_confirmed": "large_string",
+    "labeled_by": "large_string",
+    "labeled_at": "large_string",
+    "label_confidence": "int64",
+    "notes": "large_string"
+   },
+   "history": [
+    {"commit": "9d89452", "codebook": "1.0", "what": "first labelling of the gold set (500), committed with the baseline"},
+    {"commit": "5a20ea8", "codebook": "1.0", "what": "deterministic doc_id_v3 added (audit Batch C); not a recheck"},
+    {"commit": "8edec17", "codebook": "1.1", "what": "recheck under codebook v1.1 (gold and recall)"},
+    {"commit": "c31a342", "codebook": "1.3", "what": "v1.3 recheck queue (138 documents)"},
+    {"commit": "36f66a9", "codebook": "1.3", "what": "§3.6 named-benefit queue (1 document); no label value changed"}
+   ]
+  },
+  "recall": {
+   "kind": "labels",
+   "path": "data/annotation/filter_rejected_sample_2026-09-10.parquet",
+   "storage": "git",
+   "sha256": "f718ef347d8d203c60d5dbe619012cb0cc911566ed730d58c2d474a7aca163e0",
+   "rows": 120,
+   "on_topic": 20,
+   "label_arrow_types": {
+    "label_sentiment": "int64",
+    "label_topic": "large_string",
+    "label_actor_confirmed": "large_string",
+    "labeled_by": "large_string",
+    "labeled_at": "large_string",
+    "label_confidence": "int64",
+    "notes": "large_string"
+   },
+   "history": [
+    {"commit": "8fd83c1", "codebook": null, "what": "rejection sample drawn (120 documents), not labelled"},
+    {"commit": "5472f6c", "codebook": "1.0", "what": "labelled 120 of 120"},
+    {"commit": "8edec17", "codebook": "1.1", "what": "recheck under codebook v1.1 (gold and recall)"},
+    {"commit": "7bd83f9", "codebook": "1.1", "what": "one document to off_topic per v1.1 §3.7"},
+    {"commit": "ddf0bfe", "codebook": "1.3", "what": "v1.3 recheck queue 4 (10 documents): labels unchanged, labeled_at re-saved"},
+    {"commit": "5ea18a5", "codebook": "1.3", "what": "v1.3 recheck queue 4 relabelled"},
+    {"commit": "d4948ee", "codebook": "1.3", "what": "one confidence 3 -> 2; the 20:33 overwrite undone"},
+    {"commit": "2df939d", "codebook": "1.3", "what": "fast-save queue (6 documents): labels confirmed"}
+   ]
+  },
+  "wave2": {
+   "kind": "blind_wave2",
+   "path": "data/annotation/wave2/labelling/backups/wave2_for_labeling_v1.3_training_labels_20261021_named_benefit.parquet",
+   "storage": "local read-only copy (data/annotation/wave2/labelling/ is in .gitignore)",
+   "sha256": "b4809ed95aeb4d6618b39f847e17e3838c98a0f75ca4d1a46f358a5b29615490",
+   "rows": 1482,
+   "on_topic": 455,
+   "label_arrow_types": {
+    "label_sentiment": "int64",
+    "label_topic": "large_string",
+    "label_actor_confirmed": "large_string",
+    "labeled_by": "large_string",
+    "labeled_at": "large_string",
+    "label_confidence": "int64",
+    "notes": "large_string",
+    "label_codeswitching": "large_string"
+   },
+   "items_map": {
+    "path": "data/annotation/wave2/sealed/wave2_items.parquet",
+    "sha256": "43f5a45347037b6602a08b58d7cac20f8b81bc9ce1b728655d312090b440cd1f"
+   },
+   "drift": {
+    "path": "data/annotation/wave2/sealed/wave2_drift.json",
+    "commitment": "c89b3f2fc5eb5b19b9809448ab0ce195af55faf0b02e20d61e0648cf4c152160",
+    "n_excluded": 20
+   },
+   "design": {
+    "path": "data/annotation/wave2/wave2_sample.parquet",
+    "sha256": "815497531bdac8b672f34d45dfe43a37c59f45f648eb5fd8f1a8c5787fb4427d"
+   },
+   "extract": {
+    "path": "data/annotation/wave2/wave2_training_labels_extract.parquet",
+    "storage": "git",
+    "what": "labels-only extract of the local copy above: all 1,502 items (drift positions included), W2 id and v5 doc id, sentiment, topics, confidence, code-switching, labeled_at; no text, no user identifiers (owner, 2026-10-21, option (A)); the loader checks that it equals the local copy",
+    "sha256": "cb9d21f4d2a45db7b7c33deb911ab750e3a0ab0df42a2ccb23c26f4a560d90b4",
+    "rows": 1502,
+    "on_topic": 466
+   },
+   "history": [
+    {"commit": "f785c96", "codebook": "1.2.1–1.2.3", "what": "wave 2 labelled 2026-10-12 … 2026-10-18; frozen snapshot record (labels 37ddfe65…)"},
+    {"commit": "f33422c", "codebook": "1.3", "what": "v1.3 recheck queue (372 items)"},
+    {"commit": "8c80240", "codebook": "1.3", "what": "official-evaluation queue (72): official field only; label values unchanged"},
+    {"commit": "36f66a9", "codebook": "1.3", "what": "§3.6 named-benefit queue (1 document); no label value changed; this copy recorded"}
+   ]
+  }
+ }
+}
