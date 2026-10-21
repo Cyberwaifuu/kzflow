@@ -1795,3 +1795,11 @@ Recorded before any W metric and before any Mac result exists.
    - Relevance (CV, selection, final training, scoring of v5) stays on Windows. Its CV and selection at `488a7ce` are the official ones.
    - The sentiment pipeline (all candidates, selection, final training, scoring) runs entirely on the machine the benchmark favours. That choice is recorded before the first sentiment run.
    - Each output records the machine, the device, the library versions and the commit.
+
+## Byte-exact storage of three more recorded files (2026-10-21)
+
+- Like the unsealed lists, these files are marked `-text` in `.gitattributes` and re-added. Git now stores the CRLF bytes whose SHA-256 is recorded. The SHA-256 of each committed blob equals the recorded one:
+  - `data/annotation/recheck/gold_v1.3_recheck_queue.official.json`: `06817f04...` (record «Gold v1.3 recheck queue closed»);
+  - `data/annotation/wave2/recheck/wave2_official_queue.official.json`: `ec15f9ab...` (record «Wave-2 official-evaluation queue closed»);
+  - `data/annotation/wave2/coder2_calibration_draw.json`: `036ee2aa...` (`coder2_calibration_manifest.json`).
+- Before this, git stored them with LF, so a macOS checkout would not have matched these hashes.

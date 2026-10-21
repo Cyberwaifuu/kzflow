@@ -2,3 +2,7 @@
 .gitignore text eol=lf
 # Запечатанные списки волны 2 - байты как есть (CRLF), чтобы SHA-256 совпадал в любой копии.
 data/annotation/wave2/sealed/*.json -text
+# SHA-256 записан с байтов CRLF-копии: байты как есть, хэш совпадает в любой копии.
+data/annotation/recheck/gold_v1.3_recheck_queue.official.json -text
+data/annotation/wave2/recheck/wave2_official_queue.official.json -text
+data/annotation/wave2/coder2_calibration_draw.json -text
