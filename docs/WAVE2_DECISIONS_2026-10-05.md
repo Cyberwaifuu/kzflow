@@ -1755,3 +1755,25 @@ W is the only probability sample of v5, the corpus the classifier scores.
 - guard G2 is CITL per frame x layer with design weights in the frames gold and wave2;
 - G0, G1 and the fallback are as recorded.
 - **Limitation (the asymmetry).** For sentiment, W is part of the selection (the MSE and guard G2). So there is no independent check, and the W-based sentiment metrics of the chosen configuration are optimistic, unlike relevance.
+
+## Training loader step 5: callers switched; the long run (2026-10-21)
+
+- **Switched to the training labels** (`rcv.training_units()` / `build_training_units()`: the manifest, folds and near-duplicate groups across the three files):
+  - `relevance_cv`, `relevance_select`, `relevance_bilstm`, `relevance_encoders`, `relevance_diagnostics`, `relevance_score`, and `sentiment_finetune` (timing texts);
+  - the old path (`rv.load_labels`, `labelled_units`, `build_units`) is unchanged: the pinned tests, the Monte Carlo grids and the reproduction of the wave-2 frame use it.
+- **The rule of the record above, in code:** every metric of a CV summary and of the selection (winner, indistinguishable, cheapest, guards, lists, low-score analysis, the long-text rule of M3) uses only `SELECTION_SOURCES` = gold, recall. W is in training and in the threshold.
+- **Outputs** go to `logs/relevance_v1/`, `models/relevance_v1/` (model and embedding cache) and `data/filtered/all_documents_v5_scored_v1.parquet`. Nothing of v0 is overwritten.
+- **Final threshold key.** v1 summaries write `final_threshold_all_labelled` with `final_threshold_units` (the units it was chosen on) next to it. `final_threshold_all_620` is read only from v0 artifacts (the v0 report).
+- **The fixed v5 sample now excludes all 2,102 labelled documents.** It is drawn by the same rule and seed, but v0 excluded the 620. So it differs from the v0 sample, and the v0 and v1 sample shares are not comparable document by document.
+- **At the scoring stage** `relevance_score.METADATA_KEY` must become `relevance_v1` (it is still `relevance_v0`), together with the calibration flag and the usage note. Not changed now.
+- **Dry run** (`logs/relevance_v1/dry_run.json`, counters only): 2,102 documents / 2,160 units, 98 documents in the subset. The out-of-fold prediction exists for every unit; the selection view keeps the G+R units and drops 71 W units.
+- **The long run** (PowerShell, from the project root, on a clean committed tree; every step records the commit and checks it):
+
+  ```
+  venv\Scripts\python scripts\relevance_encoders.py encode --encoder labse; if ($?) { venv\Scripts\python scripts\relevance_encoders.py encode --encoder e5-base }; if ($?) { venv\Scripts\python scripts\relevance_encoders.py encode --encoder e5-small }; if ($?) { venv\Scripts\python scripts\relevance_cv.py cv --model m1 }; if ($?) { venv\Scripts\python scripts\relevance_cv.py cv --model m3 --encoder labse }; if ($?) { venv\Scripts\python scripts\relevance_cv.py cv --model m3 --encoder e5-base }; if ($?) { venv\Scripts\python scripts\relevance_cv.py cv --model m3 --encoder e5-small }; if ($?) { venv\Scripts\python scripts\relevance_bilstm.py cv }
+  ```
+
+  - Then, separately: `venv\Scripts\python scripts\relevance_select.py`, which writes `logs/relevance_v1/selection.json`.
+  - None of these commands computes a W metric.
+  - Rough upper bound: up to about 5-6 h (the v0 durations x 2,160 / 645 units).
+- **While the run is active**, the main working tree is not touched and nothing is committed to it. Work goes to a separate git worktree and is merged after the run and the full test suite.
