@@ -138,6 +138,10 @@ def m2_requires() -> None:
     check("v5" in ud.UNTRACKED and ud.UNTRACKED["v5"].where == "data/filtered/all_documents_v5.parquet"
           and "filter_and_annotate.py --output data/filtered/all_documents_v5.parquet" in ud.UNTRACKED["v5"].rebuild,
           "реестр: v5 → путь и команда пересборки")
+    rebuild_doc = PROJECT_ROOT / "docs" / "REBUILD.md"
+    text = rebuild_doc.read_text(encoding="utf-8") if rebuild_doc.is_file() else ""
+    missing = [k for k, r in ud.UNTRACKED.items() if r.rebuild not in text or r.where not in text]
+    check(bool(text) and not missing, f"реестр: путь и команда каждой записи дословно в docs/REBUILD.md (нет: {missing})")
 
 
 def m3_read() -> None:

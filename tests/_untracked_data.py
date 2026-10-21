@@ -60,6 +60,7 @@ def _st_download(repo: str, rev: str) -> str:
             f"S('{repo}', revision='{rev}')")
 
 
+# Реестр: имя -> данные. Пути и команды пересборки - дословно в docs/REBUILD.md (проверяет test_untracked_data).
 # Тізілім: атау -> деректер.
 UNTRACKED: dict[str, Requirement] = {
     "v5": _file("data/filtered/all_documents_v5.parquet",

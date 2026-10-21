@@ -1,0 +1,51 @@
+# Rebuild and run: the commands code and tests rely on
+
+
+All commands run from the project root. They are written for Windows PowerShell (`venv\Scripts\python`); on macOS use `venv/bin/python` and `/` in paths.
+
+## Environment
+
+- Python 3.14.2 in `venv\`; exact versions in `requirements.txt` (a `pip freeze` snapshot; install torch first from the PyTorch index, see the file header).
+- System program for tests (not a Python package): Node.js, `node` on PATH, for `tests/test_annotation_ui_save_hotkey.py` (group J).
+
+## Tests and lint
+
+- pytest: `$env:SP_FULL_RUN = "1"; venv\Scripts\python -m pytest tests -q`
+- script mode, every `tests/test_*.py` as its own process: `$env:SP_FULL_RUN = "1"; venv\Scripts\python tests\_run_script_mode.py`
+- Both print `PASS n, FAIL n, NOT RUN n`. `SP_FULL_RUN=1` is the full local run: data not in git is required (missing -> FAIL). Without the variable (a clean clone) such groups print `[NOT RUN]` with the rebuild command from the table below.
+- Lint: `venv\Scripts\ruff check scripts tests` (ruff 0.16.9, `ruff.toml`).
+
+## Pipeline chain (input -> output)
+
+1. `venv\Scripts\python scripts\parse_telegram.py`: `data/sources.json` -> `data/raw/telegram/<channel>_posts|_news_posts|_comments.parquet`, `data/raw/channel_verification.json`.
+2. `venv\Scripts\python scripts\filter_and_annotate.py --output data/filtered/all_documents_v5.parquet`: `data/raw/telegram/*.parquet` + `data/keywords_economic_discourse.json` -> `all_documents_v5.parquet`, `..._v5_collection_window.parquet`, `..._v5_report.json`.
+3. `venv\Scripts\python scripts\build_annotation_sample.py --input data/filtered/all_documents_v5.parquet --day-basis local --output data/annotation/<new file>.parquet` (a new sample).
+   Reproduce the 2026 gold set (frozen v1 input, only into a temporary file): `venv\Scripts\python scripts\build_annotation_sample.py --input data/filtered/all_documents.parquet --day-basis utc --seed 42 --output $env:TEMP\gold_repro.parquet`
+4. `venv\Scripts\python -m streamlit run scripts/annotation_ui.py -- --input data/annotation/<file>.parquet` (starts a local server).
+
+## Training labels
+
+- The label-version manifest: `data/annotation/training_labels_manifest.json` (per file SHA-256, rows, on-topic, history; v5 pinned with its rebuild commit 5503119).
+- The committed wave-2 labels extract is rebuilt from the local training copy by `venv\Scripts\python scripts\training_labels.py extract` (refuses to overwrite).
+
+## Relevance classifier v1 (the long run)
+
+The commands, their order and the selection step are recorded in `docs/WAVE2_DECISIONS_2026-10-05.md`, «Training loader step 5: callers switched; the long run».
+
+## Data not in git: where it is and how to rebuild it
+
+| registry name | where | rebuild |
+|---|---|---|
+| `v5` | data/filtered/all_documents_v5.parquet | venv\Scripts\python scripts\filter_and_annotate.py --output data/filtered/all_documents_v5.parquet |
+| `v5_scored` | data/filtered/all_documents_v5_scored.parquet | venv\Scripts\python scripts\relevance_score.py train, затем score, finalize, verify (блок команд §C3 RELEVANCE_CLASSIFIER_V0) |
+| `hf:labse-tokenizer` | HF cache sentence-transformers/LaBSE@836121a0 (config.json, tokenizer.json, tokenizer_config.json) | venv\Scripts\python -c "from sentence_transformers import SentenceTransformer as S; S('sentence-transformers/LaBSE', revision='836121a0533e5664b21c7aacc5d22951f2b8b25b')" |
+| `hf:e5-base-tokenizer` | HF cache intfloat/multilingual-e5-base@d1287505 (config.json, tokenizer.json, tokenizer_config.json) | venv\Scripts\python -c "from sentence_transformers import SentenceTransformer as S; S('intfloat/multilingual-e5-base', revision='d128750597153bb5987e10b1c3493a34e5a4502a')" |
+| `hf:e5-small-tokenizer` | HF cache intfloat/multilingual-e5-small@614241f6 (config.json, tokenizer.json, tokenizer_config.json) | venv\Scripts\python -c "from sentence_transformers import SentenceTransformer as S; S('intfloat/multilingual-e5-small', revision='614241f622f53c4eeff9890bdc4f31cfecc418b3')" |
+| `hf:e5-small` | HF cache intfloat/multilingual-e5-small@614241f6 (config.json, tokenizer.json, tokenizer_config.json, modules.json, sentence_bert_config.json, model.safetensors) | venv\Scripts\python -c "from sentence_transformers import SentenceTransformer as S; S('intfloat/multilingual-e5-small', revision='614241f622f53c4eeff9890bdc4f31cfecc418b3')" |
+| `hf:xlmr-tokenizer` | HF cache FacebookAI/xlm-roberta-base@e73636d4 (config.json, tokenizer.json) | venv\Scripts\python -c "from transformers import AutoTokenizer as T; T.from_pretrained('FacebookAI/xlm-roberta-base', revision='e73636d4f797dec63c3081bb6ed5c7b0bb3f2089')" |
+| `hf:xlmr-weights` | HF cache FacebookAI/xlm-roberta-base@e73636d4 (model.safetensors) | venv\Scripts\python -c "from huggingface_hub import hf_hub_download as d; d('FacebookAI/xlm-roberta-base', 'model.safetensors', revision='e73636d4f797dec63c3081bb6ed5c7b0bb3f2089')" |
+| `wave2:sealed` | data/annotation/wave2/sealed | не пересобирается из git: собран coder2_package.py kappa 2026-10-18 (docs/WAVE2_DECISIONS_2026-10-05.md, шаг 4); восстановить из резервной копии проекта |
+| `wave2:kappa_inputs` | data/annotation/wave2 (sealed/, labelling/frozen/, coder2_returns/) | не пересобирается из git: sealed/ и снимок — шаги 1 и 4 docs/WAVE2_DECISIONS_2026-10-05.md; экспорт второго разметчика — из его письма; восстановить из резервной копии проекта |
+| `wave2:training_labels` | data/annotation/wave2 (labelling/backups/, sealed/) | не пересобирается из git: копия — запись «§3.6 named-benefit queues closed», sealed/ — шаг 3 docs/WAVE2_DECISIONS_2026-10-05.md; восстановить из резервной копии проекта |
+
+- The machine benchmark (`scripts/dev/benchmark_machine.py run --device auto`) needs the v5 corpus and the Hugging Face caches of LaBSE and XLM-R above.

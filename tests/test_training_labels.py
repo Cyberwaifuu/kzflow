@@ -55,6 +55,7 @@ REAL = {
 }
 REAL_DRIFT = {"commitment": "c89b3f2fc5eb5b19b9809448ab0ce195af55faf0b02e20d61e0648cf4c152160", "n_excluded": 20}
 REAL_EXTRACT = {"path": "data/annotation/wave2/wave2_training_labels_extract.parquet", "rows": 1502, "on_topic": 466}
+# Корпус v5 (docs/REBUILD.md, отчёт сборки data/filtered/all_documents_v5_report.json, коммит 5503119).
 REAL_V5_PATH = "data/filtered/all_documents_v5.parquet"
 REAL_V5_ROWS = 283093
 REAL_V5_RUN_ID = "2026-10-01_042952_19a349"
