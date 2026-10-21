@@ -1777,3 +1777,21 @@ W is the only probability sample of v5, the corpus the classifier scores.
   - None of these commands computes a W metric.
   - Rough upper bound: up to about 5-6 h (the v0 durations x 2,160 / 645 units).
 - **While the run is active**, the main working tree is not touched and nothing is committed to it. Work goes to a separate git worktree and is merged after the run and the full test suite.
+
+## Decisions before the W check and the Mac benchmark (2026-10-21)
+
+Recorded before any W metric and before any Mac result exists.
+
+1. **Analysis window.** It stays 2025-12-01 ... 2026-08-31 (T = 274 days). Extension is future work. The framing «not detected at this power» is planned in advance.
+2. **The consequence of a raised W flag** (record «Model selection with three evaluation frames», item 2):
+   - **(i) Calibration flag** (the CITL CI excludes 0 in any layer): recalibrate p for **all** layers, not only the flagged one.
+     - Method: a design-weighted, intercept-only recalibration per layer (calibration in the large, slope fixed at 1), fitted on W.
+     - Why intercept-only: the flag tests the mean bias, and the per-layer on-topic effective sizes in W are small.
+     - The map applied to the corpus is fitted on all of W. The W evaluation of the recalibrated model uses cross-fitted maps.
+     - The original and the recalibrated model are reported side by side; the series use the recalibrated p.
+     - The per-layer calibration slope with its CI is reported as a diagnostic only. It is not used for the correction.
+   - **(ii) Recall flag:** recorded as a limitation only. The model is not retrained after seeing W, so W stays an independent check.
+3. **One machine per model.** Each model's pipeline runs end to end on one machine.
+   - Relevance (CV, selection, final training, scoring of v5) stays on Windows. Its CV and selection at `488a7ce` are the official ones.
+   - The sentiment pipeline (all candidates, selection, final training, scoring) runs entirely on the machine the benchmark favours. That choice is recorded before the first sentiment run.
+   - Each output records the machine, the device, the library versions and the commit.
