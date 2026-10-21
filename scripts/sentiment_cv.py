@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 import pandas as pd
@@ -121,6 +121,29 @@ class CVOut:
     p_dec: np.ndarray
     temperatures: dict
     seconds: float
+    folds: dict = field(default_factory=dict)  # фолд -> seconds, infer_s (вывод внешнего фолда), test_units, reused
+
+
+def _fold_rows(docs: pd.DataFrame, folds: np.ndarray, f) -> tuple[np.ndarray, list[str]]:
+    rows = np.flatnonzero(folds == f)
+    return rows, docs.loc[rows, "doc_id_v3"].astype(str).tolist()
+
+
+def _reuse(parts, f, ids, rows, p_out, q_out, temps, info) -> bool:
+    """Готовая часть фолда (parts.get) -> строки OOF, температура, сведения; нет части - False."""
+    saved = parts.get(int(f), ids) if parts is not None else None
+    if saved is None:
+        return False
+    p_out[rows], q_out[rows] = np.asarray(saved["p"], dtype=float), np.asarray(saved["p_dec"], dtype=float)
+    temps[int(f)] = float(saved["temperature"])
+    info[int(f)] = {**saved["info"], "reused": True}
+    return True
+
+
+def _store(parts, f, ids, rows, p_out, q_out, t, info_f) -> None:
+    if parts is not None:
+        parts.put(int(f), ids, {"p": p_out[rows].tolist(), "p_dec": q_out[rows].tolist(), "temperature": t,
+                                "info": {k: v for k, v in info_f.items() if k != "reused"}})
 
 
 def class_weights(yi: np.ndarray) -> np.ndarray:
@@ -157,7 +180,7 @@ def proba(model, X) -> np.ndarray:
 
 
 def run_lr(units: pd.DataFrame, docs: pd.DataFrame, folds, inputs, make_model, *, inner_splits: int = INNER_SPLITS,
-           seed: int = FOLD_SEED) -> CVOut:
+           seed: int = FOLD_SEED, parts=None) -> CVOut:
     """Внешняя CV модели LR. В каждом фолде: внутренняя group-aware CV обучающей части -> вероятности со снятыми"""
     t0 = time.time()
     docs = docs.reset_index(drop=True)
@@ -165,8 +188,12 @@ def run_lr(units: pd.DataFrame, docs: pd.DataFrame, folds, inputs, make_model, *
     u = units.reset_index(drop=True)
     uf = u["doc_id_v3"].map(dict(zip(docs["doc_id_v3"], folds))).to_numpy()
     yi = label_index(u["y"])
-    p_out, q_out, temps = np.full((len(docs), 3), np.nan), np.full((len(docs), 3), np.nan), {}
+    p_out, q_out, temps, info = np.full((len(docs), 3), np.nan), np.full((len(docs), 3), np.nan), {}, {}
     for f in sorted(set(folds.tolist())):
+        rows, ids = _fold_rows(docs, folds, f)
+        if _reuse(parts, f, ids, rows, p_out, q_out, temps, info):
+            continue
+        tf = time.time()
         tr = uf != f
         u_tr, y_tr = u[tr].reset_index(drop=True), yi[tr]
         d_tr = docs[folds != f].reset_index(drop=True)
@@ -180,15 +207,18 @@ def run_lr(units: pd.DataFrame, docs: pd.DataFrame, folds, inputs, make_model, *
         final = fit(make_model(), inputs(u_tr), yi[tr])
         te = uf == f
         u_te = u[te].reset_index(drop=True)
+        ti = time.time()
         q_te = proba(final, inputs(u_te))
+        infer_s = time.time() - ti
         p_te = apply_temperature(uncorrect(q_te, class_weights(yi[tr])), t)
-        rows = np.flatnonzero(folds == f)
-        ids = docs.loc[rows, "doc_id_v3"]
         p_out[rows], q_out[rows] = doc_level(u_te, p_te, ids), doc_level(u_te, q_te, ids)
         temps[int(f)] = t
+        info[int(f)] = {"seconds": round(time.time() - tf, 3), "infer_s": round(infer_s, 4), "test_units": int(len(u_te)),
+                        "reused": False}
+        _store(parts, f, ids, rows, p_out, q_out, t, info[int(f)])
     if np.isnan(p_out).any():
         raise ValueError("OOF: не у всех документов есть прогноз")
-    return CVOut(p_out, q_out, temps, round(time.time() - t0, 1))
+    return CVOut(p_out, q_out, temps, round(time.time() - t0, 1), info)
 
 
 # Нейросети (§2-§4): валидационная часть, BiLSTM
@@ -202,32 +232,39 @@ def validation_docs(d_tr: pd.DataFrame, seed: int = FOLD_SEED) -> set[str]:
     return set(d_tr["doc_id_v3"].iloc[val].astype(str))
 
 
-def run_neural(units: pd.DataFrame, docs: pd.DataFrame, folds, train_predict, *, seed: int = FOLD_SEED) -> CVOut:
+def run_neural(units: pd.DataFrame, docs: pd.DataFrame, folds, train_predict, *, seed: int = FOLD_SEED,
+               parts=None) -> CVOut:
     """Внешняя CV нейросети. В каждом фолде: валидационная часть обучающих документов; train_predict(u_fit,"""
     t0 = time.time()
     docs = docs.reset_index(drop=True)
     folds = np.asarray(folds)
     u = units.reset_index(drop=True)
     uf = u["doc_id_v3"].map(dict(zip(docs["doc_id_v3"], folds))).to_numpy()
-    p_out, q_out, temps = np.full((len(docs), 3), np.nan), np.full((len(docs), 3), np.nan), {}
+    p_out, q_out, temps, info = np.full((len(docs), 3), np.nan), np.full((len(docs), 3), np.nan), {}, {}
     for f in sorted(set(folds.tolist())):
+        rows, ids = _fold_rows(docs, folds, f)
+        if _reuse(parts, f, ids, rows, p_out, q_out, temps, info):
+            continue
+        tf = time.time()
         d_tr = docs[folds != f].reset_index(drop=True)
         val_ids = validation_docs(d_tr, seed)
         u_tr = u[uf != f]
         u_fit = u_tr[~u_tr["doc_id_v3"].isin(val_ids)]
         u_val = u_tr[u_tr["doc_id_v3"].isin(val_ids)].reset_index(drop=True)
         u_te = u[uf == f].reset_index(drop=True)
-        q_val, q_te, w = train_predict(u_fit.reset_index(drop=True), u_val, u_te)
+        out = train_predict(u_fit.reset_index(drop=True), u_val, u_te)
+        q_val, q_te, w = out[:3]
         d_val = d_tr[d_tr["doc_id_v3"].isin(val_ids)]
         t = fit_temperature(doc_level(u_val, uncorrect(q_val, w), d_val["doc_id_v3"]), label_index(d_val["y"]))
         p_te = apply_temperature(uncorrect(q_te, w), t)
-        rows = np.flatnonzero(folds == f)
-        ids = docs.loc[rows, "doc_id_v3"]
         p_out[rows], q_out[rows] = doc_level(u_te, p_te, ids), doc_level(u_te, q_te, ids)
         temps[int(f)] = t
+        info[int(f)] = {"seconds": round(time.time() - tf, 3), "infer_s": round(out[3], 4) if len(out) > 3 else None,
+                        "test_units": int(len(u_te)), "reused": False}
+        _store(parts, f, ids, rows, p_out, q_out, t, info[int(f)])
     if np.isnan(p_out).any():
         raise ValueError("OOF: не у всех документов есть прогноз")
-    return CVOut(p_out, q_out, temps, round(time.time() - t0, 1))
+    return CVOut(p_out, q_out, temps, round(time.time() - t0, 1), info)
 
 
 def _softmax(z: np.ndarray) -> np.ndarray:
@@ -293,8 +330,10 @@ def make_bilstm_tp(embeddings, seqs_of: dict, *, max_epochs: int = rb.MAX_EPOCHS
         model, _ = fit_bilstm(embeddings, [seqs_of[i] for i in u_fit["unit_id"]], y_fit,
                               [seqs_of[i] for i in u_val["unit_id"]], y_val, w,
                               max_epochs=max_epochs, patience=patience, seed=seed, hidden=hidden)
-        return (_softmax(bilstm_logits(model, [seqs_of[i] for i in u_val["unit_id"]])),
-                _softmax(bilstm_logits(model, [seqs_of[i] for i in u_te["unit_id"]])), w)
+        q_val = _softmax(bilstm_logits(model, [seqs_of[i] for i in u_val["unit_id"]]))
+        ti = time.time()
+        q_te = _softmax(bilstm_logits(model, [seqs_of[i] for i in u_te["unit_id"]]))
+        return q_val, q_te, w, time.time() - ti
     return tp
 
 
@@ -336,6 +375,8 @@ def make_ft_tp(name: str, *, epochs: int = FT_EPOCHS, max_len: int = FT_MAX_LEN,
         sched = linear_schedule(opt, int(FT_WARMUP * steps), steps)
         for e in range(epochs):
             sf.train_epoch(model, ids_fit, y_fit, tok.pad_token_id, opt, weights=w, scheduler=sched, seed=seed + e, device=device)
-        return (_softmax(sf.predict_logits(model, ids_val, tok.pad_token_id, device=device)),
-                _softmax(sf.predict_logits(model, ids_te, tok.pad_token_id, device=device)), w)
+        q_val = _softmax(sf.predict_logits(model, ids_val, tok.pad_token_id, device=device))
+        ti = time.time()
+        q_te = _softmax(sf.predict_logits(model, ids_te, tok.pad_token_id, device=device))
+        return q_val, q_te, w, time.time() - ti
     return tp
