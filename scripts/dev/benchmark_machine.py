@@ -91,9 +91,17 @@ def environment(device: str, threads: int | None) -> dict:
             "git_commit": git("rev-parse", "HEAD"), "git_dirty": bool(git("status", "--porcelain", "--untracked-files=no"))}
 
 
+def logits_sha256(logits) -> str:
+    import numpy as np
+
+    return hashlib.sha256(np.ascontiguousarray(logits, dtype=np.float32).tobytes()).hexdigest()
+
+
 def run_rounds(encode, train, *, min_seconds: float, min_rounds: int = 2) -> list[dict]:
-    """Раунды encode() + train() (-> {train_s, infer_s}), пока не прошло min_seconds и не набралось min_rounds."""
+    import numpy as np
+
     rounds: list[dict] = []
+    first = None
     t0 = time.perf_counter()
     while time.perf_counter() - t0 < min_seconds or len(rounds) < min_rounds:
         r0 = time.perf_counter()
@@ -101,9 +109,14 @@ def run_rounds(encode, train, *, min_seconds: float, min_rounds: int = 2) -> lis
         r1 = time.perf_counter()
         ft = train()
         r2 = time.perf_counter()
-        rounds.append({"round": len(rounds) + 1, "labse_s": round(r1 - r0, 3), "ft_train_s": round(ft["train_s"], 3),
-                       "ft_infer_s": round(ft["infer_s"], 3), "round_s": round(r2 - r0, 3),
-                       "elapsed_s": round(r2 - t0, 3)})
+        rec = {"round": len(rounds) + 1, "labse_s": round(r1 - r0, 3), "ft_train_s": round(ft["train_s"], 3),
+               "ft_infer_s": round(ft["infer_s"], 3), "round_s": round(r2 - r0, 3), "elapsed_s": round(r2 - t0, 3)}
+        if "logits" in ft:
+            lg = np.asarray(ft["logits"], dtype=np.float32)
+            first = lg if first is None else first
+            rec.update({"ft_train_loss": float(ft["loss"]), "ft_logits_sha256": logits_sha256(lg),
+                        "ft_logits_max_abs_diff_r1": float(np.max(np.abs(lg - first))) if lg.size else 0.0})
+        rounds.append(rec)
     return rounds
 
 
@@ -113,12 +126,21 @@ def summarize(rounds: list[dict]) -> dict:
         v = [r[p] for r in rounds]
         out[p] = {"first": v[0], "last": v[-1], "median": statistics.median(v), "min": min(v), "max": max(v),
                   "last_over_first": round(v[-1] / v[0], 3) if v[0] else None}
+    if rounds and "ft_logits_sha256" in rounds[0]:
+        later, loss = rounds[1:], [r["ft_train_loss"] for r in rounds]
+        out["determinism"] = {"later_rounds": len(later),
+                              "later_rounds_identical_to_r1": sum(r["ft_logits_sha256"] == rounds[0]["ft_logits_sha256"]
+                                                                  for r in later),
+                              "distinct_logits_sha256": len({r["ft_logits_sha256"] for r in rounds}),
+                              "max_abs_diff_r1": max(r["ft_logits_max_abs_diff_r1"] for r in rounds),
+                              "ft_train_loss_range": [min(loss), max(loss)]}
     return out
 
 
 def real_parts(texts: list[str], device: str):
-    """(encode, train, сведения о настройке) для настоящих моделей."""
+    """(encode, train, сведения о настройке) для настоящих моделей; каждый раунд дообучения - с одного состояния и seed."""
     import numpy as np
+    import torch
 
     import relevance_encoders as renc
     import sentiment_finetune as sf
@@ -142,17 +164,21 @@ def real_parts(texts: list[str], device: str):
     sf.apply_freeze(model, freeze)
     if ckpt:
         model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    init_state = {k: v.detach().to("cpu", copy=True) for k, v in model.state_dict().items()}
     opt, w = sf.make_optimizer(model), sf.class_weights(y)
     load_ft_s = time.perf_counter() - t0
     warm, timed = ids[:sf.MICRO_BATCH], ids[sf.MICRO_BATCH:]
     sf.train_epoch(model, warm, y[:sf.MICRO_BATCH], tok.pad_token_id, opt, weights=w, accum=1, device=device)
 
     def train():
+        model.load_state_dict(init_state)
+        torch.manual_seed(sf.SEED)
+        opt = sf.make_optimizer(model)
         a = time.perf_counter()
-        sf.train_epoch(model, timed, y[sf.MICRO_BATCH:], tok.pad_token_id, opt, weights=w, device=device)
+        stats = sf.train_epoch(model, timed, y[sf.MICRO_BATCH:], tok.pad_token_id, opt, weights=w, device=device)
         b = time.perf_counter()
-        sf.predict_logits(model, timed, tok.pad_token_id, device=device)
-        return {"train_s": b - a, "infer_s": time.perf_counter() - b}
+        logits = sf.predict_logits(model, timed, tok.pad_token_id, device=device)
+        return {"train_s": b - a, "infer_s": time.perf_counter() - b, "loss": stats["loss_weighted_mean"], "logits": logits}
 
     lens = [len(s) for s in timed]
     setup = {"encoder": ENCODER, "encoder_repo": renc.ENCODERS[ENCODER]["repo"],
@@ -160,7 +186,8 @@ def real_parts(texts: list[str], device: str):
              "encode_batch": ENCODE_BATCH, "encoder_device": device, "encoder_load_s": round(load_enc_s, 1),
              "ft_config": FT_CONFIG, "ft_repo": sf.TRANSFORMERS[name]["repo"], "ft_revision": sf.TRANSFORMERS[name]["revision"],
              "ft_device": device, "ft_docs": len(timed), "ft_tokens_mean": round(sum(lens) / len(lens), 1),
-             "ft_micro_batch": sf.MICRO_BATCH, "ft_accum": sf.ACCUM, "ft_load_s": round(load_ft_s, 1)}
+             "ft_micro_batch": sf.MICRO_BATCH, "ft_accum": sf.ACCUM, "ft_load_s": round(load_ft_s, 1),
+             "ft_seed": sf.SEED, "ft_round_start": "pretrained state, fresh optimizer, torch.manual_seed(ft_seed)"}
     return encode, train, setup
 
 

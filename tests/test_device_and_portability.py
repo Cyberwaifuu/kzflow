@@ -175,6 +175,12 @@ def d4_benchmark(bm, sf, renc) -> None:
         def gradient_checkpointing_enable(self, **k):
             pass
 
+        def state_dict(self):
+            return {}
+
+        def load_state_dict(self, sd):
+            pass
+
     class FakeTok:
         pad_token_id = 0
 
@@ -185,8 +191,10 @@ def d4_benchmark(bm, sf, renc) -> None:
                mock.patch.object(sf, "load_classifier", lambda name: FakeModel()),
                mock.patch.object(sf, "apply_freeze", lambda m, f: None),
                mock.patch.object(sf, "make_optimizer", lambda m: None),
-               mock.patch.object(sf, "train_epoch", lambda *a, device="cpu", **k: calls["train"].append(device)),
-               mock.patch.object(sf, "predict_logits", lambda *a, device="cpu", **k: calls["infer"].append(("ft", device)))]
+               mock.patch.object(sf, "train_epoch", lambda *a, device="cpu", **k: calls["train"].append(device)
+                                 or {"loss_weighted_mean": 1.0, "optimizer_steps": 1}),
+               mock.patch.object(sf, "predict_logits", lambda *a, device="cpu", **k: calls["infer"].append(("ft", device))
+                                 or np.zeros((2, 3), dtype=np.float32))]
     for p in patches:
         p.start()
     try:
