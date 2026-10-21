@@ -101,6 +101,14 @@ def r1_provenance() -> None:
     check(raises(sr.relevance_provenance, sr.relevance_meta(d / "v0.parquet")) is not None,
           "файл с ключом relevance_v0 → отказ, даже без флага калибровки")
     check(raises(sr.relevance_provenance, sr.relevance_meta(d / "final.parquet")) is None, "файл финальных оценок → принято")
+    import relevance_score as rs
+    md = {"stage": rs.STAGE, "calibration": rs.CALIBRATION_FLAG, "usage": rs.USAGE}
+    pq.write_table(t.replace_schema_metadata({rs.METADATA_KEY: json.dumps(md).encode()}), d / "v1.parquet")
+    check(rs.METADATA_KEY in sr.META_KEYS and raises(sr.relevance_provenance, sr.relevance_meta(d / "v1.parquet")) is None,
+          "файл скоринга v1 (ключ, stage, калибровка и использование из relevance_score) → принято")
+    pq.write_table(t.replace_schema_metadata({rs.METADATA_KEY: json.dumps({**md, "stage": None}).encode()}), d / "v1x.parquet")
+    check(raises(sr.relevance_provenance, sr.relevance_meta(d / "v1x.parquet")) is not None,
+          "отр. контроль: ключ v1 без stage final → отказ")
     check(raises(sr.build_all, synth(), {"calibration": "v0_single_map_platt"}, threshold=0.3) is not None,
           "build_all с метаданными v0 → отказ")
 

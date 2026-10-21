@@ -63,6 +63,10 @@ REGIONS: tuple[str, ...] = ("source gold", "source recall", "Frame G", "Frame R"
 # версия записана в run_identity их собственных сводок (коммит HEAD, чистый код).
 NOT_INPUT_CODE: frozenset[str] = frozenset({"scripts/relevance_report.py", "scripts/relevance_diagnostics.py",
                                             "scripts/relevance_score.py"})
+# Изменения после коммита входов, просмотренные 2026-10-22: путь -> git blob просмотренной версии (память вне
+REVIEWED_CHANGES: dict[str, str] = {"scripts/relevance_encoders.py": "4b5d6a8cdb1f9f317a174c34ae192e3021cb50d7",
+                                    "scripts/sentiment_finetune.py": "7ad36098c207fd91cd82e3f1c7de1ebc2ef94430",
+                                    "scripts/sentiment_series.py": "09445fe9ca79468b098243feab5b5ef265f17238"}
 
 
 # 1. Калибровка / Калибрлеу
@@ -199,14 +203,19 @@ def v5_gate_table(sample: pd.DataFrame, res: rcv.CVResult, variant: str, info: d
 
 # 3. Происхождение входов
 def changed_code(since: str, until: str | None = None, repo: Path = rv.PROJECT_ROOT) -> list[str]:
-    """
-    Отслеживаемые файлы scripts/, изменённые или удалённые между коммитом since и
-    until (None - рабочее дерево), кроме NOT_INPUT_CODE. Добавленные файлы не
-    """
     args = ["git", "-C", str(repo), "-c", "core.quotepath=off", "diff", "--name-only", "--diff-filter=a", since]
     args += ([until] if until else []) + ["--", "scripts/"]
     out = subprocess.run(args, capture_output=True, text=True, encoding="utf-8", check=True).stdout
-    return sorted(set(out.splitlines()) - NOT_INPUT_CODE - {""})
+    moved = set(out.splitlines()) - NOT_INPUT_CODE - {""}
+    return sorted(p for p in moved if p not in REVIEWED_CHANGES or blob_of(p, until, repo) != REVIEWED_CHANGES[p])
+
+
+def blob_of(path: str, until: str | None, repo: Path = rv.PROJECT_ROOT) -> str | None:
+    """git blob файла в коммите until (None - рабочее дерево); файла нет - None."""
+    args = ["rev-parse", f"{until}:{path}"] if until else ["hash-object", "--", path]
+    r = subprocess.run(["git", "-C", str(repo), "-c", "core.quotepath=off", *args], capture_output=True, text=True,
+                       encoding="utf-8")
+    return r.stdout.strip() if r.returncode == 0 else None
 
 
 def _git_lines(repo: Path, *args: str) -> list[str]:

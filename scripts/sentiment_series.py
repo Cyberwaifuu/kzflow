@@ -21,7 +21,7 @@ RU_ONLY_LANGS: tuple[str, ...] = ("ru", "parallel")
 NEWS_HOST: str = "news"
 REQUIRED: tuple[str, ...] = ("doc_id", "actor_type", "local_day", "language", "channel_or_portal", "p_on_topic", "S")
 V0_CALIBRATION: str = "v0_single_map_platt"
-META_KEYS: tuple[bytes, ...] = (b"relevance_final", b"relevance_v0")
+META_KEYS: tuple[bytes, ...] = (b"relevance_v1", b"relevance_final", b"relevance_v0")
 
 
 # 1. Происхождение p_on_topic

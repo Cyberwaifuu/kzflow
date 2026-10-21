@@ -1803,3 +1803,22 @@ Recorded before any W metric and before any Mac result exists.
   - `data/annotation/wave2/recheck/wave2_official_queue.official.json`: `ec15f9ab...` (record «Wave-2 official-evaluation queue closed»);
   - `data/annotation/wave2/coder2_calibration_draw.json`: `036ee2aa...` (`coder2_calibration_manifest.json`).
 - Before this, git stored them with LF, so a macOS checkout would not have matched these hashes.
+
+## Final relevance model v1 and the scoring of v5: prepared (2026-10-22)
+
+- **Configuration:** `m2|kw=self+parent|par=ru`, from the official selection at `488a7ce`. It runs on Windows (record «Decisions before the W check», item 3).
+- **Final M2 = one CV fold whose training fold is all labelled units.** This repeats what each CV fold did:
+  - the validation split `relevance_bilstm.validation_split` (1 of 7 group-aware splits, stratified by label, seed 42) sets early stopping, the threshold (recall >= 0.90) and the Platt map;
+  - the other 6/7 of the units get the gradient updates;
+  - at most 30 epochs, patience 4;
+  - `in_training` marks every document of both parts.
+- **Checks in `train`:**
+  - one epoch of CV fold 0 gives the validation loss stored in the CV part (|Δ| <= 1e-4), so the training path has not changed since `488a7ce`;
+  - the network reloaded from `state.npz` (no pickle) gives the same scores as the trained one.
+- **Input provenance.** Three tracked files of `scripts/` changed after `488a7ce`, none on the relevance path: `relevance_encoders.py` (memory functions outside Windows), `sentiment_finetune.py` (device) and `sentiment_series.py` (reads the key `relevance_v1`). Each is pinned by its git blob in `relevance_diagnostics.REVIEWED_CHANGES`; any other version counts as a change again.
+- **Scored file:**
+  - metadata key `relevance_v1`, `stage` final, calibration flag `v1_single_map_platt`;
+  - usage: weights of the daily series per layer;
+  - `sentiment_series` accepts the key.
+- **verify** runs with `--no-share-check`. v1 has no reference fixed before the run, because the diagnostics step is v0 and needs a `kw=none` configuration that M2 does not have. The retention tables stay descriptive.
+- **Status:** prepared. The run starts after the author's go.

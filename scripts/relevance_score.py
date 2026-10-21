@@ -32,21 +32,23 @@ FINALIZE_SUMMARY: Path = rv.TRAINING_DIR / "scoring_finalize.json"
 VERIFY_SUMMARY: Path = rv.TRAINING_DIR / "scoring.json"
 DIAGNOSTICS: Path = rv.TRAINING_DIR / "diagnostics.json"
 BATCH_DOCS: int = 2000
-METADATA_KEY: bytes = b"relevance_v0"
-CALIBRATION_FLAG: str = "v0_single_map_platt"
-USAGE: str = ("ranking only (annotation wave 2 sampling, diagnostics); not weights for any series; "
-              "sums of p_on_topic are not counts of on-topic documents")
+METADATA_KEY: bytes = b"relevance_v1"
+CALIBRATION_FLAG: str = "v1_single_map_platt"
+STAGE: str = "final"
+USAGE: str = ("weights p_on_topic of the daily series per layer (SENTIMENT_MODEL_DESIGN_2026-10-11); one Platt map "
+              "for both keyword-filter regions; W check without flags (logs/relevance_v1/w_check.json)")
 NEW_FIELDS: tuple[pa.Field, ...] = (pa.field("p_on_topic", pa.float32(), nullable=False),
                                     pa.field("in_training", pa.bool_(), nullable=False))
 REQUIRED_META: frozenset[str] = frozenset({
-    "commit", "code_clean", "train_commit", "selected", "encoder", "encoder_revision", "long_variant",
-    "parallel_variant", "keyword_set", "threshold_raw", "threshold_p_on_topic", "platt", "calibration", "usage",
-    "v5_sha256", "model_sha256"})
+    "commit", "code_clean", "train_commit", "selected", "model", "encoder", "encoder_revision", "long_variant",
+    "tokenizer_revision", "parallel_variant", "keyword_set", "threshold_raw", "threshold_p_on_topic", "platt",
+    "calibration", "usage", "stage", "v5_sha256", "model_sha256"})
 # Переименование колонок v5 - как у фиксированной выборки (relevance_cv.v5_sample).
 V5_RENAME: dict[str, str] = {"doc_id": "doc_id_v3", "language": "lang_v5", "source": "doc_type"}
 THRESHOLD_TOL: float = 1e-3
 HEAD_TOL: float = 1e-9
 EMB_TOL: float = 1e-4
+REPRO_TOL: float = 1e-4  # потеря в истории CV округлена до 4 знаков
 WORDS_RANGE: tuple[int, int] = (10, 280)
 
 
@@ -82,9 +84,24 @@ def load_head(path: Path) -> Head:
         return Head(z["mean"], z["scale"], z["coef"], float(z["intercept"][0]))
 
 
+def save_state(state: dict, path: Path) -> None:
+    """Обучаемое состояние M2 (тензоры) -> .npz без pickle, атомарно."""
+    tmp = Path(path).with_name(Path(path).name + ".tmp")
+    with open(tmp, "wb") as f:
+        np.savez(f, **{k: v.detach().cpu().numpy() for k, v in state.items()})
+    os.replace(tmp, path)
+
+
+def load_state(path: Path) -> dict:
+    import torch
+
+    with np.load(path, allow_pickle=False) as z:
+        return {k: torch.from_numpy(z[k].copy()) for k in z.files}
+
+
 @dataclass
 class ScoringModel:
-    head: Head
+    head: Head | None
     platt: tuple[float, float]
     variant: str
     kw: str
@@ -93,6 +110,8 @@ class ScoringModel:
     training_doc_ids: list[str]
     info: dict = field(default_factory=dict)
     sha256: str = ""
+    kind: str = "m3"
+    state: dict | None = None  # M2: обучаемое состояние BiLSTM (без матрицы эмбеддингов)
 
     def raw(self, X) -> np.ndarray:
         return self.head.raw(X)
@@ -120,6 +139,14 @@ def load_model(model_dir: Path = MODEL_DIR, current: dict | None = None, *, requ
     if require_current:
         rv.require_current(info.get("run_identity"), "финальная модель",
                            "venv\\Scripts\\python scripts\\relevance_score.py train", current=current)
+    if info.get("model") == "M2":
+        state_path = Path(model_dir) / "state.npz"
+        if file_sha256(state_path) != info["state_sha256"]:
+            raise rv.StaleArtifact(f"{state_path.name}: хэш не совпадает с model.json — переобучить (train)")
+        return ScoringModel(None, tuple(info["platt"]), info["parallel_variant"], info["keyword_set"],
+                            float(info["threshold_raw"]), float(info["threshold_p_on_topic"]),
+                            list(info["training_doc_ids"]), {**info, "train_run_identity": info["run_identity"]},
+                            file_sha256(path), kind="m2", state=load_state(state_path))
     head_path = Path(model_dir) / "head.npz"
     if file_sha256(head_path) != info["head_sha256"]:
         raise rv.StaleArtifact(f"{head_path.name}: хэш не совпадает с model.json — переобучить (train)")
@@ -174,26 +201,38 @@ def cv_final_threshold(cv: dict, base: str, variant: str) -> float:
     return cfg["final_threshold_all_labelled"][variant]
 
 
-def train_input_paths(summary_dir: Path, cv_name: str) -> dict[str, Path]:
-    """Файлы, от которых зависит финальная модель: отбор, cv-сводка, разметка, v5."""
+def m2_cv_parts(summary_dir: Path, kw: str) -> list[Path]:
+    """Части CV M2 выбранного набора ключевых признаков по фолдам (cv_m2_parts/m2_<kw>_fold<i>.json)."""
+    parts = sorted((Path(summary_dir) / "cv_m2_parts").glob(f"m2_{kw}_fold*.json"))
+    if not parts:
+        raise FileNotFoundError(f"нет частей CV M2 для kw={kw} в {Path(summary_dir) / 'cv_m2_parts'}")
+    return parts
+
+
+def train_input_paths(summary_dir: Path, cv_name: str, cfg: dict | None = None) -> dict[str, Path]:
+    """Файлы, от которых зависит финальная модель: отбор, cv-сводка (M2 - и части CV), разметка, v5."""
+    parts = m2_cv_parts(summary_dir, cfg["kw"]) if cfg is not None and cfg["model"] == "m2" else []
     return {"selection.json": Path(summary_dir) / "selection.json", f"{cv_name}.json": Path(summary_dir) / f"{cv_name}.json",
+            **{f"cv_m2_parts/{p.name}": p for p in parts},
             "labels_manifest": TL.MANIFEST_PATH, **{f"labels_{k}": rv.PROJECT_ROOT / e["path"] for k, e in
                                                     TL.load_manifest()["files"].items()}, "v5": rv.V5_PATH}
 
 
 def train(model_dir: Path = MODEL_DIR, summary_path: Path = TRAIN_SUMMARY, *, summary_dir: Path = rv.TRAINING_DIR,
-          identity: dict | None = None, input_paths: dict[str, Path] | None = None) -> dict:
+          identity: dict | None = None, input_paths: dict[str, Path] | None = None, smoke: int | None = None) -> dict:
     """Финальная модель. Идемпотентно: готовая модель этого коммита, той же"""
+    if smoke is not None and Path(model_dir).resolve() == MODEL_DIR.resolve():
+        raise ValueError(f"смоук пишется только в отдельный --model-dir, не в {MODEL_DIR}")
     identity = rv.run_identity() if identity is None else identity
     if not identity["code_clean"]:
         raise rv.StaleArtifact("код в scripts/ или tests/ не закоммичен — финальная модель обучается чистым коммитом")
     sel = json.loads((Path(summary_dir) / "selection.json").read_text(encoding="utf-8"))
     cfg = parse_selected(sel["selected"])
-    if cfg["model"] != "m3":
-        raise NotImplementedError(f"скоринг v0 реализован для M3, выбрана {sel['selected']}")
+    if cfg["model"] not in ("m2", "m3") or (smoke is not None and cfg["model"] != "m2"):
+        raise NotImplementedError(f"финальная модель реализована для M2 и M3 (смоук — M2), выбрана {sel['selected']}")
     cv_name = rdg.oof_name(cfg["base"]).replace("oof_", "cv_", 1)
-    inputs = {k: file_sha256(p) for k, p in (input_paths or train_input_paths(summary_dir, cv_name)).items()}
-    done = trained_model_reusable(model_dir, summary_path, identity, sel["selected"], inputs)
+    inputs = {k: file_sha256(p) for k, p in (input_paths or train_input_paths(summary_dir, cv_name, cfg)).items()}
+    done = trained_model_reusable(model_dir, summary_path, identity, sel["selected"], inputs, smoke=smoke)
     if done is not None:
         logger.info("Готовая модель этого коммита и тех же входов: не переобучается: {}", model_dir)
         return done
@@ -201,6 +240,9 @@ def train(model_dir: Path = MODEL_DIR, summary_path: Path = TRAIN_SUMMARY, *, su
     cv = json.loads((Path(summary_dir) / f"{cv_name}.json").read_text(encoding="utf-8"))
     input_commit = rdg.check_inputs({"selection.json": sel.get("run_identity"), f"{cv_name}.json": cv.get("run_identity")})
     units = rcv.training_units()
+    if cfg["model"] == "m2":
+        return train_m2(units, cfg, sel, model_dir, summary_path, summary_dir=summary_dir, identity=identity,
+                        input_commit=input_commit, inputs=inputs, smoke=smoke)
     import relevance_encoders as renc
     import torch
 
@@ -272,16 +314,174 @@ def train(model_dir: Path = MODEL_DIR, summary_path: Path = TRAIN_SUMMARY, *, su
 
 
 def trained_model_reusable(model_dir: Path, summary_path: Path, identity: dict, selected: str,
-                           inputs: dict[str, str]) -> dict | None:
+                           inputs: dict[str, str], *, smoke: int | None = None) -> dict | None:
     model_json, summary_path = Path(model_dir) / "model.json", Path(summary_path)
     if not (model_json.is_file() and summary_path.is_file()):
         return None
     info = json.loads(model_json.read_text(encoding="utf-8"))
     summary = json.loads(summary_path.read_text(encoding="utf-8"))
     if (rv.artifact_is_current(info.get("run_identity"), identity) and info.get("selected") == selected
-            and info.get("inputs_sha256") == inputs and summary.get("model_sha256") == file_sha256(model_json)):
+            and info.get("smoke") == smoke and info.get("inputs_sha256") == inputs
+            and summary.get("model_sha256") == file_sha256(model_json)):
         return summary
     return None
+
+
+def fit_final_m2(units: pd.DataFrame, seqs: list[list[int]], extra: np.ndarray, emb, *, max_epochs: int,
+                 patience: int, seed: int, hidden: int, batch_size: int) -> dict:
+    """
+    Финальная M2 - как фолд rb.cross_validate, где обучающий фолд - все единицы: валидационная
+    часть (rb.validation_split) - ранняя остановка, порог и Platt; остальное - обучение.
+    """
+    import relevance_bilstm as rb
+
+    units = units.reset_index(drop=True)
+    y = units["on_topic"].to_numpy(dtype=float)
+    fit_idx, val_idx = rb.validation_split(units, seed)
+
+    def pick(idx):
+        return [seqs[i] for i in idx]
+
+    state, history = rb.fit(emb, (pick(fit_idx), extra[fit_idx], y[fit_idx]), (pick(val_idx), extra[val_idx], y[val_idx]),
+                            max_epochs=max_epochs, patience=patience, seed=seed, hidden=hidden, batch_size=batch_size)
+    net = rb.restore(emb, extra.shape[1], state, hidden)
+    p_val = rb._sigmoid(rb.predict_logits(net, pick(val_idx), extra[val_idx]))
+    thr, platt = rcv.thresholds_and_platt(units.iloc[val_idx].reset_index(drop=True), p_val)
+    return {"state": state, "history": history, "fit_idx": fit_idx, "val_idx": val_idx, "p_val": p_val,
+            "thresholds": thr, "platt": platt}
+
+
+def cv_fold_reproduction(units: pd.DataFrame, seqs: list[list[int]], extra: np.ndarray, emb, part: Path, *,
+                         hidden: int, batch_size: int, seed: int) -> dict:
+    """
+    Путь обучения M2 не изменился с прогона CV: фолд части part заново, одна эпоха - потеря на
+    валидации = history[0] части. Другие единицы фолда или размеры частей, расхождение > REPRO_TOL - ValueError.
+    """
+    import relevance_bilstm as rb
+
+    saved = json.loads(Path(part).read_text(encoding="utf-8"))
+    units = units.reset_index(drop=True)
+    f = int(saved["fold"])
+    te_idx = np.flatnonzero((units["fold"] == f).to_numpy())
+    if saved["unit_ids"] != units["unit_id"].iloc[te_idx].astype(str).tolist():
+        raise ValueError(f"{Path(part).name}: другие единицы фолда {f}")
+    tr_idx = np.flatnonzero(rcv.train_mask(units, f))
+    tr, va = rb.validation_split(units.iloc[tr_idx].reset_index(drop=True), seed)
+    if (len(tr), len(va)) != (saved["train_units"], saved["val_units"]):
+        raise ValueError(f"{Path(part).name}: обучение/валидация {len(tr)}/{len(va)} ≠ {saved['train_units']}/{saved['val_units']}")
+    y = units["on_topic"].to_numpy(dtype=float)
+
+    def pick(idx):
+        return [seqs[tr_idx[i]] for i in idx]
+
+    t0 = time.time()
+    _, hist = rb.fit(emb, (pick(tr), extra[tr_idx[tr]], y[tr_idx[tr]]), (pick(va), extra[tr_idx[va]], y[tr_idx[va]]),
+                     max_epochs=1, patience=1, seed=seed, hidden=hidden, batch_size=batch_size)
+    got, want = hist[0]["val_loss"], saved["history"][0]["val_loss"]
+    if abs(got - want) > REPRO_TOL:
+        raise ValueError(f"{Path(part).name}: потеря эпохи 0 {got} ≠ {want} из части CV — путь обучения изменился")
+    return {"part": Path(part).name, "fold": f, "abs_diff": abs(got - want), "tol": REPRO_TOL,
+            "seconds": round(time.time() - t0, 1)}
+
+
+def m2_network(model: ScoringModel, emb):
+    """Сеть M2 из состояния модели и матрицы эмбеддингов XLM-R."""
+    import relevance_bilstm as rb
+
+    return rb.restore(emb, int(model.info["n_extra"]), model.state, int(model.info["hidden"]))
+
+
+def m2_unit_scorer(net, tok, kw: str):
+    """Единицы -> p BiLSTM (сигмоида логита): токены XLM-R (обрезка rv.MAX_TOKENS) и ключевые признаки kw."""
+    import relevance_bilstm as rb
+
+    def score(units: pd.DataFrame) -> np.ndarray:
+        return rb._sigmoid(rb.predict_logits(net, rb.tokenize(tok, units["text"].tolist()), rcv.keyword_columns(units, kw)))
+    return score
+
+
+def train_m2(units: pd.DataFrame, cfg: dict, sel: dict, model_dir: Path, summary_path: Path, *, summary_dir: Path,
+             identity: dict, input_commit: str, inputs: dict, smoke: int | None) -> dict:
+    """Финальная M2 (fit_final_m2) со сверками; запись как у M3: состояние, сводка, model.json последним."""
+    import relevance_bilstm as rb
+    import relevance_encoders as renc
+    import torch
+
+    torch.set_num_threads(4)  # как в прогоне CV - иначе эпоха фолда не воспроизводится
+    kw, v = cfg["kw"], cfg["variant"]
+    parts = m2_cv_parts(summary_dir, kw)
+    t0 = time.time()
+    tok = rb.load_tokenizer()
+    seqs = rb.tokenize(tok, units["text"].tolist())
+    tokenize_s = time.time() - t0
+    extra = rcv.keyword_columns(units, kw)
+    t0 = time.time()
+    with renc.MemorySampler() as load_mem:
+        emb = rb.load_full_embeddings()
+    load_s = time.time() - t0
+    repro = cv_fold_reproduction(units, seqs, extra, emb, parts[0], hidden=rb.HIDDEN, batch_size=rb.BATCH_SIZE,
+                                 seed=rb.SEED)
+    fit_units = rb._smoke_units(units, smoke) if smoke else units.reset_index(drop=True)
+    pos = pd.Index(units["unit_id"]).get_indexer(fit_units["unit_id"])
+    fit_seqs, fit_extra = [seqs[i] for i in pos], extra[pos]
+    max_epochs = 1 if smoke else rb.MAX_EPOCHS
+    t0 = time.time()
+    r = fit_final_m2(fit_units, fit_seqs, fit_extra, emb, max_epochs=max_epochs, patience=rb.PATIENCE, seed=rb.SEED,
+                     hidden=rb.HIDDEN, batch_size=rb.BATCH_SIZE)
+    fit_s = time.time() - t0
+    thr, (a, b) = r["thresholds"], r["platt"][v]
+    thr_p = float(rcv.platt_apply([thr[v]], a, b)[0])
+    fold_thr = [json.loads(p.read_text(encoding="utf-8"))["thresholds"][v] for p in parts]
+    loaded_code = rdg.assert_no_new_loaded_code(input_commit)  # после ленивых импортов, до записи
+    Path(model_dir).mkdir(parents=True, exist_ok=True)
+    state_path = Path(model_dir) / "state.npz"
+    save_state(r["state"], state_path)
+    back = rb.restore(emb, fit_extra.shape[1], load_state(state_path), rb.HIDDEN)
+    val = r["val_idx"]
+    roundtrip = float(np.abs(rb._sigmoid(rb.predict_logits(back, [fit_seqs[i] for i in val], fit_extra[val]))
+                             - r["p_val"]).max()) if len(val) else 0.0
+    if roundtrip > HEAD_TOL:
+        raise AssertionError(f"сеть из state.npz ≠ обученной ({roundtrip:.2e})")
+    docs = fit_units.drop_duplicates("doc_id_v3")
+    val_docs = fit_units.iloc[val].drop_duplicates("doc_id_v3")
+    best = int(np.argmin([h["val_loss"] for h in r["history"]]))
+    info = {"run_identity": identity, "input_commit": input_commit, "selected": sel["selected"], "model": "M2",
+            "smoke": smoke, "tokenizer_repo": rv.TOKENIZER_REPO, "tokenizer_revision": rv.TOKENIZER_REVISION,
+            "max_tokens": rv.MAX_TOKENS, "embedding_tensor": rb.EMB_TENSOR, "embedding_dtype": str(rb.EMB_DTYPE),
+            "hidden": rb.HIDDEN, "dropout": rb.DROPOUT, "lr": rb.LR, "batch_size": rb.BATCH_SIZE,
+            "max_epochs": max_epochs, "patience": rb.PATIENCE, "seed": rb.SEED, "val_splits": rb.VAL_SPLITS,
+            "n_extra": int(fit_extra.shape[1]), "keyword_set": kw, "parallel_variant": v, "threshold_raw": thr[v],
+            "threshold_unit": thr["unit"], "threshold_p_on_topic": thr_p, "platt": [a, b],
+            "calibration": CALIBRATION_FLAG, "usage": USAGE, "stage": STAGE, "state_sha256": file_sha256(state_path),
+            "epochs_run": len(r["history"]), "best_epoch": best, "history": r["history"],
+            "fit_units": int(len(r["fit_idx"])), "val_units": int(len(val)), "inputs_sha256": inputs,
+            "training_doc_ids": sorted(docs["doc_id_v3"].astype(str).tolist())}
+    model_bytes = json.dumps(info, ensure_ascii=False, indent=1).encode("utf-8")
+    summary = {
+        "run_identity": identity, "input_commit": input_commit, "model_dir": str(model_dir),
+        **{k: info[k] for k in ("selected", "model", "smoke", "tokenizer_repo", "tokenizer_revision", "max_tokens",
+                                "keyword_set", "parallel_variant", "threshold_raw", "threshold_unit",
+                                "threshold_p_on_topic", "platt", "calibration", "usage", "stage", "state_sha256",
+                                "epochs_run", "best_epoch", "fit_units", "val_units")},
+        "model_sha256": hashlib.sha256(model_bytes).hexdigest(), "inputs_sha256": inputs, "loaded_code": loaded_code,
+        "sanity": {"units": int(len(fit_units)), "docs": int(len(docs)), "on_topic_docs": int(docs["on_topic"].sum()),
+                   "null_text": int(fit_units["text"].isna().sum()), "by_layer": docs["actor_type"].value_counts().to_dict(),
+                   "by_lang_v5": docs["lang_v5"].value_counts().to_dict(),
+                   "by_source": docs["label_source"].value_counts().to_dict(),
+                   "val_docs_by_source": val_docs["label_source"].value_counts().to_dict(),
+                   "units_truncated_at_max_tokens": int(sum(len(s) >= rv.MAX_TOKENS for s in fit_seqs)),
+                   "tokens": int(sum(map(len, fit_seqs)))},
+        "checks": {"cv_fold_reproduction": repro, "state_roundtrip_max_abs_diff": roundtrip},
+        "threshold_vs_cv_folds": {"fold_thresholds_raw": [rcv._r(t) for t in fold_thr],
+                                  "final_above_folds": int(sum(thr[v] > t for t in fold_thr))},
+        "timing": {"tokenize_s": round(tokenize_s, 1), "load_embeddings_s": round(load_s, 1), "fit_s": round(fit_s, 1)},
+        "memory": {"load_window": load_mem.as_dict(), "process_end": renc.process_memory_mb()},
+    }
+    rv.write_summary(summary, summary_path)
+    tmp = (Path(model_dir) / "model.json").with_name("model.json.tmp")
+    tmp.write_bytes(model_bytes)
+    os.replace(tmp, Path(model_dir) / "model.json")
+    return summary
 
 
 # 3. Скоринг батчами
@@ -296,17 +496,24 @@ def preflight_parallel(v5_path: Path) -> list[str]:
     return bad
 
 
+def unit_scores(units: pd.DataFrame, model: ScoringModel, encode) -> np.ndarray:
+    """Сырые баллы единиц: M3 - encode(тексты) -> эмбеддинги -> голова; M2 - encode(единицы) -> p BiLSTM."""
+    if model.kind == "m2":
+        return np.asarray(encode(units), dtype=float)
+    emb = np.asarray(encode(units["text"].tolist()), dtype=float)
+    return model.raw(rcv.m3_inputs(emb, units, model.kw))
+
+
 def score_docs(docs: pd.DataFrame, model: ScoringModel, encode) -> tuple[np.ndarray, np.ndarray]:
     """
-    Документы батча v5 (исходные имена колонок) -> (балл LR документа, p_on_topic
+    Документы батча v5 (исходные имена колонок) -> (сырой балл документа, p_on_topic
     float32): единицы как у выборки v5, parallel - вариант модели, затем Platt.
     """
     d = docs.rename(columns=V5_RENAME)
     units = rv.expand_parallel(d)
     if units.empty:
         return np.zeros(0), np.zeros(0, dtype=np.float32)
-    emb = np.asarray(encode(units["text"].tolist()), dtype=float)
-    raw_u = model.raw(rcv.m3_inputs(emb, units, model.kw))
+    raw_u = unit_scores(units, model, encode)
     raw_d = rcv.doc_scores(units, raw_u, model.variant).reindex(d["doc_id_v3"]).to_numpy(dtype=float)
     if np.isnan(raw_d).any():
         raise ValueError("документ батча без балла")
@@ -376,11 +583,14 @@ def scored_metadata(model: ScoringModel, identity: dict, v5_sha: str, v5: pa.Tab
     info = model.info
     return {"commit": identity.get("git_commit"), "code_clean": identity.get("code_clean"),
             "train_commit": (info.get("train_run_identity") or {}).get("git_commit"),
-            "selected": info.get("selected"), "encoder": info.get("encoder"), "encoder_repo": info.get("repo"),
-            "encoder_revision": info.get("revision"), "prefix": info.get("prefix"),
-            "long_variant": info.get("long_variant"), "parallel_variant": model.variant, "keyword_set": model.kw,
+            "selected": info.get("selected"), "model": info.get("model"), "encoder": info.get("encoder"),
+            "encoder_repo": info.get("repo"), "encoder_revision": info.get("revision"), "prefix": info.get("prefix"),
+            "long_variant": info.get("long_variant"), "tokenizer_repo": info.get("tokenizer_repo"),
+            "tokenizer_revision": info.get("tokenizer_revision"), "max_tokens": info.get("max_tokens"),
+            "parallel_variant": model.variant, "keyword_set": model.kw,
             "threshold_raw": model.threshold_raw, "threshold_p_on_topic": model.threshold_p,
-            "platt": list(model.platt), "calibration": CALIBRATION_FLAG, "usage": USAGE, "v5_sha256": v5_sha,
+            "platt": list(model.platt), "calibration": CALIBRATION_FLAG, "usage": USAGE, "stage": STAGE,
+            "v5_sha256": v5_sha,
             "v5_build_run_id": sorted(set(v5.column("build_run_id").to_pylist())) if "build_run_id" in v5.schema.names
             else None, "model_sha256": model.sha256}
 
@@ -546,11 +756,17 @@ def score_command(v5_path: Path, model_dir: Path, parts_dir: Path, batch_docs: i
         raise ValueError(f"parallel-документы без одной из половин: {len(bad)}, напр. {bad[:5]}")
     v5_sha = file_sha256(v5_path)
     torch.set_num_threads(4)
-    enc_name, long = model.info["encoder"], model.info["long_variant"]
-    enc = renc.load_encoder(enc_name)
+    if model.kind == "m2":
+        import relevance_bilstm as rb
 
-    def encode(texts):
-        return renc.encode_units(enc, enc.tokenizer, enc_name, texts, long)[0]
+        tok = rb.load_tokenizer()
+        encode = m2_unit_scorer(m2_network(model, rb.load_full_embeddings()), tok, model.kw)
+    else:
+        enc_name, long = model.info["encoder"], model.info["long_variant"]
+        enc = renc.load_encoder(enc_name)
+
+        def encode(texts):
+            return renc.encode_units(enc, enc.tokenizer, enc_name, texts, long)[0]
 
     loaded_code = rdg.assert_no_new_loaded_code(None)  # неотслеживаемый код не загружен
     rows = pq.ParquetFile(v5_path).metadata.num_rows
@@ -573,11 +789,12 @@ def score_command(v5_path: Path, model_dir: Path, parts_dir: Path, batch_docs: i
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Скоринг v5 классификатором релевантности v0")
+    parser = argparse.ArgumentParser(description="Скоринг v5 классификатором релевантности v1")
     sub = parser.add_subparsers(dest="cmd", required=True)
     t = sub.add_parser("train")
     t.add_argument("--model-dir", type=Path, default=MODEL_DIR)
     t.add_argument("--summary", type=Path, default=TRAIN_SUMMARY)
+    t.add_argument("--smoke", type=int, default=None, help="M2: N документов, 1 эпоха, только в отдельный --model-dir")
     s = sub.add_parser("score")
     s.add_argument("--v5", type=Path, default=rv.V5_PATH)
     s.add_argument("--model-dir", type=Path, default=MODEL_DIR)
@@ -611,8 +828,9 @@ def main(argv: list[str] | None = None) -> int:
     logger.remove()
     logger.add(sys.stderr, level="INFO", diagnose=False)
     if args.cmd == "train":
-        s = train(args.model_dir, args.summary)
-        logger.info("Модель: порог {:.4f} (p {:.4f}); сводка {}", s["threshold_raw"], s["threshold_p_on_topic"], args.summary)
+        s = train(args.model_dir, args.summary, smoke=args.smoke)
+        logger.info("Модель {}: {} единиц, {} документов; сводка {}", s["selected"], s["sanity"]["units"],
+                    s["sanity"]["docs"], args.summary)
     elif args.cmd == "score":
         s = score_command(args.v5, args.model_dir, args.parts_dir, args.batch_docs, args.limit, args.summary)
         logger.info("Скоринг: {}; сводка {}", s["stats"], args.summary)

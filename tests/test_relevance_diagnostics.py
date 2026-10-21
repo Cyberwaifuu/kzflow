@@ -220,6 +220,17 @@ def k5_provenance() -> None:
     check("scripts/relevance_report.py" not in rd.changed_code("bc9b88a", "869d25e")
           and "scripts/relevance_report.py" in raw("bc9b88a", "869d25e"),
           "генератор отчёта исключён, хотя git видит его изменение")
+    reviewed = {"scripts/relevance_encoders.py", "scripts/sentiment_finetune.py"}
+    check(rd.changed_code("488a7ce", "795e8ee") == [] and reviewed <= set(raw("488a7ce", "795e8ee")),
+          "просмотренные изменения (blob = записанному в REVIEWED_CHANGES) не флагуются, хотя git их видит")
+    check(all(rd.blob_of(p, None) == rd.blob_of(p, "795e8ee") == rd.REVIEWED_CHANGES[p] for p in sorted(reviewed)),
+          "blob рабочего дерева и коммита = записанному")
+    saved = rd.REVIEWED_CHANGES
+    try:
+        rd.REVIEWED_CHANGES = dict.fromkeys(saved, "0" * 40)
+        check(set(rd.changed_code("488a7ce", "795e8ee")) == reviewed, "отр. контроль: другой blob → снова изменение")
+    finally:
+        rd.REVIEWED_CHANGES = saved
     check(rd.oof_name("m3|e5-small|long=b|kw=self+parent") == "oof_m3_e5-small" and rd.oof_name("m1|kw=self") == "oof_m1",
           "имя OOF-файла по метке конфигурации")
     check(issubclass(rv.StaleArtifact, RuntimeError), "отказ — StaleArtifact")
@@ -361,9 +372,10 @@ def k7_scoring_gap() -> None:
 def k8_scored_provenance() -> None:
     print("\n[K8] Происхождение скорингового файла")
     rd = _rd()
+    import relevance_score as rsc
     sel = "m3|e5-small|long=b|kw=self+parent|par=ru"
     md = {"commit": "c" * 40, "code_clean": True, "model_sha256": "ab" * 32, "selected": sel,
-          "calibration": "v0_single_map_platt", "parallel_variant": "ru", "v5_sha256": "f0" * 32}
+          "calibration": rsc.CALIBRATION_FLAG, "parallel_variant": "ru", "v5_sha256": "f0" * 32}
     ver = {"all_ok": True, "run_identity": ident("d" * 40), "scored_metadata": {"commit": "c" * 40, "model_sha256": "ab" * 32}}
     kw = {"selected": sel, "variant": "ru", "v5_sha": "f0" * 32}
     check(raises(rd.check_scored, md, ver, **kw) is None, "согласованные метаданные и verify → проходит")

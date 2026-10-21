@@ -415,6 +415,165 @@ def s12_model_hash() -> None:
           f"изменена только калибровка → другой хэш, все части пересчитаны {again}")
 
 
+class FakeTok:
+    """Символы -> id 2...38 (PAD = 1 не встречается); обрезка max_length."""
+
+    def __call__(self, texts, truncation=True, max_length=None, add_special_tokens=True):
+        return {"input_ids": [[2 + ord(c) % 37 for c in t][:max_length] for t in texts]}
+
+
+def tiny_m2(seed: int = 0):
+    import torch
+
+    import relevance_bilstm as rb
+    torch.manual_seed(seed)
+    emb = torch.randn(40, 6).to(torch.float16)
+    return emb, rb.BiLSTMRelevance(emb, 2, hidden=3)
+
+
+def m2_expected_p(net, df: pd.DataFrame) -> np.ndarray:
+    """Независимо от relevance_score: токены, log1p(n_keywords_self), parent -> сеть -> сигмоида -> Platt."""
+    import relevance_bilstm as rb
+    seqs = FakeTok()(df["text"].tolist(), max_length=256)["input_ids"]
+    extra = np.column_stack([np.log1p(df["n_keywords_self"].astype(float)),
+                             df["parent_keyword_pass"].fillna(False).astype(float)])
+    raw = 1 / (1 + np.exp(-rb.predict_logits(net, seqs, extra)))
+    s = np.clip(raw, 1e-6, 1 - 1e-6)
+    return 1 / (1 + np.exp(-(PLATT[0] * np.log(s / (1 - s)) + PLATT[1])))
+
+
+def write_m2_model(mdir: Path, net, *, smoke=None) -> dict:
+    import relevance_bilstm as rb
+    rs = _rs()
+    mdir.mkdir(parents=True, exist_ok=True)
+    rs.save_state(rb.trainable_state(net), mdir / "state.npz")
+    info = {"run_identity": IDENT, "model": "M2", "selected": "m2|kw=self+parent|par=ru", "platt": list(PLATT),
+            "parallel_variant": "ru", "keyword_set": "self+parent", "threshold_raw": 0.5, "threshold_p_on_topic": 0.4,
+            "training_doc_ids": ["tg_000"], "hidden": 3, "n_extra": 2, "smoke": smoke,
+            "tokenizer_repo": "fake/tok", "tokenizer_revision": "0" * 40, "max_tokens": 256,
+            "state_sha256": rs.file_sha256(mdir / "state.npz")}
+    (mdir / "model.json").write_text(json.dumps(info), encoding="utf-8")
+    return info
+
+
+def s13_m2_scoring() -> None:
+    print("\n[S13] M2: состояние без pickle → сеть → скоринг")
+    rs = _rs()
+    d = case_dir("s13")
+    v5 = d / "v5.parquet"
+    df = synth_v5(v5)
+    emb, net = tiny_m2()
+    write_m2_model(d / "model", net)
+    m = rs.load_model(d / "model", IDENT)
+    check(m.kind == "m2" and m.head is None and m.state is not None, f"load_model: модель M2 ({m.kind})")
+    encode = rs.m2_unit_scorer(rs.m2_network(m, emb), FakeTok(), m.kw)
+    _, fin, out = run_all(d, v5, m, encode=encode)
+    t = pq.read_table(out)
+    p = t.column("p_on_topic").to_numpy()
+    check(np.max(np.abs(p - m2_expected_p(net, df))) < 1e-6, "p = сеть теста (токены, ключевые признаки, сигмоида, Platt)")
+    meta = json.loads(t.schema.metadata[rs.METADATA_KEY])
+    check(rs.METADATA_KEY == b"relevance_v1" and b"relevance_v0" not in t.schema.metadata and meta.get("stage") == "final"
+          and meta.get("model") == "M2" and meta.get("tokenizer_revision") == "0" * 40
+          and meta.get("calibration") == rs.CALIBRATION_FLAG != "v0_single_map_platt"
+          and not str(meta.get("usage")).startswith("ranking only"),
+          f"метаданные: ключ relevance_v1, stage final, M2, токенизатор, калибровка и использование v1 ({sorted(meta)})")
+    _, other = tiny_m2(seed=1)
+    p_other = m2_expected_p(other, df)
+    check(np.max(np.abs(p - p_other)) > 1e-3, "отр. контроль: другое состояние сети → другие p")
+    raw = (d / "model" / "state.npz").read_bytes()
+    (d / "model" / "state.npz").write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
+    err = raises(rs.load_model, d / "model", IDENT)
+    check(err is not None and "StaleArtifact" in err, f"отр. контроль: испорченный state.npz → отказ ({err})")
+
+
+def synth_units(n: int = 70) -> pd.DataFrame:
+    """Единицы без parallel: пары документов - одна группа и один фолд."""
+    rows = []
+    for i in range(n):
+        on = i % 3 == 0
+        rows.append({"unit_id": f"u{i:03d}", "doc_id_v3": f"d{i:03d}", "half": "", "on_topic": on,
+                     "group": f"g{i // 2:03d}", "fold": (i // 2) % 5,
+                     "text": ("налог бюджет " if on else "погода кино ") * (1 + i % 4) + str(i),
+                     "n_keywords_self": int(on) * (1 + i % 2), "parent_keyword_pass": None if i % 2 else on})
+    return pd.DataFrame(rows)
+
+
+def m2_inputs(units: pd.DataFrame):
+    rs = _rs()
+    return FakeTok()(units["text"].tolist(), max_length=256)["input_ids"], rs.rcv.keyword_columns(units, "self+parent")
+
+
+def s14_final_fit() -> None:
+    print("\n[S14] Финальная M2 = один фолд CV на всех единицах")
+    import relevance_bilstm as rb
+    rs = _rs()
+    units = synth_units()
+    seqs, extra = m2_inputs(units)
+    emb, _ = tiny_m2()
+    r = rs.fit_final_m2(units, seqs, extra, emb, max_epochs=3, patience=2, seed=42, hidden=3, batch_size=8)
+    fit_i, val_i = np.asarray(r["fit_idx"]), np.asarray(r["val_idx"])
+    check(len(set(fit_i) & set(val_i)) == 0 and sorted(set(fit_i) | set(val_i)) == list(range(len(units))),
+          "обучение и валидация не пересекаются и покрывают все единицы")
+    check(np.array_equal(val_i, rb.validation_split(units, 42)[1]), "валидационная часть — rb.validation_split (как в фолде CV)")
+    check(not set(units["group"].iloc[fit_i]) & set(units["group"].iloc[val_i]), "группы не делятся")
+    check(0 < len(r["history"]) <= 3, f"эпох: {len(r['history'])}")
+    net = rb.restore(emb, extra.shape[1], r["state"], 3)
+    p_val = 1 / (1 + np.exp(-rb.predict_logits(net, [seqs[i] for i in val_i], extra[val_i])))
+    thr, platt = rs.rcv.thresholds_and_platt(units.iloc[val_i].reset_index(drop=True), p_val)
+    check(thr == r["thresholds"] and platt == r["platt"] and np.array_equal(p_val, r["p_val"]),
+          "порог и Platt — по валидационным единицам восстановленной сети")
+
+
+def s15_cv_reproduction() -> None:
+    print("\n[S15] Воспроизведение фолда CV")
+    import relevance_bilstm as rb
+    rs = _rs()
+    d = case_dir("s15")
+    units = synth_units()
+    seqs, extra = m2_inputs(units)
+    emb, _ = tiny_m2()
+    rb.cross_validate(units, seqs, extra, emb, max_epochs=3, patience=2, batch_size=8, hidden=3, seed=42,
+                      parts_dir=d, label="m2_self+parent", identity=IDENT)
+    part = d / "m2_self+parent_fold0.json"
+    kw = {"hidden": 3, "batch_size": 8, "seed": 42}
+    err = raises(rs.cv_fold_reproduction, units, seqs, extra, emb, part, **kw)
+    r = rs.cv_fold_reproduction(units, seqs, extra, emb, part, **kw) if err is None else {}
+    check(err is None and r.get("fold") == 0 and r.get("abs_diff", 1.0) <= rs.REPRO_TOL,
+          f"одна эпоха того же фолда → та же потеря на валидации ({err or r.get('abs_diff')})")
+    saved = json.loads(part.read_text(encoding="utf-8"))
+    bad = d / "bad.json"
+    for what, change in (("потеря в части изменена", lambda s: s["history"][0].update(val_loss=s["history"][0]["val_loss"] + 0.01)),
+                         ("другие единицы фолда", lambda s: s["unit_ids"].reverse())):
+        s = json.loads(json.dumps(saved))
+        change(s)
+        bad.write_text(json.dumps(s), encoding="utf-8")
+        err = raises(rs.cv_fold_reproduction, units, seqs, extra, emb, bad, **kw)
+        check(err is not None and "ValueError" in err, f"отр. контроль: {what} → отказ")
+    err = raises(rs.cv_fold_reproduction, units, seqs, extra, emb, part, **{**kw, "seed": 7})
+    check(err is not None and "ValueError" in err, "отр. контроль: другой seed → отказ")
+
+
+def s16_smoke_guards() -> None:
+    print("\n[S16] Смоук не попадает в финальную модель")
+    rs = _rs()
+    d = case_dir("s16")
+    err = raises(rs.train, rs.MODEL_DIR, d / "final_model.json", smoke=100, identity=IDENT, summary_dir=d)
+    check(err is not None and "ValueError" in err and not (rs.MODEL_DIR / "model.json").exists(),
+          "смоук в каталог финальной модели → отказ")
+    _, net = tiny_m2()
+    sel = "m2|kw=self+parent|par=ru"
+    for smoke, want in ((100, None), (None, 100)):
+        info = write_m2_model(d / f"m{smoke}", net, smoke=smoke)
+        info["inputs_sha256"] = {"a": "1" * 64}
+        data = json.dumps(info).encode("utf-8")
+        (d / f"m{smoke}" / "model.json").write_bytes(data)
+        summary = d / f"s{smoke}.json"
+        summary.write_text(json.dumps({"model_sha256": rs.hashlib.sha256(data).hexdigest()}), encoding="utf-8")
+        same = rs.trained_model_reusable(d / f"m{smoke}", summary, IDENT, sel, info["inputs_sha256"], smoke=smoke)
+        other = rs.trained_model_reusable(d / f"m{smoke}", summary, IDENT, sel, info["inputs_sha256"], smoke=want)
+        check(same is not None and other is None, f"модель smoke={smoke}: переиспользуется тем же режимом, не smoke={want}")
+
+
 def d1_empty() -> None:
     print("\n[D1] Пустой v5")
     d = case_dir("d1")
@@ -455,6 +614,10 @@ def main(out_dir: Path | None = None) -> None:
             s10_train_reuse()
             s11_train_restart()
             s12_model_hash()
+            s13_m2_scoring()
+            s14_final_fit()
+            s15_cv_reproduction()
+            s16_smoke_guards()
             d1_empty()
         print("\n" + "=" * 78)
         if FAILURES:
