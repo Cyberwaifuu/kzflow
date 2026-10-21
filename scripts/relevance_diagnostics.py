@@ -54,8 +54,8 @@ from loguru import logger
 import relevance_cv as rcv
 import relevance_v0 as rv
 
-OUT_PATH: Path = rv.SUMMARY_DIR / "diagnostics.json"
-GAP_PATH: Path = rv.SUMMARY_DIR / "scoring_gap.json"
+OUT_PATH: Path = rv.TRAINING_DIR / "diagnostics.json"
+GAP_PATH: Path = rv.TRAINING_DIR / "scoring_gap.json"
 CALIBRATION_BINS: int = 10
 LAYERS: tuple[str, ...] = ("government", "blogger", "mass")
 REGIONS: tuple[str, ...] = ("source gold", "source recall", "Frame G", "Frame R")
@@ -390,7 +390,7 @@ def check_scored(md: dict, ver: dict, *, selected: str, variant: str, v5_sha: st
         raise rv.StaleArtifact("скоринговый файл: " + "; ".join(problems))
 
 
-def run(out: Path, summary_dir: Path = rv.SUMMARY_DIR, *, B: int = rcv.BOOTSTRAP_B, seed: int = rcv.SEED) -> dict:
+def run(out: Path, summary_dir: Path = rv.TRAINING_DIR, *, B: int = rcv.BOOTSTRAP_B, seed: int = rcv.SEED) -> dict:
     identity = rv.run_identity()
     sel = json.loads((summary_dir / "selection.json").read_text(encoding="utf-8"))
     base, _, variant = sel["selected"].rpartition("|par=")
@@ -402,7 +402,7 @@ def run(out: Path, summary_dir: Path = rv.SUMMARY_DIR, *, B: int = rcv.BOOTSTRAP
     cv = json.loads(cv_path.read_text(encoding="utf-8"))
     commit = check_inputs({"selection.json": sel.get("run_identity"), oof_path.name: oof.get("run_identity"),
                            cv_path.name: cv.get("run_identity")})
-    units, frames = rcv.build_units()
+    units, frames = rcv.build_training_units()
     sample, info = rcv.build_sample(units)
     if oof["unit_ids"] != units["unit_id"].astype(str).tolist():
         raise ValueError(f"{oof_path.name}: другие единицы или порядок")
@@ -444,7 +444,7 @@ def run(out: Path, summary_dir: Path = rv.SUMMARY_DIR, *, B: int = rcv.BOOTSTRAP
     return summary
 
 
-def run_gap(out: Path = GAP_PATH, summary_dir: Path = rv.SUMMARY_DIR, scored_path: Path | None = None, *,
+def run_gap(out: Path = GAP_PATH, summary_dir: Path = rv.TRAINING_DIR, scored_path: Path | None = None, *,
             B: int = rcv.BOOTSTRAP_B, seed: int = rcv.SEED) -> dict:
     """После скоринга v5: scoring_gap по OOF выбранной модели и скоринговому файлу; только чтение."""
     import pyarrow.parquet as pq
@@ -465,7 +465,7 @@ def run_gap(out: Path = GAP_PATH, summary_dir: Path = rv.SUMMARY_DIR, scored_pat
     scored = Path(scored_path or rsc.SCORED_PATH)
     md = json.loads((pq.read_schema(scored).metadata or {}).get(rsc.METADATA_KEY, b"{}"))
     check_scored(md, ver, selected=sel["selected"], variant=variant, v5_sha=rsc.file_sha256(rv.V5_PATH))
-    units, _ = rcv.build_units()
+    units, _ = rcv.build_training_units()
     sample, info = rcv.build_sample(units)
     if oof["sample_unit_ids"] != sample["unit_id"].astype(str).tolist():
         raise ValueError(f"{oof_path.name}: другая выборка v5")

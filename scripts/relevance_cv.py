@@ -20,6 +20,7 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 import relevance_v0 as rv
+import training_labels as TL
 
 PARALLEL_VARIANTS: tuple[str, ...] = ("mean", "ru")
 KW_SETS: tuple[str, ...] = tuple(rv.KEYWORD_SETS)
@@ -33,6 +34,10 @@ LONG_VARIANTS: tuple[str, ...] = ("a", "b", "c")
 # наборе "self" (= прежнее «без parent_keyword_pass») - объявлено до результатов.
 LONG_RULE_KW: str = "self"
 MEMORY_LIMIT_MB: float = 2.6 * 1024
+# Источники, по которым считаются метрики сводок CV и отбор (уточнение правила п. 9, автор 2026-10-21):
+# «все размеченные документы» правила - G+R; волна 2 - независимая проверка выбранной конфигурации.
+SELECTION_SOURCES: tuple[str, ...] = ("gold", "recall")
+DRY_RUN_KW: str = "self"
 V5_SAMPLE_PER_CELL: int = 300
 V5_SAMPLE_SEED: int = 42
 V5_SAMPLE_COLUMNS: tuple[str, ...] = ("doc_id", "actor_type", "source", "language", "text", "word_count",
@@ -90,10 +95,11 @@ def train_mask(units: pd.DataFrame, fold: int) -> np.ndarray:
 def inner_folds(units: pd.DataFrame, n_splits: int = INNER_SPLITS, seed: int = SEED) -> np.ndarray:
     """
     Внутренние фолды единиц обучающего фолда: StratifiedGroupKFold по ключу
-    rv.fold_strata документа (метка|источник|слой со слиянием) и группе.
+    fold_strata документа (метка|источник|слой со слиянием) и группе. С волной 2 - правило
     """
     docs = units.drop_duplicates("doc_id_v3")
-    key, _ = rv.fold_strata(docs)
+    strata_fn = TL.fold_strata if (docs["label_source"] == "wave2").any() else rv.fold_strata
+    key, _ = strata_fn(docs)
     y = units["doc_id_v3"].map(dict(zip(docs["doc_id_v3"], key))).to_numpy()
     out = np.full(len(units), -1)
     splitter = StratifiedGroupKFold(n_splits=n_splits, shuffle=True, random_state=seed)
@@ -467,6 +473,7 @@ def doc_predictions(units: pd.DataFrame, res: CVResult, variant: str) -> pd.Data
 def evaluate(units: pd.DataFrame, res: CVResult, variant: str, frames: dict[str, pd.Series], *,
              sample: tuple[pd.DataFrame, dict] | None = None, B: int = BOOTSTRAP_B, seed: int = SEED) -> dict:
     docs = doc_predictions(units, res, variant)
+    docs = docs[docs["label_source"].isin(SELECTION_SOURCES)]
     y = docs["on_topic"].to_numpy(dtype=bool)
     pred = docs["pred"].to_numpy(dtype=bool)
     rows = docs.reset_index()
@@ -539,8 +546,9 @@ def evaluate(units: pd.DataFrame, res: CVResult, variant: str, frames: dict[str,
 
 
 def parallel_halves(units: pd.DataFrame, res: CVResult) -> dict:
-    """Вероятности половин parallel рядом: средние, разность, где kz > ru. / Жартылар."""
-    par = units[units["half"] != ""].assign(p=res.unit_oof[(units["half"] != "").to_numpy()])
+    """Вероятности половин parallel рядом (только SELECTION_SOURCES): средние, разность, где kz > ru."""
+    keep = ((units["half"] != "") & units["label_source"].isin(SELECTION_SOURCES)).to_numpy()
+    par = units[keep].assign(p=res.unit_oof[keep])
     wide = par.pivot(index="doc_id_v3", columns="half", values="p")
     lab = doc_labels(units).reindex(wide.index)
     diff = wide["kz"] - wide["ru"]
@@ -551,7 +559,8 @@ def parallel_halves(units: pd.DataFrame, res: CVResult) -> dict:
 
 
 def unit_metrics(units: pd.DataFrame, res: CVResult, mask: np.ndarray) -> dict:
-    """Метрики единиц (длинные тексты): AP, macro-F1 и полнота при пороге единиц."""
+    """Метрики единиц (длинные тексты) по SELECTION_SOURCES: AP, macro-F1 и полнота при пороге единиц."""
+    mask = np.asarray(mask, dtype=bool) & units["label_source"].isin(SELECTION_SOURCES).to_numpy()
     thr = units["fold"].map(lambda f: res.thresholds[f]["unit"]).to_numpy()
     y = units["on_topic"].to_numpy(dtype=bool)[mask]
     s = res.unit_oof[mask]
@@ -645,6 +654,108 @@ def build_units() -> tuple[pd.DataFrame, dict[str, pd.Series]]:
     return units, frames
 
 
+def _training_units_from(labels: pd.DataFrame) -> pd.DataFrame:
+    joined = rv.join_v5(labels).assign(fold=TL.make_folds(labels).values, group=TL.near_dup_groups(labels).values)
+    return rv.expand_parallel(joined).reset_index(drop=True)
+
+
+def training_units() -> pd.DataFrame:
+    """
+    Единицы меток для обучения (gold, recall, волна 2 по манифесту; parallel -> половины) с фолдами
+    и группами почти-дубликатов по трём файлам (training_labels). / Оқыту белгілерінің бірліктері.
+    """
+    return _training_units_from(TL.load_training_labels())
+
+
+def build_training_units() -> tuple[pd.DataFrame, dict[str, pd.Series]]:
+    """Единицы меток для обучения и веса рамок G и R по doc_id_v3 (рамки сводок CV). Веса W -"""
+    labels = TL.load_training_labels()
+    units = _training_units_from(labels)
+    wg = rv.frame_g_weights(labels, rv.frame_g_inclusion())
+    wr = rv.frame_r_weights(labels)
+    frames = {"G": pd.Series(wg.to_numpy(), index=labels.loc[wg.index, "doc_id_v3"].to_numpy()),
+              "R": pd.Series(wr.to_numpy(), index=labels.loc[wr.index, "doc_id_v3"].to_numpy())}
+    return units, frames
+
+
+def frame_w(units: pd.DataFrame) -> pd.Series:
+    """Вес дизайна волны 2 (1/π) по doc_id_v3; пропуск или вес <= 0 - ошибка. / W салмақтары."""
+    docs = units.drop_duplicates("doc_id_v3")
+    w = docs.loc[docs["label_source"] == "wave2"].set_index("doc_id_v3")["design_weight"].astype(float)
+    if w.isna().any() or (w <= 0).any():
+        raise ValueError(f"веса дизайна волны 2: пропусков или ≤ 0 — {int(w.isna().sum() + (w <= 0).sum())}")
+    return w.rename("weight")
+
+
+def selection_view(units: pd.DataFrame, res: CVResult) -> tuple[pd.DataFrame, CVResult]:
+    """Единицы SELECTION_SOURCES и их OOF; пороги, Platt и выборка v5 - те же. / Таңдау көрінісі."""
+    keep = units["label_source"].isin(SELECTION_SOURCES).to_numpy()
+    view = CVResult(res.unit_oof[keep], res.thresholds, res.platt, res.models, res.sample_scores, res.sample_seconds)
+    return units[keep].reset_index(drop=True), view
+
+
+def _counts(s: pd.Series) -> dict:
+    return {str(k): int(v) for k, v in s.value_counts().sort_index().items()}
+
+
+def _doc_counters(units: pd.DataFrame) -> dict:
+    docs = units.drop_duplicates("doc_id_v3")
+    return {"docs": int(len(docs)), "units": int(len(units)), "on_topic_docs": int(docs["on_topic"].sum()),
+            "parallel_docs": int((docs["lang_v5"] == "parallel").sum()),
+            "wave2_units": int((units["label_source"] == "wave2").sum()),
+            "docs_by_source": _counts(docs["label_source"]), "by_layer": _counts(docs["actor_type"]),
+            "by_lang_v5": _counts(docs["lang_v5"]),
+            "on_topic_by_source": {str(s): int(g["on_topic"].sum()) for s, g in docs.groupby("label_source")},
+            "by_source_layer_lang": {f"{s}|{lay}|{lang}": int(n) for (s, lay, lang), n in
+                                     docs.groupby(["label_source", "actor_type", "lang_v5"]).size().items()},
+            "nulls": {c: int(units[c].isna().sum()) for c in ("text", "label_topic", "lang_v5", "layer",
+                                                               "n_keywords_self")}}
+
+
+def dry_subset(units: pd.DataFrame, n_docs: int, seed: int = SEED) -> pd.DataFrame:
+    """
+    n_docs документов (их единицы целиком), пропорционально источник x on-topic, не меньше 2 в
+    ячейке; фолды - с полных данных. / Пропорционалды ішкі таңдау.
+    """
+    docs = units.drop_duplicates("doc_id_v3")
+    cells = {k: sorted(g["doc_id_v3"]) for k, g in docs.groupby(["label_source", "on_topic"])}
+    take = {k: max(2, int(np.floor(n_docs * len(v) / len(docs)))) for k, v in cells.items()}
+    while sum(take.values()) > n_docs:
+        take[max(take, key=take.get)] -= 1
+    rng = np.random.default_rng(seed)
+    picked = [d for k, v in sorted(cells.items()) for d in rng.choice(v, min(take[k], len(v)), replace=False)]
+    return units[units["doc_id_v3"].isin(picked)].reset_index(drop=True)
+
+
+def dry_run(n_docs: int, out_path: Path, *, seed: int = SEED) -> dict:
+    """
+    Пробный прогон шага 5: метки для обучения -> единицы и рамки -> подвыборка n_docs документов ->
+    CV M1 (kw=DRY_RUN_KW) -> вид отбора. Пишет только счётчики - строки на входе и выходе по файлу,
+    """
+    t0 = time.time()
+    units, frames = build_training_units()
+    out = {"run_identity": rv.run_identity(), "rule": "dry run: counters only, no quality metrics (owner, 2026-10-21)",
+           "manifest": TL.MANIFEST_PATH.relative_to(rv.PROJECT_ROOT).as_posix(), "units_full": _doc_counters(units),
+           "folds_full": {"docs_by_fold": _counts(units.drop_duplicates("doc_id_v3")["fold"]),
+                          "groups_or_docs_split": len(rv.group_violations(units))},
+           "frames_full": {"G_docs": int(len(frames["G"])), "R_docs": int(len(frames["R"])),
+                           "W_docs": int(len(frame_w(units)))}}
+    sub = dry_subset(units, n_docs, seed)
+    out["subset"] = {**_doc_counters(sub), "docs_by_fold": _counts(sub.drop_duplicates("doc_id_v3")["fold"])}
+    t1 = time.time()
+    res = run_cv(sub, m1_inputs(sub, DRY_RUN_KW), lambda: make_m1(DRY_RUN_KW))
+    out["cv_m1_dry"] = {"config": f"m1|kw={DRY_RUN_KW}", "oof_units": int(len(res.unit_oof)),
+                        "oof_missing": int(np.isnan(res.unit_oof).sum()), "folds_fitted": int(len(res.platt)),
+                        "seconds": round(time.time() - t1, 1)}
+    u_sel, _ = selection_view(sub, res)
+    view = {"units_in": int(len(sub)), "units_out": int(len(u_sel)),
+            "dropped_wave2": int((sub["label_source"] == "wave2").sum())}
+    out["selection_view"] = view
+    out["seconds_total"] = round(time.time() - t0, 1)
+    rv.write_summary(out, Path(out_path))
+    return out
+
+
 def build_sample(units: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
     """Единицы фиксированной выборки v5 (без размеченных) и её паспорт."""
     docs, info = v5_sample(set(units["doc_id_v3"]))
@@ -674,14 +785,14 @@ def run_config(units, X, make_model, frames, label: str, *, sample=None, sample_
            "variants": {v: evaluate(units, res, v, frames, sample=sample_eval) for v in PARALLEL_VARIANTS},
            "parallel_halves": parallel_halves(units, res),
            "unit_threshold_by_fold": {int(f): round(t["unit"], 4) for f, t in res.thresholds.items()},
-           "final_threshold_all_620": final}
+           "final_threshold_all_labelled": final, "final_threshold_units": int(len(units))}
     logger.info("{}: {} с", label, seconds)
     return out, res, oof_record(res, final)
 
 
 def _start(model: str) -> tuple[dict, pd.DataFrame, dict, pd.DataFrame, dict]:
     identity = rv.run_identity()
-    units, frames = build_units()
+    units, frames = build_training_units()
     sample, info = build_sample(units)
     summary = {"run_identity": identity, "model": model, "sanity": sanity(units),
                "keyword_evidence": keyword_evidence(units), "v5_sample": info, "configs": {}}
@@ -709,7 +820,7 @@ def cv_m3(encoder: str, out: Path, oof_out: Path) -> dict:
     summary, units, frames, sample, info = _start("M3")
     summary["encoder"] = encoder
     ident = summary["run_identity"]
-    enc_summary = json.loads((rv.SUMMARY_DIR / f"encode_{encoder}.json").read_text(encoding="utf-8"))
+    enc_summary = json.loads((rv.TRAINING_DIR / f"encode_{encoder}.json").read_text(encoding="utf-8"))
     rv.require_current(enc_summary.get("run_identity"), f"encode_{encoder}.json",
                        f"venv\\Scripts\\python scripts\\relevance_encoders.py encode --encoder {encoder}", current=ident)
     summary["encode_run_identity"] = enc_summary.get("run_identity")
@@ -719,7 +830,9 @@ def cv_m3(encoder: str, out: Path, oof_out: Path) -> dict:
         raise FileNotFoundError(f"нет кэша эмбеддингов {encoder} (a): сначала relevance_encoders.py encode")
     sample_cache = {v: renc.load_cached(encoder, f"{v}_v5sample", sample, current=ident)[0] for v in cache}
     tokens = cache["a"][1]["tokens"]
-    long_mask = np.asarray(tokens) > rv.MAX_TOKENS
+    # Правило длинных текстов - часть отбора: только SELECTION_SOURCES (уточнение п. 9).
+    sel = units["label_source"].isin(SELECTION_SOURCES).to_numpy()
+    long_mask = (np.asarray(tokens) > rv.MAX_TOKENS) & sel
     results, records = {}, {}
     hours = (enc_summary.get("v5_estimate") or {}).get("hours") or {}
     for v, (emb, _meta) in cache.items():
@@ -738,7 +851,7 @@ def cv_m3(encoder: str, out: Path, oof_out: Path) -> dict:
         block = {}
         for v in cache:
             res = results[(v, kw)]
-            block[v] = {"all_units": unit_metrics(units, res, np.ones(len(units), dtype=bool)),
+            block[v] = {"all_units": unit_metrics(units, res, sel),
                         "long_units": unit_metrics(units, res, long_mask)}
             if v != "a":
                 ra = results[("a", kw)]
@@ -771,6 +884,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     cv.add_argument("--model", choices=("m1", "m3"), required=True)
     cv.add_argument("--encoder", default=None)
     cv.add_argument("--out", type=Path, default=None)
+    dr = sub.add_parser("dry-run", help="пробный прогон на n документах: только счётчики")
+    dr.add_argument("--n", type=int, default=100)
+    dr.add_argument("--out", type=Path, default=rv.TRAINING_DIR / "dry_run.json")
     return parser.parse_args(argv)
 
 
@@ -778,14 +894,19 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     logger.remove()
     logger.add(sys.stderr, level="INFO", diagnose=False)
-    if args.model == "m1":
-        out = args.out or rv.SUMMARY_DIR / "cv_m1.json"
-        cv_m1(out, rv.SUMMARY_DIR / "oof_m1.json")
+    if args.cmd == "dry-run":
+        if not 50 <= args.n <= 100:
+            raise SystemExit("--n: от 50 до 100 документов")
+        out = args.out
+        dry_run(args.n, out)
+    elif args.model == "m1":
+        out = args.out or rv.TRAINING_DIR / "cv_m1.json"
+        cv_m1(out, rv.TRAINING_DIR / "oof_m1.json")
     else:
         if not args.encoder:
             raise SystemExit("--encoder обязателен для m3")
-        out = args.out or rv.SUMMARY_DIR / f"cv_m3_{args.encoder}.json"
-        cv_m3(args.encoder, out, rv.SUMMARY_DIR / f"oof_m3_{args.encoder}.json")
+        out = args.out or rv.TRAINING_DIR / f"cv_m3_{args.encoder}.json"
+        cv_m3(args.encoder, out, rv.TRAINING_DIR / f"oof_m3_{args.encoder}.json")
     logger.info("Сводка: {}", out)
     return 0
 

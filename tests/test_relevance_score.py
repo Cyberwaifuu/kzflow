@@ -369,8 +369,9 @@ def s11_train_restart() -> None:
     def would_retrain(*a, **k):
         calls.append(1)
         raise RuntimeError("would retrain")
-    orig_units, orig_check = rs.rcv.labelled_units, rs.rdg.check_inputs
-    rs.rcv.labelled_units = would_retrain
+    # train строит единицы меток для обучения (rcv.training_units, шаг 5 открытой задачи 3).
+    orig_units, orig_check = rs.rcv.training_units, rs.rdg.check_inputs
+    rs.rcv.training_units = would_retrain
     rs.rdg.check_inputs = lambda *a, **k: "c" * 40
     try:
         out = rs.train(mdir, summary, summary_dir=sdir, identity=IDENT, input_paths=paths)
@@ -383,7 +384,7 @@ def s11_train_restart() -> None:
                      input_paths=paths)
         check(err is not None and "would retrain" in err, "отр. контроль: другой коммит → переобучение")
     finally:
-        rs.rcv.labelled_units, rs.rdg.check_inputs = orig_units, orig_check
+        rs.rcv.training_units, rs.rdg.check_inputs = orig_units, orig_check
 
 
 def s12_model_hash() -> None:

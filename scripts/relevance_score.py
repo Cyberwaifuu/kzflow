@@ -20,15 +20,17 @@ import filter_and_annotate as fa
 import relevance_cv as rcv
 import relevance_diagnostics as rdg
 import relevance_v0 as rv
+import training_labels as TL
 
-MODEL_DIR: Path = rv.PROJECT_ROOT / "models" / "relevance_v0" / "final"
-PARTS_DIR: Path = rv.PROJECT_ROOT / "models" / "relevance_v0" / "scoring_parts"
-SCORED_PATH: Path = rv.PROJECT_ROOT / "data" / "filtered" / "all_documents_v5_scored.parquet"
-TRAIN_SUMMARY: Path = rv.SUMMARY_DIR / "final_model.json"
-SCORE_SUMMARY: Path = rv.SUMMARY_DIR / "scoring_run.json"
-FINALIZE_SUMMARY: Path = rv.SUMMARY_DIR / "scoring_finalize.json"
-VERIFY_SUMMARY: Path = rv.SUMMARY_DIR / "scoring.json"
-DIAGNOSTICS: Path = rv.SUMMARY_DIR / "diagnostics.json"
+# перезаписываются). / Оқыту белгілеріндегі модель мен скоринг.
+MODEL_DIR: Path = rv.PROJECT_ROOT / "models" / "relevance_v1" / "final"
+PARTS_DIR: Path = rv.PROJECT_ROOT / "models" / "relevance_v1" / "scoring_parts"
+SCORED_PATH: Path = rv.PROJECT_ROOT / "data" / "filtered" / "all_documents_v5_scored_v1.parquet"
+TRAIN_SUMMARY: Path = rv.TRAINING_DIR / "final_model.json"
+SCORE_SUMMARY: Path = rv.TRAINING_DIR / "scoring_run.json"
+FINALIZE_SUMMARY: Path = rv.TRAINING_DIR / "scoring_finalize.json"
+VERIFY_SUMMARY: Path = rv.TRAINING_DIR / "scoring.json"
+DIAGNOSTICS: Path = rv.TRAINING_DIR / "diagnostics.json"
 BATCH_DOCS: int = 2000
 METADATA_KEY: bytes = b"relevance_v0"
 CALIBRATION_FLAG: str = "v0_single_map_platt"
@@ -164,13 +166,22 @@ def compare_with_cv_cache(encoder: str, long: str, units: pd.DataFrame, emb: np.
     return float(np.abs(np.load(npy, allow_pickle=False) - emb).max())
 
 
+def cv_final_threshold(cv: dict, base: str, variant: str) -> float:
+    """Порог модели на всех размеченных единицах из сводки v1; ключ v0 (final_threshold_all_620) - KeyError."""
+    cfg = cv["configs"][base]
+    if "final_threshold_all_labelled" not in cfg:
+        raise KeyError(f"{base}: в сводке нет final_threshold_all_labelled (сводка v0?)")
+    return cfg["final_threshold_all_labelled"][variant]
+
+
 def train_input_paths(summary_dir: Path, cv_name: str) -> dict[str, Path]:
     """Файлы, от которых зависит финальная модель: отбор, cv-сводка, разметка, v5."""
     return {"selection.json": Path(summary_dir) / "selection.json", f"{cv_name}.json": Path(summary_dir) / f"{cv_name}.json",
-            **{f"labels_{k}": Path(p) for k, p in rv.LABEL_FILES.items()}, "v5": rv.V5_PATH}
+            "labels_manifest": TL.MANIFEST_PATH, **{f"labels_{k}": rv.PROJECT_ROOT / e["path"] for k, e in
+                                                    TL.load_manifest()["files"].items()}, "v5": rv.V5_PATH}
 
 
-def train(model_dir: Path = MODEL_DIR, summary_path: Path = TRAIN_SUMMARY, *, summary_dir: Path = rv.SUMMARY_DIR,
+def train(model_dir: Path = MODEL_DIR, summary_path: Path = TRAIN_SUMMARY, *, summary_dir: Path = rv.TRAINING_DIR,
           identity: dict | None = None, input_paths: dict[str, Path] | None = None) -> dict:
     """Финальная модель. Идемпотентно: готовая модель этого коммита, той же"""
     identity = rv.run_identity() if identity is None else identity
@@ -189,7 +200,7 @@ def train(model_dir: Path = MODEL_DIR, summary_path: Path = TRAIN_SUMMARY, *, su
     model_json = Path(model_dir) / "model.json"
     cv = json.loads((Path(summary_dir) / f"{cv_name}.json").read_text(encoding="utf-8"))
     input_commit = rdg.check_inputs({"selection.json": sel.get("run_identity"), f"{cv_name}.json": cv.get("run_identity")})
-    units = rcv.labelled_units()
+    units = rcv.training_units()
     import relevance_encoders as renc
     import torch
 
@@ -209,7 +220,7 @@ def train(model_dir: Path = MODEL_DIR, summary_path: Path = TRAIN_SUMMARY, *, su
     y = units["on_topic"].to_numpy(dtype=bool)
     oof = inner_oof(units, X)
     thr, platt = rcv.thresholds_and_platt(units.reset_index(drop=True), oof)
-    cv_thr = cv["configs"][cfg["base"]]["final_threshold_all_620"][v]
+    cv_thr = cv_final_threshold(cv, cfg["base"], v)
     if abs(thr[v] - cv_thr) > THRESHOLD_TOL:
         raise ValueError(f"порог на всех 620 {thr[v]:.4f} ≠ порогу cv-сводки {cv_thr:.4f}")
     pipe = rcv.fit_model(rcv.make_m3(), X, y)

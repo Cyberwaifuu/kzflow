@@ -202,7 +202,7 @@ def timing_texts(n: int, seed: int = SEED) -> list[str]:
     """
     import relevance_cv as rcv
 
-    units = rcv.labelled_units()
+    units = rcv.training_units()
     on = units[units["on_topic"]].reset_index(drop=True)
     idx = np.random.default_rng(seed).choice(len(on), min(n, len(on)), replace=False)
     return on.loc[np.sort(idx), "text"].astype(str).tolist()

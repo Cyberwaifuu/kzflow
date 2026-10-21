@@ -1,5 +1,11 @@
 # Relevance classifier v0: report draft (2026-10-01)
 
+> **Superseded (2026-10-21).** Every result below was computed on the labels of 2026-10-01: gold and recall under codebook v1.1 (gold blob `8edec17`, recall blob `7bd83f9`).
+> - The training labels are now the v1.3 versions of three files, pinned in `data/annotation/training_labels_manifest.json`: gold `de70b29c...`, recall `f718ef34...`, wave 2 `b4809ed9...`; text from the pinned v5.
+> - Model selection follows the clarification of rule item 9 (`docs/WAVE2_DECISIONS_2026-10-05.md`, «Model selection with three evaluation frames»): G+R decide, W is the independent check.
+> - The figures here stay as the record of v0; they are not the results of the relevance classifier. v0 `p_on_topic` stays ranking only.
+> - New runs write to `logs/relevance_v1/`, `models/relevance_v1/` and `data/filtered/all_documents_v5_scored_v1.parquet`. Nothing of v0 is overwritten.
+
 Status (2026-10-04): **v5 scored with v0 (§C3): every verify check passed. In every layer and in total the share above the threshold lies inside its pre-set CI but below the point estimate; §C3.1 explains why. No action. Next: the annotation wave 2 sampling design, after the author's go-ahead.**
 - Items 4-9 of the checkpoint-2 review are answered in §C2.0a-C2.12.
 - Commits:

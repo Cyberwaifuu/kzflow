@@ -28,7 +28,7 @@ CHUNK_TOKENS: int = rv.MAX_TOKENS
 VARIANT_MAX: dict[str, int] = {"a": rv.MAX_TOKENS, "b": LONG_TOKENS}
 VARIANTS: tuple[str, ...] = ("a", "b", "c")
 BATCH_SIZE: int = 16
-CACHE_DIR: Path = rv.PROJECT_ROOT / "models" / "relevance_v0" / "embeddings"
+CACHE_DIR: Path = rv.PROJECT_ROOT / "models" / "relevance_v1" / "embeddings"
 SELF_CHECK_TOL: float = 1e-4
 
 
@@ -359,7 +359,7 @@ def encode_labelled(name: str, variants: list[str], batch_size: int, out: Path) 
     identity = rv.run_identity()
     torch.set_num_threads(4)
     system_before = system_memory_mb()
-    units = rcv.labelled_units()
+    units = rcv.training_units()
     sample, sample_info = rcv.build_sample(units)
     sets = {"labelled": (units, np.array(["labelled"] * len(units))), "v5sample": (sample, sample["cell"].to_numpy())}
     rcv.release_memory()
@@ -489,8 +489,9 @@ def v5_token_estimate(ratio: dict[str, float]) -> pd.DataFrame:
 
 def labelled_truncation(model, name: str) -> dict:
     """Обрезка > MAX_TOKENS среди 645 единиц размеченных, по слою. / 620 құжаттың қиылуы."""
-    labels = rv.load_labels()
-    joined = rv.join_v5(labels)
+    import training_labels as TL
+
+    joined = rv.join_v5(TL.load_training_labels())
     units = rv.expand_parallel(joined.assign(fold=0, group=joined["doc_id_v3"]))
     n_tok = token_counts(model, units["text"].tolist(), name)
     units = units.assign(tokens=n_tok, truncated=n_tok > rv.MAX_TOKENS)
@@ -572,10 +573,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     if args.cmd == "smoke":
-        out = args.out or rv.SUMMARY_DIR / f"smoke_{args.encoder}.json"
+        out = args.out or rv.TRAINING_DIR / f"smoke_{args.encoder}.json"
         smoke(args.encoder, args.n, out)
     else:
-        out = args.out or rv.SUMMARY_DIR / f"encode_{args.encoder}.json"
+        out = args.out or rv.TRAINING_DIR / f"encode_{args.encoder}.json"
         encode_labelled(args.encoder, args.variants, args.batch_size, out)
     logger.info("Сводка: {}", out)
     return 0

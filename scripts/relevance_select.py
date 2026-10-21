@@ -27,7 +27,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import numpy as np
@@ -42,8 +42,9 @@ LIST_N: int = 20
 SNIPPET: int = 150
 LOW_SCORE_ENCODER: str = "e5-small"  # п. 5 ревью: пороги e5-small доходили до 0.01
 HIST_EDGES: tuple[float, ...] = (0.0, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0)
-OPTIMISM_NOTE = ("The selected configuration was chosen among many on the same 620 documents, so its "
-                 "figures are optimistic. The independent check is annotation wave 2.")
+OPTIMISM_NOTE = ("The selected configuration was chosen among many on the same 620 documents (G+R), so its "
+                 "figures are optimistic. The independent check is annotation wave 2 (W): in training and in "
+                 "the threshold, not in the selection; its metrics are computed only after the choice is recorded.")
 
 
 @dataclass
@@ -97,6 +98,9 @@ def select(cands: list[Candidate], docs: pd.DataFrame, *, B: int = rcv.BOOTSTRAP
     """Правило п. 9 на кандидатах (прогнозы выровнены с docs: on_topic, group,"""
     if not cands:
         raise ValueError("нет кандидатов")
+    keep = docs["label_source"].isin(rcv.SELECTION_SOURCES).to_numpy()
+    docs = docs[keep].reset_index(drop=True)
+    cands = [replace(c, pred=np.asarray(c.pred)[keep], score=np.asarray(c.score)[keep]) for c in cands]
     y = docs["on_topic"].to_numpy(dtype=bool)
     rec = (docs["label_source"] == "recall").to_numpy()
     w = docs["w_R"].fillna(0.0).to_numpy(dtype=float)
@@ -256,18 +260,20 @@ def passed_lists(units: pd.DataFrame, sample: pd.DataFrame, res: rcv.CVResult, v
 
 def run(out: Path) -> dict:
     identity = rv.run_identity()
-    units, frames = rcv.build_units()
+    units, frames = rcv.build_training_units()
     sample, info = rcv.build_sample(units)
-    cands = load_candidates(rv.SUMMARY_DIR, units, sample, current=identity)
+    cands = load_candidates(rv.TRAINING_DIR, units, sample, current=identity)
     docs = units.drop_duplicates("doc_id_v3").reset_index(drop=True)
     docs = docs.assign(w_R=docs["doc_id_v3"].map(frames["R"]))
     result = select(cands, docs)
     chosen = next(c for c in cands if c.label == result["selected"])
-    summary = {"run_identity": identity, "inputs": sorted(p.name for p in rv.SUMMARY_DIR.glob("cv_m*.json")
+    # Списки и анализ низких баллов - тоже только G+R: метрик волны 2 до записи выбора нет.
+    u_sel, r_sel = rcv.selection_view(units, chosen.result)
+    summary = {"run_identity": identity, "inputs": sorted(p.name for p in rv.TRAINING_DIR.glob("cv_m*.json")
                                                           if "smoke" not in p.name),
                "candidates_n": len(cands), **result, "note": OPTIMISM_NOTE,
-               "lists": passed_lists(units, sample, chosen.result, chosen.variant),
-               "low_score_analysis": {c.label: low_score_positives(units, c.result, c.variant)
+               "lists": passed_lists(u_sel, sample, r_sel, chosen.variant),
+               "low_score_analysis": {c.label: low_score_positives(*rcv.selection_view(units, c.result), c.variant)
                                       for c in cands if c.encoder == LOW_SCORE_ENCODER}}
     rv.write_summary(summary, out)
     return summary
@@ -275,7 +281,7 @@ def run(out: Path) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Отбор конфигурации по правилу п. 9")
-    parser.add_argument("--out", type=Path, default=rv.SUMMARY_DIR / "selection.json")
+    parser.add_argument("--out", type=Path, default=rv.TRAINING_DIR / "selection.json")
     args = parser.parse_args(argv)
     logger.remove()
     logger.add(sys.stderr, level="INFO", diagnose=False)

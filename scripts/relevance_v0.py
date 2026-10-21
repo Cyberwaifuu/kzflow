@@ -30,6 +30,7 @@ RECALL_PATH: Path = PROJECT_ROOT / "data" / "annotation" / "filter_rejected_samp
 V5_PATH: Path = PROJECT_ROOT / "data" / "filtered" / "all_documents_v5.parquet"
 V1_PATH: Path = PROJECT_ROOT / "data" / "filtered" / "all_documents.parquet"
 SUMMARY_DIR: Path = PROJECT_ROOT / "logs" / "relevance_v0"
+TRAINING_DIR: Path = PROJECT_ROOT / "logs" / "relevance_v1"
 LABEL_FILES: dict[str, Path] = {"gold": GOLD_PATH, "recall": RECALL_PATH}
 
 # pre-check B4: 500 + 120 строк, on-topic 214 + 19. / 620 жол, 233 тақырыптық.

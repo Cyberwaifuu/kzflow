@@ -32,7 +32,7 @@ MAX_EPOCHS: int = 30
 PATIENCE: int = 4
 VAL_SPLITS: int = 7  # одна из 7 частей ~ 14 % обучающего фолда - валидация
 SEED: int = 42
-PARTS_DIR: Path = rv.SUMMARY_DIR / "cv_m2_parts"
+PARTS_DIR: Path = rv.TRAINING_DIR / "cv_m2_parts"
 # Наборы ключевых признаков M2 (абляция "none" ревью п. 7 - только для M1 и M3).
 M2_KW_SETS: tuple[str, ...] = ("self+parent", "self")
 OOV_PER_LAYER: int = 1000
@@ -294,7 +294,7 @@ def cv_command(out: Path, oof_out: Path, *, smoke: int | None, max_epochs: int, 
     torch.set_num_threads(4)
     t_start = time.time()
     system_before = renc.system_memory_mb()
-    units, frames = rcv.build_units()
+    units, frames = rcv.build_training_units()
     sample, info = rcv.build_sample(units)
     if smoke:
         units = _smoke_units(units, smoke)
@@ -346,7 +346,7 @@ def cv_command(out: Path, oof_out: Path, *, smoke: int | None, max_epochs: int, 
 
 def oov_command(out: Path, per_layer: int = OOV_PER_LAYER) -> dict:
     tok = load_tokenizer()
-    units = rcv.labelled_units()
+    units = rcv.training_units()
     labelled_vocab = {t for s in tokenize(tok, units["text"].tolist()) for t in s}
     meta = pq.read_table(rv.V5_PATH, columns=["doc_id", "actor_type", "language"]).to_pandas()
     picked = meta.sample(frac=1.0, random_state=SEED).groupby("actor_type").head(per_layer)
@@ -389,7 +389,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     cv.add_argument("--out", type=Path, default=None)
     oov = sub.add_parser("oov", help="доля OOV на выборке v5: до и после полной матрицы")
     oov.add_argument("--per-layer", type=int, default=OOV_PER_LAYER)
-    oov.add_argument("--out", type=Path, default=rv.SUMMARY_DIR / "oov_bilstm.json")
+    oov.add_argument("--out", type=Path, default=rv.TRAINING_DIR / "oov_bilstm.json")
     return parser.parse_args(argv)
 
 
@@ -399,8 +399,8 @@ def main(argv: list[str] | None = None) -> int:
     logger.add(sys.stderr, level="INFO", diagnose=False)
     if args.cmd == "cv":
         suffix = f"_smoke{args.smoke}" if args.smoke else ""
-        out = args.out or rv.SUMMARY_DIR / f"cv_m2{suffix}.json"
-        cv_command(out, rv.SUMMARY_DIR / f"oof_m2{suffix}.json", smoke=args.smoke, max_epochs=args.max_epochs,
+        out = args.out or rv.TRAINING_DIR / f"cv_m2{suffix}.json"
+        cv_command(out, rv.TRAINING_DIR / f"oof_m2{suffix}.json", smoke=args.smoke, max_epochs=args.max_epochs,
                    parts_dir=args.parts_dir)
     else:
         out = args.out
