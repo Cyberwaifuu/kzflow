@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import ctypes
-import ctypes.wintypes as wt
 import hashlib
 import json
 import os
@@ -32,9 +31,9 @@ CACHE_DIR: Path = rv.PROJECT_ROOT / "models" / "relevance_v1" / "embeddings"
 SELF_CHECK_TOL: float = 1e-4
 
 
-# 1. Память (Windows API через ctypes) / Жад
+# 1. Память (Windows API через ctypes; вне Windows - None) / Жад
 class _ProcessMemoryCounters(ctypes.Structure):
-    _fields_ = [("cb", wt.DWORD), ("PageFaultCount", wt.DWORD),
+    _fields_ = [("cb", ctypes.c_ulong), ("PageFaultCount", ctypes.c_ulong),
                 ("PeakWorkingSetSize", ctypes.c_size_t), ("WorkingSetSize", ctypes.c_size_t),
                 ("QuotaPeakPagedPoolUsage", ctypes.c_size_t), ("QuotaPagedPoolUsage", ctypes.c_size_t),
                 ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t), ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
@@ -42,18 +41,25 @@ class _ProcessMemoryCounters(ctypes.Structure):
 
 
 class _MemoryStatusEx(ctypes.Structure):
-    _fields_ = [("dwLength", wt.DWORD), ("dwMemoryLoad", wt.DWORD),
+    _fields_ = [("dwLength", ctypes.c_ulong), ("dwMemoryLoad", ctypes.c_ulong),
                 ("ullTotalPhys", ctypes.c_uint64), ("ullAvailPhys", ctypes.c_uint64),
                 ("ullTotalPageFile", ctypes.c_uint64), ("ullAvailPageFile", ctypes.c_uint64),
                 ("ullTotalVirtual", ctypes.c_uint64), ("ullAvailVirtual", ctypes.c_uint64),
                 ("ullAvailExtendedVirtual", ctypes.c_uint64)]
 
 
-def process_memory_mb() -> dict[str, float]:
+PROCESS_MEMORY_KEYS: tuple[str, ...] = ("working_set_mb", "peak_working_set_mb", "private_mb", "peak_private_mb")
+
+
+def process_memory_mb() -> dict[str, float | None]:
     """
     Рабочий набор (с файловыми страницами mmap) и private bytes (commit - то, что
     без RAM ушло бы в файл подкачки) процесса, текущие и пиковые за жизнь, МБ.
     """
+    if sys.platform != "win32":
+        return dict.fromkeys(PROCESS_MEMORY_KEYS)
+    import ctypes.wintypes as wt
+
     # Явные типы: псевдо-дескриптор процесса (-1) иначе обрезается до 32 бит.
     kernel32, psapi = ctypes.WinDLL("kernel32"), ctypes.WinDLL("psapi")
     kernel32.GetCurrentProcess.restype = wt.HANDLE
@@ -71,7 +77,9 @@ def process_memory_mb() -> dict[str, float]:
 
 
 def system_memory_mb() -> dict[str, float]:
-    """Вся и свободная физическая память, МБ. / Жүйе жады, МБ."""
+    """Вся и свободная физическая память, МБ; вне Windows - None. / Жүйе жады, МБ."""
+    if sys.platform != "win32":
+        return {"total_mb": None, "free_mb": None}
     ms = _MemoryStatusEx()
     ms.dwLength = ctypes.sizeof(ms)
     if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms)):
@@ -91,6 +99,9 @@ class MemorySampler:
 
     def _sample(self) -> None:
         m = process_memory_mb()
+        if m["working_set_mb"] is None:
+            self.n_samples += 1
+            return
         self.peak_ws_mb = max(self.peak_ws_mb or 0.0, m["working_set_mb"])
         self.peak_private_mb = max(self.peak_private_mb or 0.0, m["private_mb"])
         self.n_samples += 1

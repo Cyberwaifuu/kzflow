@@ -138,20 +138,20 @@ def real_parts(texts: list[str], device: str):
     ids = [tok(t, truncation=True, max_length=max_len)["input_ids"] for t in texts[:FT_DOCS + sf.MICRO_BATCH]]
     y = np.random.default_rng(sf.SEED).integers(0, sf.N_LABELS, len(ids))
     t0 = time.perf_counter()
-    model = sf.load_classifier(name)
+    model = sf.load_classifier(name).to(device)
     sf.apply_freeze(model, freeze)
     if ckpt:
         model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     opt, w = sf.make_optimizer(model), sf.class_weights(y)
     load_ft_s = time.perf_counter() - t0
     warm, timed = ids[:sf.MICRO_BATCH], ids[sf.MICRO_BATCH:]
-    sf.train_epoch(model, warm, y[:sf.MICRO_BATCH], tok.pad_token_id, opt, weights=w, accum=1)
+    sf.train_epoch(model, warm, y[:sf.MICRO_BATCH], tok.pad_token_id, opt, weights=w, accum=1, device=device)
 
     def train():
         a = time.perf_counter()
-        sf.train_epoch(model, timed, y[sf.MICRO_BATCH:], tok.pad_token_id, opt, weights=w)
+        sf.train_epoch(model, timed, y[sf.MICRO_BATCH:], tok.pad_token_id, opt, weights=w, device=device)
         b = time.perf_counter()
-        sf.predict_logits(model, timed, tok.pad_token_id)
+        sf.predict_logits(model, timed, tok.pad_token_id, device=device)
         return {"train_s": b - a, "infer_s": time.perf_counter() - b}
 
     lens = [len(s) for s in timed]
@@ -159,7 +159,7 @@ def real_parts(texts: list[str], device: str):
              "encoder_revision": renc.ENCODERS[ENCODER]["revision"], "encoder_max_tokens": ENCODER_MAX_TOKENS,
              "encode_batch": ENCODE_BATCH, "encoder_device": device, "encoder_load_s": round(load_enc_s, 1),
              "ft_config": FT_CONFIG, "ft_repo": sf.TRANSFORMERS[name]["repo"], "ft_revision": sf.TRANSFORMERS[name]["revision"],
-             "ft_device": "cpu", "ft_docs": len(timed), "ft_tokens_mean": round(sum(lens) / len(lens), 1),
+             "ft_device": device, "ft_docs": len(timed), "ft_tokens_mean": round(sum(lens) / len(lens), 1),
              "ft_micro_batch": sf.MICRO_BATCH, "ft_accum": sf.ACCUM, "ft_load_s": round(load_ft_s, 1)}
     return encode, train, setup
 

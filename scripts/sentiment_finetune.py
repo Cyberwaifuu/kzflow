@@ -136,6 +136,26 @@ def make_optimizer(model, lr: float = LR, weight_decay: float = WEIGHT_DECAY):
                               {"params": no_decay, "weight_decay": 0.0}], lr=lr)
 
 
+def resolve_device(name: str, *, mps_available: bool | None = None) -> str:
+    """cpu / mps / auto -> устройство; auto -> mps, если доступен; mps без MPS - RuntimeError."""
+    if name not in ("auto", "cpu", "mps"):
+        raise ValueError(f"устройство {name!r}: только auto, cpu, mps")
+    if mps_available is None:
+        import torch
+
+        mps_available = bool(getattr(torch.backends, "mps", None) and torch.backends.mps.is_available())
+    if name == "auto":
+        return "mps" if mps_available else "cpu"
+    if name == "mps" and not mps_available:
+        raise RuntimeError("MPS недоступен")
+    return name
+
+
+def to_device(batch: dict, device: str) -> dict:
+    """Каждый тензор батча - на device. / Батч құрылғыға."""
+    return {k: v.to(device) for k, v in batch.items()}
+
+
 def collate(ids: list[list[int]], pad_id: int) -> dict:
     """Динамический паддинг до самого длинного в микробатче. / Динамикалық паддинг."""
     import torch
@@ -151,19 +171,20 @@ def collate(ids: list[list[int]], pad_id: int) -> dict:
 
 def train_epoch(model, ids: list[list[int]], y: np.ndarray, pad_id: int, optimizer, *, weights: np.ndarray,
                 micro_batch: int = MICRO_BATCH, accum: int = ACCUM, seed: int = SEED, scheduler=None,
-                on_micro=None) -> dict:
+                on_micro=None, device: str = "cpu") -> dict:
     import torch
 
     model.train()
-    loss_fn = torch.nn.CrossEntropyLoss(weight=torch.tensor(weights, dtype=torch.float32), reduction="sum")
+    weight = to_device({"w": torch.tensor(weights, dtype=torch.float32)}, device)["w"]
+    loss_fn = torch.nn.CrossEntropyLoss(weight=weight, reduction="sum")
     order = np.random.default_rng(seed).permutation(len(ids))
     batches = [order[s:s + micro_batch] for s in range(0, len(order), micro_batch)]
     total, steps = 0.0, 0
     optimizer.zero_grad(set_to_none=True)
     for i, b in enumerate(batches):
         t0 = time.time()
-        feats = collate([ids[j] for j in b], pad_id)
-        target = torch.tensor(np.asarray(y)[b], dtype=torch.long)
+        feats = to_device(collate([ids[j] for j in b], pad_id), device)
+        target = to_device({"y": torch.tensor(np.asarray(y)[b], dtype=torch.long)}, device)["y"]
         group = batches[(i // accum) * accum:(i // accum) * accum + accum]
         denom = float(sum(weights[np.asarray(y)[g]].sum() for g in group))
         loss = loss_fn(model(**feats).logits, target) / max(denom, 1e-12)
@@ -180,7 +201,7 @@ def train_epoch(model, ids: list[list[int]], y: np.ndarray, pad_id: int, optimiz
     return {"loss_weighted_mean": total / max(float(weights[np.asarray(y)].sum()), 1e-12), "optimizer_steps": steps}
 
 
-def predict_logits(model, ids: list[list[int]], pad_id: int, batch: int = INFER_BATCH) -> np.ndarray:
+def predict_logits(model, ids: list[list[int]], pad_id: int, batch: int = INFER_BATCH, *, device: str = "cpu") -> np.ndarray:
     """Логиты [n, 3] без градиента, батчи по убыванию длины. / Логиттер."""
     import torch
 
@@ -190,7 +211,7 @@ def predict_logits(model, ids: list[list[int]], pad_id: int, batch: int = INFER_
     with torch.inference_mode():
         for s in range(0, len(order), batch):
             idx = order[s:s + batch]
-            out[idx] = model(**collate([ids[i] for i in idx], pad_id)).logits.float().numpy()
+            out[idx] = model(**to_device(collate([ids[i] for i in idx], pad_id), device)).logits.float().cpu().numpy()
     return out
 
 
@@ -208,7 +229,7 @@ def timing_texts(n: int, seed: int = SEED) -> list[str]:
     return on.loc[np.sort(idx), "text"].astype(str).tolist()
 
 
-def measure_one(model_name: str, max_len: int, freeze: str, ckpt: bool, n_docs: int) -> dict:
+def measure_one(model_name: str, max_len: int, freeze: str, ckpt: bool, n_docs: int, device: str = "cpu") -> dict:
     """Одна конфигурация в этом процессе: загрузка, эпоха на n_docs (+ разогрев), вывод."""
     import torch
 
@@ -222,7 +243,7 @@ def measure_one(model_name: str, max_len: int, freeze: str, ckpt: bool, n_docs: 
     before = renc.process_memory_mb()
     t0 = time.time()
     with renc.MemorySampler(interval_s=0.05) as load_mem:
-        model = load_classifier(model_name)
+        model = load_classifier(model_name).to(device)
         apply_freeze(model, freeze)
         if ckpt:
             model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
@@ -231,22 +252,23 @@ def measure_one(model_name: str, max_len: int, freeze: str, ckpt: bool, n_docs: 
     opt = make_optimizer(model)
     w = class_weights(y)
     warm, timed = ids[:MICRO_BATCH], ids[MICRO_BATCH:]
-    train_epoch(model, warm, y[:MICRO_BATCH], tok.pad_token_id, opt, weights=w, accum=1)  # разогрев + состояние Adam
+    train_epoch(model, warm, y[:MICRO_BATCH], tok.pad_token_id, opt, weights=w, accum=1, device=device)  # разогрев
     micro_s: list[float] = []
     with renc.MemorySampler(interval_s=0.05) as train_mem:
         t0 = time.time()
-        stats = train_epoch(model, timed, y[MICRO_BATCH:], tok.pad_token_id, opt, weights=w,
+        stats = train_epoch(model, timed, y[MICRO_BATCH:], tok.pad_token_id, opt, weights=w, device=device,
                             on_micro=lambda i, s: micro_s.append(s))
         train_s = time.time() - t0
     with renc.MemorySampler(interval_s=0.05) as infer_mem:
         t0 = time.time()
-        logits = predict_logits(model, timed, tok.pad_token_id)
+        logits = predict_logits(model, timed, tok.pad_token_id, device=device)
         infer_s = time.time() - t0
     lens = np.array([len(s) for s in timed])
     per_doc = train_s / len(timed)
     return {"model": model_name, "repo": TRANSFORMERS[model_name]["repo"],
             "revision": TRANSFORMERS[model_name]["revision"], "max_len": max_len, "freeze": freeze,
             "grad_checkpointing": ckpt, "micro_batch": MICRO_BATCH, "accum": ACCUM, "threads": torch.get_num_threads(),
+            "device": device,
             "params": counts, "static_estimate_mb": round(static_memory_mb(counts), 1),
             "timed_docs": len(timed), "tokens_mean": round(float(lens.mean()), 1), "tokens_max": int(lens.max()),
             "truncated_share": round(float((lens >= max_len).mean()), 3),
@@ -269,7 +291,8 @@ def projections(rec: dict, n_train_docs: dict[str, int], epochs: int, folds: int
     return out
 
 
-def feasibility(names: list[str], n_docs: int, out: Path, *, force: bool, epochs: int = 4, folds: int = 5) -> dict:
+def feasibility(names: list[str], n_docs: int, out: Path, *, force: bool, epochs: int = 4, folds: int = 5,
+                device: str = "cpu") -> dict:
     """
     Каждая конфигурация - отдельным процессом (чистый пик памяти, сбой не роняет
     остальные). Не запускается, если оценка (база + веса + Adam) больше свободной
@@ -294,7 +317,7 @@ def feasibility(names: list[str], n_docs: int, out: Path, *, force: bool, epochs
             continue
         tmp = out.with_name(f".{name}.json")
         cmd = [sys.executable, str(Path(__file__).resolve()), "feasibility-one", name, "--n-docs", str(n_docs),
-               "--out", str(tmp)]
+               "--out", str(tmp), "--device", device]
         t0 = time.time()
         proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace",
                               env={**os.environ, "PYTHONIOENCODING": "utf-8"})
@@ -327,10 +350,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     f.add_argument("--n-docs", type=int, default=N_TIMED_DOCS)
     f.add_argument("--out", type=Path, default=FEASIBILITY_SUMMARY)
     f.add_argument("--force", action="store_true")
+    f.add_argument("--device", choices=("auto", "cpu", "mps"), default="cpu")
     o = sub.add_parser("feasibility-one")
     o.add_argument("name")
     o.add_argument("--n-docs", type=int, default=N_TIMED_DOCS)
     o.add_argument("--out", type=Path, required=True)
+    o.add_argument("--device", choices=("auto", "cpu", "mps"), default="cpu")
     sub.add_parser("grid")
     return parser.parse_args(argv)
 
@@ -341,10 +366,10 @@ def main(argv: list[str] | None = None) -> int:
     logger.add(sys.stderr, level="INFO", diagnose=False)
     if args.cmd == "feasibility":
         names = args.only or [config_name(*c) for c in GRID]
-        s = feasibility(names, args.n_docs, args.out, force=args.force)
+        s = feasibility(names, args.n_docs, args.out, force=args.force, device=resolve_device(args.device))
         logger.info("Сводка: {} ({} конфигураций)", args.out, len(s["configs"]))
     elif args.cmd == "feasibility-one":
-        rec = measure_one(*parse_config_name(args.name), args.n_docs)
+        rec = measure_one(*parse_config_name(args.name), args.n_docs, device=resolve_device(args.device))
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(rec, ensure_ascii=False), encoding="utf-8")
     elif args.cmd == "grid":
