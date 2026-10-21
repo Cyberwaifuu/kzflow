@@ -154,6 +154,31 @@ def w7_cli(wc) -> None:
           f"W7 записанное последствие ссылается на запись WAVE2_DECISIONS: {rec[:80]}")
 
 
+def w8_run(wc, base: Path) -> None:
+    """run(): выбранная конфигурация из selection.json и её OOF-файл (как пишет relevance_cv) в каталоге сводок."""
+    import json
+
+    import relevance_cv as rcv
+    units = with_wave2(synth_units())
+    units["design_weight"] = np.where(units["label_source"] == "wave2", 2.0, np.nan)
+    folds = sorted(int(f) for f in units["fold"].unique())
+    res = rcv.CVResult(np.random.default_rng(5).random(len(units)), {f: {"mean": 0.5, "ru": 0.5, "unit": 0.5} for f in folds},
+                       {f: {"mean": (1.0, 0.0), "ru": (1.0, 0.0)} for f in folds})
+    d = base / "w8"
+    d.mkdir(parents=True, exist_ok=True)
+    rcv.write_oof(d / "oof_m2.json", {"git_commit": "t"}, units, None, {"m2|kw=self": rcv.oof_record(res, None)})
+    (d / "selection.json").write_text(json.dumps({"selected": "m2|kw=self|par=ru", "run_identity": {"git_commit": "t"}}),
+                                      encoding="utf-8")
+    exc = raises(lambda: wc.run(d / "w_check.json", summary_dir=d, units=units))
+    check(exc is None and (d / "w_check.json").is_file(),
+          f"W8 run() читает selection.json и oof_<модель>.json каталога сводок{'' if exc is None else f' ({type(exc).__name__}: {exc})'}")
+    if exc is None:
+        out = json.loads((d / "w_check.json").read_text(encoding="utf-8"))
+        n_w = units.loc[units["label_source"] == "wave2", "doc_id_v3"].nunique()
+        check(out["selected"] == "m2|kw=self|par=ru" and out["overall"]["n"] == n_w and out["flag_consequence"],
+              f"W8 в выходе — выбранная конфигурация, {n_w} документов W, записанное последствие флага")
+
+
 MUTANTS = [("веса отброшены", "    m = rcv.binary_metrics(y, pred, w)", "    m = rcv.binary_metrics(y, pred)", w1_w3_literals),
            ("флаг (i) по нижней границе", "ci_r[1] < RECALL_TARGET", "ci_r[0] < RECALL_TARGET", w4_w5_ci_flags),
            ("флаг (ii) только если все слои", "    calibration_flag = bool(material)",
@@ -179,6 +204,7 @@ def n1_mutants() -> None:
 
 def main(out_dir: Path | None = None) -> None:
     FAILURES.clear()
+    base = Path(out_dir) if out_dir else Path(tempfile.mkdtemp(prefix="w_check_"))
     print("=" * 78)
     print("relevance_w_check: проверка W выбранной конфигурации (только синтетика)")
     print("=" * 78)
@@ -187,7 +213,8 @@ def main(out_dir: Path | None = None) -> None:
         raise AssertionError("провалено проверок / тексеру сәтсіз: 1")
     wc = load("relevance_w_check_t")
     for title, fn in (("W1–W3 литералы", lambda: w1_w3_literals(wc)), ("W4–W5 CI и флаги", lambda: w4_w5_ci_flags(wc)),
-                      ("W6 только W", lambda: w6_only_w(wc)), ("W7 CLI", lambda: w7_cli(wc)), ("N1 мутанты", n1_mutants)):
+                      ("W6 только W", lambda: w6_only_w(wc)), ("W7 CLI", lambda: w7_cli(wc)), ("W8 run на каталоге сводок", lambda: w8_run(wc, base)),
+                      ("N1 мутанты", n1_mutants)):
         print(f"\n[{title}]")
         fn()
     print("\n" + "=" * 78)

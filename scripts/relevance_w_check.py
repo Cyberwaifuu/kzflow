@@ -65,12 +65,13 @@ def w_metrics(docs: pd.DataFrame, *, B: int = rcv.BOOTSTRAP_B, seed: int = rcv.S
                       "calibration_flag": calibration_flag}}
 
 
-def run(out_path: Path = OUT_PATH) -> dict:
+def run(out_path: Path = OUT_PATH, *, summary_dir: Path = rv.TRAINING_DIR, units: pd.DataFrame | None = None) -> dict:
     """Выбранная конфигурация из selection.json, её OOF и веса W; пишет out_path."""
-    sel = json.loads((rv.TRAINING_DIR / "selection.json").read_text(encoding="utf-8"))
+    summary_dir = Path(summary_dir)
+    sel = json.loads((summary_dir / "selection.json").read_text(encoding="utf-8"))
     base, _, variant = sel["selected"].rpartition("|par=")
-    oof = rcv.read_oof(rv.TRAINING_DIR / rdg.oof_name(base))
-    units = rcv.training_units()
+    oof = rcv.read_oof(summary_dir / f"{rdg.oof_name(base)}.json")
+    units = rcv.training_units() if units is None else units
     if oof["unit_ids"] != units["unit_id"].astype(str).tolist():
         raise ValueError("OOF: другие единицы или порядок")
     docs = w_docs(units, oof["configs"][base]["result"], variant, rcv.frame_w(units))
