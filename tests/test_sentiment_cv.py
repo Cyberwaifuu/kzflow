@@ -135,9 +135,76 @@ def c6_docs_table(sc) -> None:
     check(raises(lambda: ss.select([cand], t, b=20)) is None, "C6 sentiment_select принимает таблицу")
 
 
+WORDS = {-1: ("плохо", "дорого", "кризис", "падение"), 0: ("сообщил", "отчёт", "заседание", "данные"),
+         1: ("рост", "успех", "выгодно", "поддержка")}
+
+
+def synth_lr(n_per: int = 30, seed: int = 5) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Документы трёх классов (слова класса + шум), три источника, слои по кругу; каждый 10-й - parallel."""
+    rng = np.random.default_rng(seed)
+    docs, units = [], []
+    i = 0
+    for y in (-1, 0, 1):
+        for k in range(n_per):
+            src = ("gold", "recall", "wave2")[k % 3]
+            layer = ("government", "blogger", "mass")[(k // 3) % 3]
+            words = list(rng.choice(WORDS[y], 4)) + list(rng.choice(sum(WORDS.values(), ()), 2))
+            d = f"d{i:03d}"
+            docs.append({"doc_id_v3": d, "y": y, "label_source": src, "actor_type": layer, "group": d, "lang_v5": "ru"})
+            halves = [("kz", " ".join(words) + " kz"), ("ru", " ".join(words))] if i % 10 == 0 else [("", " ".join(words))]
+            units += [{"doc_id_v3": d, "unit_id": f"{d}#{h}" if h else d, "half": h, "text": t, "y": y} for h, t in halves]
+            i += 1
+    return pd.DataFrame(docs), pd.DataFrame(units)
+
+
+class FitSpy:
+    log: list = []
+
+
+def c7_run_lr(sc) -> None:
+    from sklearn.base import BaseEstimator, ClassifierMixin
+    docs, units = synth_lr()
+    folds = sc.sentiment_folds(docs)
+    base = sc.make_tfidf_lr
+    text = dict(zip(units["unit_id"], units["text"]))
+
+    class Spy(BaseEstimator, ClassifierMixin):
+        def fit(self, X, y):
+            FitSpy.log.append(frozenset(X))
+            self.m_ = base().fit([text[i] for i in X], y)
+            self.classes_ = self.m_.classes_
+            return self
+
+        def predict_proba(self, X):
+            return self.m_.predict_proba([text[i] for i in X])
+    FitSpy.log = []
+    exc = None
+    try:
+        out = sc.run_lr(units, docs, folds, lambda u: u["unit_id"].tolist(), Spy)
+    except Exception as e:  # noqa: BLE001
+        exc, out = e, None
+    check(exc is None, f"C7 run_lr проходит{'' if exc is None else f' ({type(exc).__name__}: {exc})'}")
+    if out is None:
+        return
+    check(out.p.shape == (len(docs), 3) and np.allclose(out.p.sum(axis=1), 1) and np.allclose(out.p_dec.sum(axis=1), 1),
+          "C7 у каждого документа два распределения: p (для S) и p_dec (решения)")
+    check(not np.allclose(out.p, out.p_dec), "C7 p — со снятыми весами и температурой, не равно p_dec")
+    check(sorted(out.temperatures) == [0, 1, 2, 3, 4] and all(sc.T_BOUNDS[0] <= t <= sc.T_BOUNDS[1] for t in out.temperatures.values()),
+          "C7 температура подобрана в каждом фолде")
+    uf = units["doc_id_v3"].map(dict(zip(docs["doc_id_v3"], folds))).to_numpy()
+    per = 5 + 1
+    leak = [f for f in range(5) for s in FitSpy.log[f * per:(f + 1) * per]
+            if s & set(units.loc[uf == f, "unit_id"])]
+    check(len(FitSpy.log) == 5 * per and not leak, f"C7 ни одна модель фолда не видела его внешнюю часть (утечки: {leak})")
+    acc = float((np.asarray(sc.LABELS)[out.p.argmax(axis=1)] == docs["y"].to_numpy()).mean())
+    check(acc > 0.6, f"C7 модель учится на словах класса (доля верных argmax {acc:.2f})")
+
+
 MUTANTS = [("порядок источников при слиянии", "\"recall\": (\"gold\", \"wave2\")", "\"recall\": (\"wave2\", \"gold\")", c1_strata),
            ("умножение вместо деления", "    p = q / w", "    p = q * w", c3_uncorrect),
-           ("kz-половина", "    pick = units[units[\"half\"] != \"kz\"]", "    pick = units[units[\"half\"] != \"ru\"]", c5_doc_level)]
+           ("kz-половина", "    pick = units[units[\"half\"] != \"kz\"]", "    pick = units[units[\"half\"] != \"ru\"]", c5_doc_level),
+           ("финальная модель на всех единицах", "        final = fit(make_model(), inputs(u_tr), yi[tr])",
+            "        final = fit(make_model(), inputs(u), yi)", c7_run_lr)]
 
 
 def n1_mutants() -> None:
@@ -168,6 +235,7 @@ def main(out_dir: Path | None = None) -> None:
     for title, fn in (("C1 страты", lambda: c1_strata(sc)), ("C2 фолды", lambda: c2_folds(sc)),
                       ("C3 снятие весов", lambda: c3_uncorrect(sc)), ("C4 температура", lambda: c4_temperature(sc)),
                       ("C5 документный уровень", lambda: c5_doc_level(sc)), ("C6 таблица правила", lambda: c6_docs_table(sc)),
+                      ("C7 раннер LR", lambda: c7_run_lr(sc)),
                       ("N1 мутанты", n1_mutants)):
         print(f"\n[{title}]")
         fn()

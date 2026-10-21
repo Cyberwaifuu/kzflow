@@ -1,13 +1,21 @@
 from __future__ import annotations
 
+import time
+from dataclasses import dataclass
+
 import numpy as np
 import pandas as pd
 from scipy.optimize import minimize_scalar
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import StratifiedGroupKFold
+from sklearn.pipeline import FeatureUnion, Pipeline
+from sklearn.preprocessing import StandardScaler
 
 import relevance_v0 as rv
 
 LABELS: tuple[int, ...] = (-1, 0, 1)
+INNER_SPLITS: int = 5
 N_FOLDS, FOLD_SEED, MIN_CELL = rv.N_FOLDS, rv.FOLD_SEED, rv.MIN_CELL
 # Малая ячейка: та же метка другого источника того же слоя (в этом порядке), иначе нейтральная метка (§2).
 MERGE_ORDER: dict[str, tuple[str, ...]] = {"gold": ("recall", "wave2"), "recall": ("gold", "wave2"),
@@ -100,3 +108,81 @@ def select_docs(docs: pd.DataFrame, folds: pd.Series, frames: dict[str, pd.Serie
                          "stratum": (docs["y"].astype(int).astype(str) + "|" + src).to_numpy(),
                          "layer": docs["actor_type"].to_numpy(), "frame": src.to_numpy(), "w": w.to_numpy(),
                          "language": docs["lang_v5"].to_numpy() if "lang_v5" in docs else None})
+
+
+# Модели LR (§3): tfidf_lr, e5_lr
+@dataclass
+class CVOut:
+    """OOF документов в порядке docs: p - для S (§4, шаги 1-2), p_dec - для решений (§4, шаг 3)."""
+    p: np.ndarray
+    p_dec: np.ndarray
+    temperatures: dict
+    seconds: float
+
+
+def class_weights(yi: np.ndarray) -> np.ndarray:
+    """«balanced» n / (k * n_c), как class_weight="balanced"; нет класса - ValueError."""
+    counts = np.bincount(np.asarray(yi, dtype=int), minlength=len(LABELS)).astype(float)
+    if (counts == 0).any():
+        raise ValueError("в обучающей части нет всех трёх классов")
+    return len(yi) / (len(LABELS) * counts)
+
+
+def make_tfidf_lr() -> Pipeline:
+    """TF-IDF word 1-2 + char_wb 3-5 (min_df 2, sublinear) -> LR C = 1, lbfgs, balanced (§3)."""
+    feats = FeatureUnion([("word", TfidfVectorizer(analyzer="word", ngram_range=(1, 2), min_df=2, sublinear_tf=True)),
+                          ("char", TfidfVectorizer(analyzer="char_wb", ngram_range=(3, 5), min_df=2, sublinear_tf=True))])
+    return Pipeline([("tfidf", feats), ("lr", LogisticRegression(C=1.0, class_weight="balanced", max_iter=2000))])
+
+
+def make_e5_lr() -> Pipeline:
+    """StandardScaler -> LR C = 1, balanced на эмбеддингах e5-small (вариант b, хранилище) (§3)."""
+    return Pipeline([("scale", StandardScaler()), ("lr", LogisticRegression(C=1.0, class_weight="balanced", max_iter=2000))])
+
+
+def fit(model, X, yi):
+    """Единственное место обучения LR: fit(X, y), без весов документов."""
+    return model.fit(X, yi)
+
+
+def proba(model, X) -> np.ndarray:
+    """predict_proba в столбцах LABELS (отсутствующий в обучении класс - 0)."""
+    q = np.asarray(model.predict_proba(X), dtype=float)
+    out = np.zeros((len(q), len(LABELS)))
+    out[:, np.asarray(model.classes_, dtype=int)] = q
+    return out
+
+
+def run_lr(units: pd.DataFrame, docs: pd.DataFrame, folds, inputs, make_model, *, inner_splits: int = INNER_SPLITS,
+           seed: int = FOLD_SEED) -> CVOut:
+    """Внешняя CV модели LR. В каждом фолде: внутренняя group-aware CV обучающей части -> вероятности со снятыми"""
+    t0 = time.time()
+    docs = docs.reset_index(drop=True)
+    folds = np.asarray(folds)
+    u = units.reset_index(drop=True)
+    uf = u["doc_id_v3"].map(dict(zip(docs["doc_id_v3"], folds))).to_numpy()
+    yi = label_index(u["y"])
+    p_out, q_out, temps = np.full((len(docs), 3), np.nan), np.full((len(docs), 3), np.nan), {}
+    for f in sorted(set(folds.tolist())):
+        tr = uf != f
+        u_tr, y_tr = u[tr].reset_index(drop=True), yi[tr]
+        d_tr = docs[folds != f].reset_index(drop=True)
+        iu = u_tr["doc_id_v3"].map(dict(zip(d_tr["doc_id_v3"], sentiment_folds(d_tr, inner_splits, seed)))).to_numpy()
+        p_inner = np.full((len(u_tr), 3), np.nan)
+        for j in range(inner_splits):
+            a, b = iu != j, iu == j
+            m = fit(make_model(), inputs(u_tr[a]), y_tr[a])
+            p_inner[b] = uncorrect(proba(m, inputs(u_tr[b])), class_weights(y_tr[a]))
+        t = fit_temperature(doc_level(u_tr, p_inner, d_tr["doc_id_v3"]), label_index(d_tr["y"]))
+        final = fit(make_model(), inputs(u_tr), yi[tr])
+        te = uf == f
+        u_te = u[te].reset_index(drop=True)
+        q_te = proba(final, inputs(u_te))
+        p_te = apply_temperature(uncorrect(q_te, class_weights(yi[tr])), t)
+        rows = np.flatnonzero(folds == f)
+        ids = docs.loc[rows, "doc_id_v3"]
+        p_out[rows], q_out[rows] = doc_level(u_te, p_te, ids), doc_level(u_te, q_te, ids)
+        temps[int(f)] = t
+    if np.isnan(p_out).any():
+        raise ValueError("OOF: не у всех документов есть прогноз")
+    return CVOut(p_out, q_out, temps, round(time.time() - t0, 1))
