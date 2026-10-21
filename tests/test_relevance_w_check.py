@@ -138,9 +138,20 @@ def w6_only_w(wc) -> None:
 
 
 def w7_cli(wc) -> None:
-    exc = raises(lambda: wc.main([]))
-    check(wc.FLAG_CONSEQUENCE is None and isinstance(exc, SystemExit) and "FLAG_CONSEQUENCE" in str(exc),
-          "W7 CLI отказывает: последствие флага не записано")
+    import ast
+    src = SCRIPT.read_text(encoding="utf-8")
+    node = next((n for n in ast.parse(src).body if isinstance(n, ast.AnnAssign)
+                 and getattr(n.target, "id", "") == "FLAG_CONSEQUENCE"), None)
+    lines = src.splitlines(keepends=True)
+    unset = None
+    if node is not None:
+        lines[node.lineno - 1:node.end_lineno] = ["FLAG_CONSEQUENCE: str | None = None\n"]
+        unset = load("wc_unset", "".join(lines))
+    exc = raises(lambda: unset.main([])) if unset else None
+    check(isinstance(exc, SystemExit) and "FLAG_CONSEQUENCE" in str(exc), "W7 CLI отказывает, пока последствие флага не записано")
+    rec = wc.FLAG_CONSEQUENCE or ""
+    check("WAVE2_DECISIONS" in rec and "intercept-only" in rec and "limitation" in rec,
+          f"W7 записанное последствие ссылается на запись WAVE2_DECISIONS: {rec[:80]}")
 
 
 MUTANTS = [("веса отброшены", "    m = rcv.binary_metrics(y, pred, w)", "    m = rcv.binary_metrics(y, pred)", w1_w3_literals),

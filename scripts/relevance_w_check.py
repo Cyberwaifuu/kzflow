@@ -13,7 +13,9 @@ import relevance_diagnostics as rdg
 import relevance_v0 as rv
 
 # Последствие поднятого флага (запись автора); None - метрики W не считаются.
-FLAG_CONSEQUENCE: str | None = None
+FLAG_CONSEQUENCE: str | None = ("WAVE2_DECISIONS «Owner decisions before the W check and the Mac benchmark», item 2: "
+                                "(i) calibration flag → design-weighted intercept-only recalibration per layer for all "
+                                "layers, fitted on W (cross-fitted for the W evaluation); (ii) recall flag → limitation only")
 RECALL_TARGET: float = rcv.RECALL_TARGET
 LAYERS: tuple[str, ...] = rdg.LAYERS
 OUT_PATH: Path = rv.TRAINING_DIR / "w_check.json"
