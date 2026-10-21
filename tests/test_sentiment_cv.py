@@ -237,13 +237,86 @@ def c8_run_neural(sc) -> None:
     check(tuple(logits.shape) == (1, 3), f"C8 BiLSTM даёт 3 логита: {tuple(logits.shape)}")
 
 
+def c9_run_ft(sc) -> None:
+    """Дообучение трансформера (§3) через run_neural: крошечный BERT из конфигурации, без скачивания."""
+    import math
+    from unittest import mock
+
+    import sentiment_finetune as sf
+    import torch
+    import transformers
+    docs, units = synth_lr(n_per=20, seed=11)
+    folds = sc.sentiment_folds(docs)
+    vocab = {w: i + 3 for i, w in enumerate(sorted({w for t in units["text"] for w in t.split()}))}
+    moved, models, sched_args, devices, fits = [], [], [], [], []
+
+    class TinyBert(transformers.BertForSequenceClassification):
+        def to(self, device):
+            moved.append(device)
+            return self
+
+    class Tok:
+        pad_token_id = 0
+
+        def __call__(self, t, truncation=True, max_length=512):
+            return {"input_ids": ([1] + [vocab[w] for w in t.split()] + [2])[:max_length]}
+
+    def load_model(name):
+        torch.manual_seed(0)
+        cfg = transformers.BertConfig(vocab_size=len(vocab) + 3, hidden_size=16, num_hidden_layers=1, num_attention_heads=2,
+                                      intermediate_size=32, num_labels=3, max_position_embeddings=64)
+        m = TinyBert(cfg)
+        models.append(m)
+        return m
+    real_sched, real_epoch, real_pred = sc.linear_schedule, sf.train_epoch, sf.predict_logits
+
+    def sched(opt, warm, total):
+        sched_args.append((warm, total))
+        return real_sched(opt, warm, total)
+
+    def epoch(*a, device="cpu", **k):
+        devices.append(device)
+        return real_epoch(*a, device="cpu", **k)
+
+    def pred(*a, device="cpu", **k):
+        devices.append(device)
+        return real_pred(*a, device="cpu", **k)
+    tp = sc.make_ft_tp("mbert", device="mps", load_model=load_model, load_tokenizer=lambda name: Tok())
+
+    def spy_tp(u_fit, u_val, u_te):
+        fits.append(len(u_fit))
+        return tp(u_fit, u_val, u_te)
+    exc = None
+    with mock.patch.object(sc, "linear_schedule", sched), \
+            mock.patch.object(sf, "train_epoch", epoch), mock.patch.object(sf, "predict_logits", pred):
+        try:
+            out = sc.run_neural(units, docs, folds, spy_tp)
+        except Exception as e:  # noqa: BLE001
+            exc, out = e, None
+    check(exc is None, f"C9 дообучение через run_neural проходит{'' if exc is None else f' ({type(exc).__name__}: {exc})'}")
+    if out is None:
+        return
+    want = [(int(0.1 * 4 * math.ceil(math.ceil(n / 4) / 4)), 4 * math.ceil(math.ceil(n / 4) / 4)) for n in fits]
+    check(sched_args == want and all(w >= 1 for w, _ in want), f"C9 линейный план: разогрев 10 % шагов, шагов = эпохи × ⌈⌈n/4⌉/4⌉: {sched_args} vs {want}")
+    check(set(moved) == {"mps"} and set(devices) == {"mps"} and len(devices) == 5 * (4 + 2),
+          f"C9 модель, эпохи и вывод — на заданном устройстве ({sorted(set(moved))}, {sorted(set(devices))}, {len(devices)})")
+    frozen = all(not p.requires_grad for m in models for p in m.base_model.embeddings.parameters())
+    trained = all(any(p.requires_grad for p in m.base_model.encoder.parameters()) for m in models)
+    check(frozen and trained, "C9 эмбеддинги заморожены, слои энкодера обучаются")
+    check(out.p.shape == (len(docs), 3) and np.allclose(out.p.sum(axis=1), 1) and sorted(out.temperatures) == [0, 1, 2, 3, 4],
+          "C9 p у каждого документа, температура в каждом фолде")
+
+
 MUTANTS = [("порядок источников при слиянии", "\"recall\": (\"gold\", \"wave2\")", "\"recall\": (\"wave2\", \"gold\")", c1_strata),
            ("умножение вместо деления", "    p = q / w", "    p = q * w", c3_uncorrect),
            ("kz-половина", "    pick = units[units[\"half\"] != \"kz\"]", "    pick = units[units[\"half\"] != \"ru\"]", c5_doc_level),
            ("финальная модель на всех единицах", "        final = fit(make_model(), inputs(u_tr), yi[tr])",
             "        final = fit(make_model(), inputs(u), yi)", c7_run_lr),
            ("валидация внутри обучения", "        u_fit = u_tr[~u_tr[\"doc_id_v3\"].isin(val_ids)]",
-            "        u_fit = u_tr", c8_run_neural)]
+            "        u_fit = u_tr", c8_run_neural),
+           ("разогрев 0 %", "FT_WARMUP: float = 0.1", "FT_WARMUP: float = 0.0", c9_run_ft),
+           ("эпоха без устройства", "weights=w, scheduler=sched, seed=seed + e, device=device)",
+            "weights=w, scheduler=sched, seed=seed + e)", c9_run_ft)]
 
 
 def n1_mutants() -> None:
@@ -275,6 +348,7 @@ def main(out_dir: Path | None = None) -> None:
                       ("C3 снятие весов", lambda: c3_uncorrect(sc)), ("C4 температура", lambda: c4_temperature(sc)),
                       ("C5 документный уровень", lambda: c5_doc_level(sc)), ("C6 таблица правила", lambda: c6_docs_table(sc)),
                       ("C7 раннер LR", lambda: c7_run_lr(sc)), ("C8 раннер нейросетей (BiLSTM)", lambda: c8_run_neural(sc)),
+                      ("C9 дообучение трансформера", lambda: c9_run_ft(sc)),
                       ("N1 мутанты", n1_mutants)):
         print(f"\n[{title}]")
         fn()

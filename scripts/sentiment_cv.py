@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import time
 from dataclasses import dataclass
 
@@ -294,4 +295,47 @@ def make_bilstm_tp(embeddings, seqs_of: dict, *, max_epochs: int = rb.MAX_EPOCHS
                               max_epochs=max_epochs, patience=patience, seed=seed, hidden=hidden)
         return (_softmax(bilstm_logits(model, [seqs_of[i] for i in u_val["unit_id"]])),
                 _softmax(bilstm_logits(model, [seqs_of[i] for i in u_te["unit_id"]])), w)
+    return tp
+
+
+# Дообучение трансформеров (§3): mbert_ft, xlmr_ft
+FT_EPOCHS: int = 4
+FT_MAX_LEN: int = 512
+FT_WARMUP: float = 0.1
+FT_FREEZE: str = "emb"
+
+
+def linear_schedule(opt, warmup: int, total: int):
+    """Линейный план с разогревом (transformers). / Сызықтық жоспар."""
+    import transformers
+
+    return transformers.get_linear_schedule_with_warmup(opt, warmup, total)
+
+
+def make_ft_tp(name: str, *, epochs: int = FT_EPOCHS, max_len: int = FT_MAX_LEN, device: str = "cpu",
+               seed: int = FOLD_SEED, load_model=None, load_tokenizer=None):
+    import sentiment_finetune as sf
+
+    load_model = load_model or sf.load_classifier
+    load_tokenizer = load_tokenizer or sf.load_tokenizer
+
+    def tp(u_fit, u_val, u_te):
+        tok = load_tokenizer(name)
+
+        def enc(df):
+            return [tok(t, truncation=True, max_length=max_len)["input_ids"] for t in df["text"]]
+        ids_fit, ids_val, ids_te = enc(u_fit), enc(u_val), enc(u_te)
+        y_fit = label_index(u_fit["y"])
+        w = class_weights(y_fit)
+        torch.manual_seed(seed)
+        model = load_model(name).to(device)
+        sf.apply_freeze(model, FT_FREEZE)
+        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        opt = sf.make_optimizer(model)
+        steps = epochs * math.ceil(math.ceil(len(ids_fit) / sf.MICRO_BATCH) / sf.ACCUM)
+        sched = linear_schedule(opt, int(FT_WARMUP * steps), steps)
+        for e in range(epochs):
+            sf.train_epoch(model, ids_fit, y_fit, tok.pad_token_id, opt, weights=w, scheduler=sched, seed=seed + e, device=device)
+        return (_softmax(sf.predict_logits(model, ids_val, tok.pad_token_id, device=device)),
+                _softmax(sf.predict_logits(model, ids_te, tok.pad_token_id, device=device)), w)
     return tp
