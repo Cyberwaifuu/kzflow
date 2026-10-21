@@ -200,11 +200,50 @@ def c7_run_lr(sc) -> None:
     check(acc > 0.6, f"C7 модель учится на словах класса (доля верных argmax {acc:.2f})")
 
 
+def c8_run_neural(sc) -> None:
+    """Внешняя CV нейросетей: валидационная часть обучающего фолда, температура по ней; BiLSTM на токенах."""
+    import torch
+    docs, units = synth_lr(n_per=24, seed=9)
+    folds = sc.sentiment_folds(docs)
+    tok = {w: i + 2 for i, w in enumerate(sorted({w for t in units["text"] for w in t.split()}))}
+    seqs = {u: [tok[w] for w in t.split()] for u, t in zip(units["unit_id"], units["text"])}
+    torch.manual_seed(0)
+    emb = torch.randn(len(tok) + 2, 8, dtype=torch.float16)
+    seen = []
+    base_tp = sc.make_bilstm_tp(emb, seqs, max_epochs=8, patience=3)
+
+    def tp(u_fit, u_val, u_te):
+        seen.append((set(u_fit["doc_id_v3"]), set(u_val["doc_id_v3"]), set(u_te["doc_id_v3"])))
+        return base_tp(u_fit, u_val, u_te)
+    exc = None
+    try:
+        out = sc.run_neural(units, docs, folds, tp)
+    except Exception as e:  # noqa: BLE001
+        exc, out = e, None
+    check(exc is None, f"C8 run_neural с BiLSTM проходит{'' if exc is None else f' ({type(exc).__name__}: {exc})'}")
+    if out is None:
+        return
+    fold_of = dict(zip(docs["doc_id_v3"], folds))
+    ok_parts = all(not (a & b) and not (a & c) and not (b & c) and b and all(fold_of[d] != fold_of[next(iter(c))] for d in a | b)
+                   for a, b, c in seen)
+    check(len(seen) == 5 and ok_parts, "C8 в каждом фолде обучение, валидация и внешний фолд не пересекаются")
+    check(out.p.shape == (len(docs), 3) and np.allclose(out.p.sum(axis=1), 1) and sorted(out.temperatures) == [0, 1, 2, 3, 4],
+          "C8 p у каждого документа, температура в каждом фолде")
+    acc = float((np.asarray(sc.LABELS)[out.p_dec.argmax(axis=1)] == docs["y"].to_numpy()).mean())
+    check(acc > 0.5, f"C8 BiLSTM учится на токенах класса (доля верных argmax q {acc:.2f})")
+    with torch.no_grad():
+        m = sc.BiLSTMSentiment(emb, 0)
+        logits = m(torch.tensor([[2, 3, 4]]), torch.tensor([3]), torch.zeros((1, 0)))
+    check(tuple(logits.shape) == (1, 3), f"C8 BiLSTM даёт 3 логита: {tuple(logits.shape)}")
+
+
 MUTANTS = [("порядок источников при слиянии", "\"recall\": (\"gold\", \"wave2\")", "\"recall\": (\"wave2\", \"gold\")", c1_strata),
            ("умножение вместо деления", "    p = q / w", "    p = q * w", c3_uncorrect),
            ("kz-половина", "    pick = units[units[\"half\"] != \"kz\"]", "    pick = units[units[\"half\"] != \"ru\"]", c5_doc_level),
            ("финальная модель на всех единицах", "        final = fit(make_model(), inputs(u_tr), yi[tr])",
-            "        final = fit(make_model(), inputs(u), yi)", c7_run_lr)]
+            "        final = fit(make_model(), inputs(u), yi)", c7_run_lr),
+           ("валидация внутри обучения", "        u_fit = u_tr[~u_tr[\"doc_id_v3\"].isin(val_ids)]",
+            "        u_fit = u_tr", c8_run_neural)]
 
 
 def n1_mutants() -> None:
@@ -235,7 +274,7 @@ def main(out_dir: Path | None = None) -> None:
     for title, fn in (("C1 страты", lambda: c1_strata(sc)), ("C2 фолды", lambda: c2_folds(sc)),
                       ("C3 снятие весов", lambda: c3_uncorrect(sc)), ("C4 температура", lambda: c4_temperature(sc)),
                       ("C5 документный уровень", lambda: c5_doc_level(sc)), ("C6 таблица правила", lambda: c6_docs_table(sc)),
-                      ("C7 раннер LR", lambda: c7_run_lr(sc)),
+                      ("C7 раннер LR", lambda: c7_run_lr(sc)), ("C8 раннер нейросетей (BiLSTM)", lambda: c8_run_neural(sc)),
                       ("N1 мутанты", n1_mutants)):
         print(f"\n[{title}]")
         fn()

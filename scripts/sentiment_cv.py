@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 import pandas as pd
+import torch
 from scipy.optimize import minimize_scalar
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
@@ -12,6 +13,7 @@ from sklearn.model_selection import StratifiedGroupKFold
 from sklearn.pipeline import FeatureUnion, Pipeline
 from sklearn.preprocessing import StandardScaler
 
+import relevance_bilstm as rb
 import relevance_v0 as rv
 
 LABELS: tuple[int, ...] = (-1, 0, 1)
@@ -186,3 +188,110 @@ def run_lr(units: pd.DataFrame, docs: pd.DataFrame, folds, inputs, make_model, *
     if np.isnan(p_out).any():
         raise ValueError("OOF: не у всех документов есть прогноз")
     return CVOut(p_out, q_out, temps, round(time.time() - t0, 1))
+
+
+# Нейросети (§2-§4): валидационная часть, BiLSTM
+VAL_SPLITS: int = 7
+
+
+def validation_docs(d_tr: pd.DataFrame, seed: int = FOLD_SEED) -> set[str]:
+    """Валидационная часть обучающего фолда: одно из VAL_SPLITS group-aware разбиений по метке (§2)."""
+    splitter = StratifiedGroupKFold(n_splits=VAL_SPLITS, shuffle=True, random_state=seed)
+    _, val = next(splitter.split(np.zeros(len(d_tr)), d_tr["y"].astype(int), d_tr["group"].astype(str)))
+    return set(d_tr["doc_id_v3"].iloc[val].astype(str))
+
+
+def run_neural(units: pd.DataFrame, docs: pd.DataFrame, folds, train_predict, *, seed: int = FOLD_SEED) -> CVOut:
+    """Внешняя CV нейросети. В каждом фолде: валидационная часть обучающих документов; train_predict(u_fit,"""
+    t0 = time.time()
+    docs = docs.reset_index(drop=True)
+    folds = np.asarray(folds)
+    u = units.reset_index(drop=True)
+    uf = u["doc_id_v3"].map(dict(zip(docs["doc_id_v3"], folds))).to_numpy()
+    p_out, q_out, temps = np.full((len(docs), 3), np.nan), np.full((len(docs), 3), np.nan), {}
+    for f in sorted(set(folds.tolist())):
+        d_tr = docs[folds != f].reset_index(drop=True)
+        val_ids = validation_docs(d_tr, seed)
+        u_tr = u[uf != f]
+        u_fit = u_tr[~u_tr["doc_id_v3"].isin(val_ids)]
+        u_val = u_tr[u_tr["doc_id_v3"].isin(val_ids)].reset_index(drop=True)
+        u_te = u[uf == f].reset_index(drop=True)
+        q_val, q_te, w = train_predict(u_fit.reset_index(drop=True), u_val, u_te)
+        d_val = d_tr[d_tr["doc_id_v3"].isin(val_ids)]
+        t = fit_temperature(doc_level(u_val, uncorrect(q_val, w), d_val["doc_id_v3"]), label_index(d_val["y"]))
+        p_te = apply_temperature(uncorrect(q_te, w), t)
+        rows = np.flatnonzero(folds == f)
+        ids = docs.loc[rows, "doc_id_v3"]
+        p_out[rows], q_out[rows] = doc_level(u_te, p_te, ids), doc_level(u_te, q_te, ids)
+        temps[int(f)] = t
+    if np.isnan(p_out).any():
+        raise ValueError("OOF: не у всех документов есть прогноз")
+    return CVOut(p_out, q_out, temps, round(time.time() - t0, 1))
+
+
+def _softmax(z: np.ndarray) -> np.ndarray:
+    z = np.asarray(z, dtype=float)
+    z = z - z.max(axis=1, keepdims=True)
+    e = np.exp(z)
+    return e / e.sum(axis=1, keepdims=True)
+
+
+class BiLSTMSentiment(rb.BiLSTMRelevance):
+    """BiLSTM как M2 релевантности (§3), голова - 3 логита, без признаков ключевых слов."""
+
+    def __init__(self, embeddings, n_extra: int = 0, hidden: int = rb.HIDDEN, dropout: float = rb.DROPOUT):
+        super().__init__(embeddings, n_extra, hidden, dropout)
+        self.head = torch.nn.Linear(4 * hidden + n_extra, len(LABELS))
+
+
+def bilstm_logits(model: BiLSTMSentiment, seqs: list[list[int]]) -> np.ndarray:
+    model.eval()
+    out = []
+    with torch.no_grad():
+        for ids, lengths, ex, _ in rb.batches(seqs, np.zeros((len(seqs), 0)), None, 128, None):
+            out.append(model(ids, lengths, ex).numpy())
+    return np.concatenate(out) if out else np.zeros((0, len(LABELS)))
+
+
+def fit_bilstm(embeddings, seqs, yi, val_seqs, val_yi, w, *, max_epochs: int = rb.MAX_EPOCHS, patience: int = rb.PATIENCE,
+               seed: int = FOLD_SEED, hidden: int = rb.HIDDEN, batch_size: int = rb.BATCH_SIZE):
+    """Adam 1e-3, CE с весами классов, ранняя остановка по валидационной потере (§3); лучшая эпоха."""
+    torch.manual_seed(seed)
+    rng = np.random.default_rng(seed)
+    model = BiLSTMSentiment(embeddings, 0, hidden)
+    loss_fn = torch.nn.CrossEntropyLoss(weight=torch.tensor(w, dtype=torch.float32))
+    opt = torch.optim.Adam([p for p in model.parameters() if p.requires_grad], lr=rb.LR)
+    best, best_loss, bad, history = None, float("inf"), 0, []
+    for epoch in range(max_epochs):
+        model.train()
+        for ids, lengths, ex, yb in rb.batches(seqs, np.zeros((len(seqs), 0)), np.asarray(yi), batch_size, rng):
+            opt.zero_grad()
+            loss_fn(model(ids, lengths, ex), yb.long()).backward()
+            opt.step()
+        val_loss = float(loss_fn(torch.tensor(bilstm_logits(model, val_seqs)), torch.tensor(np.asarray(val_yi), dtype=torch.long)))
+        history.append({"epoch": epoch, "val_loss": round(val_loss, 4)})
+        if val_loss < best_loss - 1e-4:
+            best_loss, bad, best = val_loss, 0, rb.trainable_state(model)
+        else:
+            bad += 1
+            if bad >= patience:
+                break
+    final = BiLSTMSentiment(embeddings, 0, hidden)
+    missing, unexpected = final.load_state_dict(best, strict=False)
+    if set(missing) != {"emb.weight"} or unexpected:
+        raise ValueError(f"состояние BiLSTM: нет {missing}, лишние {unexpected}")
+    return final, history
+
+
+def make_bilstm_tp(embeddings, seqs_of: dict, *, max_epochs: int = rb.MAX_EPOCHS, patience: int = rb.PATIENCE,
+                   seed: int = FOLD_SEED, hidden: int = rb.HIDDEN):
+    """train_predict для run_neural: BiLSTM на последовательностях токенов единиц (seqs_of[unit_id])."""
+    def tp(u_fit, u_val, u_te):
+        y_fit, y_val = label_index(u_fit["y"]), label_index(u_val["y"])
+        w = class_weights(y_fit)
+        model, _ = fit_bilstm(embeddings, [seqs_of[i] for i in u_fit["unit_id"]], y_fit,
+                              [seqs_of[i] for i in u_val["unit_id"]], y_val, w,
+                              max_epochs=max_epochs, patience=patience, seed=seed, hidden=hidden)
+        return (_softmax(bilstm_logits(model, [seqs_of[i] for i in u_val["unit_id"]])),
+                _softmax(bilstm_logits(model, [seqs_of[i] for i in u_te["unit_id"]])), w)
+    return tp
