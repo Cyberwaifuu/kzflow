@@ -1822,3 +1822,85 @@ Recorded before any W metric and before any Mac result exists.
   - `sentiment_series` accepts the key.
 - **verify** runs with `--no-share-check`. v1 has no reference fixed before the run, because the diagnostics step is v0 and needs a `kw=none` configuration that M2 does not have. The retention tables stay descriptive.
 - **Status:** prepared. The run starts after the author's go.
+
+## Decisions of 2026-10-22: relevance share check, sensitivity, article notes, sentiment design additions, e5 store, agreement check
+
+Recorded before the runs they concern.
+
+**B. Final relevance run.**
+- Decisions 1 (final M2 = one CV fold on all units) and 2 (`REVIEWED_CHANGES` pinned by blob) of the record «Final relevance model v1 and the scoring of v5: prepared» are accepted.
+- `verify --no-share-check` runs right after `finalize`, for the structural checks only.
+- **Share check, reference fixed now from W labels only** (no model output). It is the design-weighted on-topic share per layer with a 95 % CI:
+  - method: the W-check bootstrap (`rcv.bootstrap_stats`, near-duplicate groups within the source, percentile), B = 1000, seed 42;
+  - code `scripts/relevance_share_check.py` (`449968c`); file `logs/relevance_v1/share_reference.json`, SHA-256 `7eb50df371b7ffac43a6c48397770030d8c72fb18a3b0f5bc174f71ab082088a`. The points equal `observed` in `w_check.json`.
+
+  | layer | W documents (on-topic) | Σw | reference share [95 % CI] | frame documents |
+  |---|---:|---:|---|---:|
+  | government | 302 (102) | 26,850.0 | 0.2696 [0.2188, 0.3279] | 26,850 |
+  | blogger | 347 (117) | 44,164.0 | 0.3514 [0.2891, 0.4128] | 44,164 |
+  | mass | 833 (236) | 211,391.6 | 0.1869 [0.1592, 0.2182] | 211,400 |
+  | all (description) | 1,482 (455) | 282,405.6 | 0.2205 [0.1956, 0.2449] | 282,414 |
+
+- **The frame** is W's sampling frame (`build_wave2_sample.build_design`):
+  - the v5 documents (the v5 window: 274 local days, 2025-12-01 ... 2026-08-31);
+  - minus the 620 v0 training documents (gold and the rejection sample: `in_training` of the v0 scored file, SHA-256 `dc44eb06...`);
+  - minus the 59 near-copies of them listed in `logs/wave2/design.json` (SHA-256 `0f26b6b8...`);
+  - 282,414 documents; SHA-256 of the sorted doc_id list `2e16062c...`.
+- **Units.** One document = one unit. A parallel post is one document; its p is the document score from the ru half (variant `par=ru`), and its W label is the document's label.
+- **The check** computes the plain mean of `p_on_topic` v1 over the frame documents of each layer, every frame document once, including the W documents.
+- **Pass criterion:** in each of the three layers the mean p lies inside the reference 95 % CI, bounds included. The total is reported, not judged.
+- **Consequence of a failure:** stop and report. No series is built until the author decides.
+- The check runs after this record is committed and after `finalize`: `venv\Scripts\python scripts\relevance_share_check.py check`.
+
+**D. Sensitivity of rule (e)** (accepted design):
+- `tfidf_lr` trained on option-(a) labels and on rule-(e) labels in the government layer (official ±1 replaces the raw label; 0 or «нет» keeps it);
+- compared on the S_gov, S_blog and S_mass daily series (correlation, mean and max |Δ|) and on the chain test (iii) (statistic, p-value, decision at the registered level);
+- it runs on the sentiment machine, after the main sentiment selection, and needs relevance v1;
+- **it is a sensitivity report and does not change option (a).**
+
+**E. Article notes on the W check** (`logs/relevance_v1/w_check.json`, `72be40f`):
+- Overall recall 0.862 [0.818, 0.901] is below the 0.90 target. Flag (i) is not raised only because the CI upper bound (0.9014) is not below 0.90; it is not reported as «target met».
+- **Mass-layer recall 0.805 [0.738, 0.869] is below the 0.90 target.** This is a description, not a flag.
+  - Recall refers to the thresholded decision, which matters for the hard-threshold robustness variant.
+  - The main series uses p. In the mass layer its calibration is CITL -0.006 [-0.028, 0.015].
+- B = 1000 and seed 42 were defaults in the code committed at `a23c536`, before the run. The method was recorded before any run on the new labels.
+- The per-layer effective sizes (Kish, design weights only) were computed after the run:
+  - government 183 (on-topic 85);
+  - blogger 229 (83);
+  - mass 469 (142);
+  - all 741 (267), as recorded before.
+- **Calibration slope, a post-hoc description computed after the run** (no decision depends on it):
+  - definition: b in logit P(on-topic) = a + b*logit(p) on the same out-of-fold W predictions, design-weighted logistic regression;
+  - same bootstrap, B = 1000, seed 42;
+  - code `b30d1e0`; file `logs/relevance_v1/w_check_slope.json`, SHA-256 `e3d31036...`.
+
+  | | slope [95 % CI] |
+  |---|---|
+  | all | 1.069 [0.957, 1.197] |
+  | government | 1.093 [0.847, 1.578] |
+  | blogger | 1.042 [0.874, 1.266] |
+  | mass | 1.124 [0.967, 1.320] |
+
+**F. Sentiment runner: design additions** (`docs/SENTIMENT_MODEL_DESIGN_2026-10-11.md` §2-§4), recorded before any sentiment run:
+1. The class weights (n / (k * n_c)) are counted on the units of the fitting part (the training fold minus the validation split; a parallel post counts twice). The same weights undo the weighting (§4, step 1).
+2. Both transformers train on the fitting part only (~ 6/7 of the training fold), so the temperature is fitted on documents the model has not seen.
+3. **(Changed by the author.)** The validation split is stratified by the label and grouped exactly like the outer folds: whole near-duplicate groups, and both halves of a parallel post in one group (the split is made on documents). No group is in both the fitting part and the validation part. It reuses the relevance function `relevance_bilstm.validation_split` (the first of 7 `StratifiedGroupKFold` splits, seed 42). Code `19f4133`; test C10 of `tests/test_sentiment_cv.py` with the mutant «группа разрезана».
+4. The validation loss for early stopping is the same class-weighted cross-entropy.
+5. Data order: fine-tuning epoch e shuffles with seed 42 + e; the BiLSTM uses one generator seeded 42 across its epochs.
+6. Warm-up steps: floor(0.1 x total optimizer steps).
+7. BiLSTM input length: 256 tokens, as relevance M2.
+8. The temperature is fitted on documents (the ru half of a parallel post), T ∈ [0.05, 20].
+- **Relevance M2 as run** (read-only, for the article): its inner validation split was grouped. `relevance_bilstm.validation_split` at `488a7ce` uses `StratifiedGroupKFold` with the `group` column (near-duplicate groups across the three files; both halves of a parallel post share the document's group). Test B5 of `tests/test_relevance_bilstm.py` (present since `942a741`) checks this, with the negative control «сплит без групп ловится». Relevance is not changed: its procedure as run was checked on W.
+
+**G. The e5 store for the sentiment pipeline.** It is built on the sentiment machine, with the machine recorded.
+- If that machine is Windows: option (b), a provenance record of the existing store (`d04af737...`, built at `04a2e0c` on Windows) plus a small store of the 43 kz halves of the labelled parallel posts.
+- If it is the Mac: option (a), the full store rebuilt on the Mac, including the 43 kz halves.
+- Decided together with the machine choice, after the Mac benchmark.
+
+**H. New agreement check under v1.3.**
+- The design is approved with p from relevance v1: fresh v5 documents, layer x p-band strata 70 / 20 / 5 / 5 %, weights 1/π; the coder-2 package from codebook v1.3 with a v1.3 calibration PDF; the export carries the page-file SHA-256.
+- The size (300 or 200) waits for the second annotator's availability. **Nothing is sealed until the author confirms the size.**
+- Labels from this check are used only for agreement statistics, never for training or model selection.
+
+**I.** The sentiment dry run runs after the relevance run ends.
+
