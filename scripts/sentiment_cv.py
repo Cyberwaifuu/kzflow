@@ -222,13 +222,13 @@ def run_lr(units: pd.DataFrame, docs: pd.DataFrame, folds, inputs, make_model, *
 
 
 # Нейросети (§2-§4): валидационная часть, BiLSTM
-VAL_SPLITS: int = 7
-
-
 def validation_docs(d_tr: pd.DataFrame, seed: int = FOLD_SEED) -> set[str]:
-    """Валидационная часть обучающего фолда: одно из VAL_SPLITS group-aware разбиений по метке (§2)."""
-    splitter = StratifiedGroupKFold(n_splits=VAL_SPLITS, shuffle=True, random_state=seed)
-    _, val = next(splitter.split(np.zeros(len(d_tr)), d_tr["y"].astype(int), d_tr["group"].astype(str)))
+    """
+    Валидационная часть обучающего фолда (§2; решение 2026-10-22): rb.validation_split - первое из 7
+    разбиений StratifiedGroupKFold, страты по метке, группы - те же, что у внешних фолдов (parallel - один документ).
+    """
+    d_tr = d_tr.reset_index(drop=True)
+    _, val = rb.validation_split(d_tr.assign(on_topic=d_tr["y"].astype(int)), seed)  # on_topic := метка тональности
     return set(d_tr["doc_id_v3"].iloc[val].astype(str))
 
 

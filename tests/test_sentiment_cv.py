@@ -307,6 +307,27 @@ def c9_run_ft(sc) -> None:
           "C9 p у каждого документа, температура в каждом фолде")
 
 
+def c10_validation_groups(sc) -> None:
+    """Валидационная часть сгруппирована как внешние фолды и берётся функцией M2 релевантности (решение 2026-10-22)."""
+    import relevance_bilstm as rb
+    docs, units = synth_lr(n_per=30, seed=13)
+    group = {d: f"g{i // 3}" for i, d in enumerate(docs["doc_id_v3"])}
+    docs["group"], units["group"] = docs["doc_id_v3"].map(group), units["doc_id_v3"].map(group)
+    val = sc.validation_docs(docs)
+    side = docs.assign(val=docs["doc_id_v3"].isin(val))
+    split = int((side.groupby("group")["val"].nunique() > 1).sum())
+    check(split == 0 and 0 < side["val"].sum() < len(docs), f"C10 группы почти-дубликатов целиком по одну сторону (разрезано {split})")
+    want = set(docs["doc_id_v3"].iloc[rb.validation_split(docs.assign(on_topic=docs["y"]), sc.FOLD_SEED)[1]])
+    check(val == want, "C10 validation_docs = rb.validation_split (функция M2 релевантности, страты по метке)")
+    seen = []
+
+    def tp(u_fit, u_val, u_te):
+        seen.append(set(u_fit["group"]) & set(u_val["group"]))
+        return np.full((len(u_val), 3), 1 / 3), np.full((len(u_te), 3), 1 / 3), np.ones(3)
+    sc.run_neural(units, docs, sc.sentiment_folds(docs), tp)
+    check(len(seen) == 5 and not any(seen), "C10 в каждом фолде ни одна группа (почти-дубликаты, половины parallel) не в обеих частях")
+
+
 MUTANTS = [("порядок источников при слиянии", "\"recall\": (\"gold\", \"wave2\")", "\"recall\": (\"wave2\", \"gold\")", c1_strata),
            ("умножение вместо деления", "    p = q / w", "    p = q * w", c3_uncorrect),
            ("kz-половина", "    pick = units[units[\"half\"] != \"kz\"]", "    pick = units[units[\"half\"] != \"ru\"]", c5_doc_level),
@@ -314,6 +335,8 @@ MUTANTS = [("порядок источников при слиянии", "\"reca
             "        final = fit(make_model(), inputs(u), yi)", c7_run_lr),
            ("валидация внутри обучения", "        u_fit = u_tr[~u_tr[\"doc_id_v3\"].isin(val_ids)]",
             "        u_fit = u_tr", c8_run_neural),
+           ("группа разрезана", "d_tr.assign(on_topic=d_tr[\"y\"].astype(int))",
+            "d_tr.assign(on_topic=d_tr[\"y\"].astype(int), group=d_tr[\"doc_id_v3\"])", c10_validation_groups),
            ("разогрев 0 %", "FT_WARMUP: float = 0.1", "FT_WARMUP: float = 0.0", c9_run_ft),
            ("эпоха без устройства", "weights=w, scheduler=sched, seed=seed + e, device=device)",
             "weights=w, scheduler=sched, seed=seed + e)", c9_run_ft)]
@@ -349,6 +372,7 @@ def main(out_dir: Path | None = None) -> None:
                       ("C5 документный уровень", lambda: c5_doc_level(sc)), ("C6 таблица правила", lambda: c6_docs_table(sc)),
                       ("C7 раннер LR", lambda: c7_run_lr(sc)), ("C8 раннер нейросетей (BiLSTM)", lambda: c8_run_neural(sc)),
                       ("C9 дообучение трансформера", lambda: c9_run_ft(sc)),
+                      ("C10 валидационная часть сгруппирована", lambda: c10_validation_groups(sc)),
                       ("N1 мутанты", n1_mutants)):
         print(f"\n[{title}]")
         fn()
