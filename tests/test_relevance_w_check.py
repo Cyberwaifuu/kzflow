@@ -179,7 +179,38 @@ def w8_run(wc, base: Path) -> None:
               f"W8 в выходе — выбранная конфигурация, {n_w} документов W, записанное последствие флага")
 
 
+def slope_docs(seed: int, b: float, n: int = 3000) -> pd.DataFrame:
+    """y ~ Bernoulli(sigmoid(b*logit(p))) - истинный наклон калибровки b; веса 1-3."""
+    rng = np.random.default_rng(seed)
+    p = rng.uniform(0.05, 0.95, n)
+    z = b * np.log(p / (1 - p))
+    y = rng.random(n) < 1 / (1 + np.exp(-z))
+    lay = np.array(["government", "blogger", "mass"])[np.arange(n) % 3]
+    return pd.DataFrame({"doc_id_v3": [f"s{i}" for i in range(n)], "actor_type": lay, "on_topic": y, "pred": p >= 0.5,
+                         "score_cal": p, "weight": rng.integers(1, 4, n).astype(float)}).assign(
+        label_source="wave2", group=lambda d: d["doc_id_v3"])
+
+
+def w9_slope(wc) -> None:
+    good, flat = slope_docs(7, 1.0), slope_docs(8, 0.5)
+    s1 = wc.calibration_slope(good["on_topic"], good["score_cal"], good["weight"])
+    s2 = wc.calibration_slope(flat["on_topic"], flat["score_cal"], flat["weight"])
+    check(abs(s1 - 1.0) < 0.15 and abs(s2 - 0.5) < 0.12, f"W9 наклон: калиброванный ≈ 1 ({s1:.3f}), сжатый ≈ 0.5 ({s2:.3f})")
+    d = flat.iloc[:400]
+    rep = d.loc[d.index.repeat(d["weight"].astype(int))]
+    sw = wc.calibration_slope(d["on_topic"], d["score_cal"], d["weight"])
+    sr = wc.calibration_slope(rep["on_topic"], rep["score_cal"], np.ones(len(rep)))
+    check(abs(sw - sr) < 1e-3, f"W9 веса дизайна = повтор строк ({sw:.5f} vs {sr:.5f})")
+    out = wc.post_hoc_slopes(good, B=100, seed=42)
+    o = out["overall"]
+    check(sorted(out["by_layer"]) == ["blogger", "government", "mass"] and o["slope_ci"][0] <= o["slope"] <= o["slope_ci"][1]
+          and wc.post_hoc_slopes(good, B=100, seed=42) == out, "W9 по слоям и всего; оценка внутри CI; тот же seed — то же")
+    one = good.assign(on_topic=True)
+    check(np.isnan(wc.calibration_slope(one["on_topic"], one["score_cal"], one["weight"])), "W9 один класс → nan")
+
+
 MUTANTS = [("веса отброшены", "    m = rcv.binary_metrics(y, pred, w)", "    m = rcv.binary_metrics(y, pred)", w1_w3_literals),
+           ("наклон без весов", "    lr.fit(x, y, sample_weight=np.asarray(w, dtype=float))", "    lr.fit(x, y)", w9_slope),
            ("флаг (i) по нижней границе", "ci_r[1] < RECALL_TARGET", "ci_r[0] < RECALL_TARGET", w4_w5_ci_flags),
            ("флаг (ii) только если все слои", "    calibration_flag = bool(material)",
             "    calibration_flag = len(material) == len(by_layer)", w4_w5_ci_flags),
@@ -214,6 +245,7 @@ def main(out_dir: Path | None = None) -> None:
     wc = load("relevance_w_check_t")
     for title, fn in (("W1–W3 литералы", lambda: w1_w3_literals(wc)), ("W4–W5 CI и флаги", lambda: w4_w5_ci_flags(wc)),
                       ("W6 только W", lambda: w6_only_w(wc)), ("W7 CLI", lambda: w7_cli(wc)), ("W8 run на каталоге сводок", lambda: w8_run(wc, base)),
+                      ("W9 наклон калибровки (post-hoc)", lambda: w9_slope(wc)),
                       ("N1 мутанты", n1_mutants)):
         print(f"\n[{title}]")
         fn()

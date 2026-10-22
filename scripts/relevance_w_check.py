@@ -19,6 +19,9 @@ FLAG_CONSEQUENCE: str | None = ("WAVE2_DECISIONS «Owner decisions before the W 
 RECALL_TARGET: float = rcv.RECALL_TARGET
 LAYERS: tuple[str, ...] = rdg.LAYERS
 OUT_PATH: Path = rv.TRAINING_DIR / "w_check.json"
+SLOPE_PATH: Path = rv.TRAINING_DIR / "w_check_slope.json"
+POST_HOC_NOTE: str = ("computed after the W check run (owner, 2026-10-22, item E): description only, "
+                      "no decision depends on it")
 
 
 def w_docs(units: pd.DataFrame, res: rcv.CVResult, variant: str, weights: pd.Series) -> pd.DataFrame:
@@ -65,8 +68,30 @@ def w_metrics(docs: pd.DataFrame, *, B: int = rcv.BOOTSTRAP_B, seed: int = rcv.S
                       "calibration_flag": calibration_flag}}
 
 
-def run(out_path: Path = OUT_PATH, *, summary_dir: Path = rv.TRAINING_DIR, units: pd.DataFrame | None = None) -> dict:
-    """Выбранная конфигурация из selection.json, её OOF и веса W; пишет out_path."""
+def calibration_slope(y, p, w) -> float:
+    """Наклон калибровки: b в logit P(y) = a + b*logit(p), логистическая регрессия с весами дизайна; один класс - nan."""
+    from sklearn.linear_model import LogisticRegression
+
+    y = np.asarray(y, dtype=bool)
+    if y.all() or not y.any():
+        return float("nan")
+    x = rcv._logit(p).reshape(-1, 1)
+    lr = LogisticRegression(C=1e4, solver="lbfgs", max_iter=1000)  # как rcv.platt_fit
+    lr.fit(x, y, sample_weight=np.asarray(w, dtype=float))
+    return float(lr.coef_[0, 0])
+
+
+def post_hoc_slopes(docs: pd.DataFrame, *, B: int = rcv.BOOTSTRAP_B, seed: int = rcv.SEED) -> dict:
+    """Наклон калибровки всего и по слоям с 95 % CI тем же бутстрэпом, что у метрик W (описание после прогона)."""
+    def block(d: pd.DataFrame) -> dict:
+        y, p, w = d["on_topic"].to_numpy(dtype=bool), d["score_cal"].to_numpy(dtype=float), d["weight"].to_numpy(dtype=float)
+        boot = rcv.bootstrap_stats(d.reset_index(), lambda idx: [calibration_slope(y[idx], p[idx], w[idx])], B=B, seed=seed)
+        return {"n": int(len(d)), "n_on": int(y.sum()), "slope": calibration_slope(y, p, w), "slope_ci": rcv.ci(boot[:, 0])}
+    return {"overall": block(docs), "by_layer": {lay: block(docs[docs["actor_type"] == lay]) for lay in LAYERS
+                                                 if (docs["actor_type"] == lay).any()}}
+
+
+def load_w_docs(summary_dir: Path, units: pd.DataFrame | None) -> tuple[dict, dict, pd.DataFrame]:
     summary_dir = Path(summary_dir)
     sel = json.loads((summary_dir / "selection.json").read_text(encoding="utf-8"))
     base, _, variant = sel["selected"].rpartition("|par=")
@@ -74,7 +99,12 @@ def run(out_path: Path = OUT_PATH, *, summary_dir: Path = rv.TRAINING_DIR, units
     units = rcv.training_units() if units is None else units
     if oof["unit_ids"] != units["unit_id"].astype(str).tolist():
         raise ValueError("OOF: другие единицы или порядок")
-    docs = w_docs(units, oof["configs"][base]["result"], variant, rcv.frame_w(units))
+    return sel, oof, w_docs(units, oof["configs"][base]["result"], variant, rcv.frame_w(units))
+
+
+def run(out_path: Path = OUT_PATH, *, summary_dir: Path = rv.TRAINING_DIR, units: pd.DataFrame | None = None) -> dict:
+    """Выбранная конфигурация из selection.json, её OOF и веса W; пишет out_path."""
+    sel, oof, docs = load_w_docs(summary_dir, units)
     out = {"run_identity": rv.run_identity(), "selection_identity": sel.get("run_identity"),
            "oof_identity": oof.get("run_identity"), "selected": sel["selected"], "flag_consequence": FLAG_CONSEQUENCE,
            **w_metrics(docs)}
@@ -82,13 +112,29 @@ def run(out_path: Path = OUT_PATH, *, summary_dir: Path = rv.TRAINING_DIR, units
     return out
 
 
+def run_slope(out_path: Path = SLOPE_PATH, *, summary_dir: Path = rv.TRAINING_DIR, units: pd.DataFrame | None = None) -> dict:
+    """Наклон калибровки на тех же OOF-прогнозах W; пишет out_path, флагов и выбора не касается."""
+    sel, oof, docs = load_w_docs(summary_dir, units)
+    out = {"run_identity": rv.run_identity(), "selection_identity": sel.get("run_identity"),
+           "oof_identity": oof.get("run_identity"), "selected": sel["selected"], "post_hoc": POST_HOC_NOTE,
+           "definition": "b in logit P(on_topic) = a + b·logit(p_cal), design-weighted logistic regression (C = 1e4)",
+           "B": rcv.BOOTSTRAP_B, "seed": rcv.SEED, **post_hoc_slopes(docs)}
+    rv.write_summary(out, Path(out_path))
+    return out
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Проверка W выбранной конфигурации релевантности")
-    parser.add_argument("--out", type=Path, default=OUT_PATH)
+    parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument("--post-hoc-slope", action="store_true",
+                        help="наклон калибровки по слоям на тех же OOF (описание после прогона) → w_check_slope.json")
     args = parser.parse_args(argv)
     if FLAG_CONSEQUENCE is None:
         raise SystemExit("FLAG_CONSEQUENCE не записан: последствие поднятого флага решается до расчёта метрик W")
-    run(args.out)
+    if args.post_hoc_slope:
+        run_slope(args.out or SLOPE_PATH)
+    else:
+        run(args.out or OUT_PATH)
     return 0
 
 
