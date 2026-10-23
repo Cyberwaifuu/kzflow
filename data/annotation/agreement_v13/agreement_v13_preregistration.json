@@ -1,0 +1,146 @@
+{
+  "rules": {
+    "record": "docs/WAVE2_DECISIONS_2026-10-05.md, «Agreement check under v1.3: pre-registration»",
+    "n": 300,
+    "allocation": {
+      "government|P3": 70,
+      "government|P2": 20,
+      "government|P1": 5,
+      "government|P0": 5,
+      "blogger|P3": 70,
+      "blogger|P2": 20,
+      "blogger|P1": 5,
+      "blogger|P0": 5,
+      "mass|P3": 70,
+      "mass|P2": 20,
+      "mass|P1": 5,
+      "mass|P0": 5
+    },
+    "bands": "P0 < 0.05 <= P1 < threshold_p_on_topic(v1) <= P2 < 0.5 <= P3 (float32)",
+    "deadline": "2026-10-29T00:00:00+05:00",
+    "deadline_rule": "an item counts for an annotator if it is saved and its last save is before the deadline (2026-10-28 23:59 Astana time inclusive)",
+    "min_prefix": 200,
+    "fallback": "if not all 300 are labelled by both annotators by the deadline, kappa is computed on the longest common prefix of the package order, provided it has at least 200 documents; otherwise no kappa is computed under this pre-registration",
+    "no_additions": "no documents are added after any kappa is computed",
+    "use": "labels of this check are used only for agreement statistics, never for training or model selection (training_labels refuses the files and the doc_ids)",
+    "codebook_commit": "50e9b59",
+    "seeds": {
+      "draw": 20261023,
+      "package_order": 20261024,
+      "bootstrap": 20261025,
+      "weighted_bootstrap": 20261027,
+      "calibration_order": 20261026
+    },
+    "primary": "unweighted Cohen's kappa on the labelled documents of the population: relevance on all, sentiment on documents both annotators labelled economic (the 2026-10-19 plan); 95 % percentile bootstrap, documents resampled, subsets recomputed, undefined resamples counted and excluded, B = 2000",
+    "also_reported": "relevance Gwet AC1, sentiment linear-weighted kappa, four-class kappa {-1, 0, +1, off_topic}, percent agreement, prevalence per annotator, layer mix",
+    "secondary": "design-weighted (1/pi) kappa as a description: relevance, sentiment (both economic), four-class; bootstrap within strata (layer x band), B = 2000, seed 20261027",
+    "wave2_comparison": "descriptive only: the samples differ in on-topic share, and v1.3 was written after reviewing the disagreements with this same second annotator; the on-topic share of both samples and Gwet AC1 are reported alongside kappa",
+    "failed_check": "a common prefix shorter than 200: no kappa under this pre-registration; reported as a failed check",
+    "decision": "point estimates of the primary statistics: kappa >= 0.6 accepted; < 0.6 review the disagreements and revise the codebook as a new recorded version"
+  },
+  "sample": {
+    "commitment_sha256": "bf578eed0ec987320a00fdd6a57d9dd3dab89bae483f5bbc6d5a77f3416ccad7",
+    "scheme": "sha256(utf-8(nonce_hex + '\\n' + '\\n'.join(lines))); lines = '<item_id>\\t<doc_id>' in order",
+    "n": 300,
+    "doc_ids_file": "agreement_v13_doc_ids.txt",
+    "doc_ids_sha256": "ee13fce3f1d56202c41455749abda15d883365b0501f402ebc92378895051d1a",
+    "sealed_key": "sealed/agreement_v13_key.parquet",
+    "sealed_key_sha256": "fce9a677365ab48fe2f94a160372764617c4ebae193d0960bb91891cae0ad9b9",
+    "strata": [
+      {
+        "stratum": "blogger|P0",
+        "N_h": 7925,
+        "n_h": 5,
+        "pi": 0.0006309148264984228
+      },
+      {
+        "stratum": "blogger|P1",
+        "N_h": 10228,
+        "n_h": 5,
+        "pi": 0.0004888541259288229
+      },
+      {
+        "stratum": "blogger|P2",
+        "N_h": 8607,
+        "n_h": 20,
+        "pi": 0.0023236900197513653
+      },
+      {
+        "stratum": "blogger|P3",
+        "N_h": 16592,
+        "n_h": 70,
+        "pi": 0.004218900675024108
+      },
+      {
+        "stratum": "government|P0",
+        "N_h": 8619,
+        "n_h": 5,
+        "pi": 0.000580113702285648
+      },
+      {
+        "stratum": "government|P1",
+        "N_h": 7486,
+        "n_h": 5,
+        "pi": 0.0006679134384183809
+      },
+      {
+        "stratum": "government|P2",
+        "N_h": 3772,
+        "n_h": 20,
+        "pi": 0.005302226935312832
+      },
+      {
+        "stratum": "government|P3",
+        "N_h": 6432,
+        "n_h": 70,
+        "pi": 0.010883084577114429
+      },
+      {
+        "stratum": "mass|P0",
+        "N_h": 82563,
+        "n_h": 5,
+        "pi": 6.055981492920558e-05
+      },
+      {
+        "stratum": "mass|P1",
+        "N_h": 82767,
+        "n_h": 5,
+        "pi": 6.04105500984692e-05
+      },
+      {
+        "stratum": "mass|P2",
+        "N_h": 22154,
+        "n_h": 20,
+        "pi": 0.0009027715085311907
+      },
+      {
+        "stratum": "mass|P3",
+        "N_h": 21512,
+        "n_h": 70,
+        "pi": 0.0032539977686872443
+      }
+    ],
+    "counts": {
+      "rows": 283093,
+      "no_text": 0,
+      "labelled": 2102,
+      "calibration": 10,
+      "near_duplicate_pairs": 4758,
+      "near_duplicates": 2259,
+      "story_overlap": 65,
+      "frame": 278657
+    },
+    "scored": {
+      "path": "data/filtered/all_documents_v5_scored_v1.parquet",
+      "commit": "fd191b947d966ee4f603c1e383fe8a49dadc25d9",
+      "model_sha256": "2415477ba0a94dde4f024631f0918a4db1736dc1643b298f29ac2315c881b668",
+      "threshold_p_on_topic": 0.1861023650264916,
+      "file_sha256": "447a71c099404854f4087c3dc821b23d969d160aaaafea8e43a0212c72bf30fb"
+    },
+    "fixed_by": {
+      "draw_commit": "2213e194e6f091b0dedc07f30879fb8293ffa9c5",
+      "draw_seed": 20261023,
+      "order_seed": 20261024
+    }
+  }
+}

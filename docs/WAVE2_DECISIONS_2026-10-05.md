@@ -2142,3 +2142,34 @@ Recorded before the draw. They replace the «proposed» and «open» items above
 - Three layers, 300 in total.
 - Scored file `data/filtered/all_documents_v5_scored_v1.parquet`: SHA-256 `447a71c099404854f4087c3dc821b23d969d160aaaafea8e43a0212c72bf30fb`; model `2415477b...`.
 - The record file is `agreement_v13_bands.json`. `draw` refuses if the scored file or its threshold differs.
+
+### The draw and its seal (2026-10-23)
+
+- **Merge.** Both branches were merged into master by fast-forward to `2213e19`: `wt/sentiment-2026-10-22` and `wt/agreement-2026-10-23`.
+- **Tests before the draw:** the merged and directly dependent test files (24), with `SP_FULL_RUN=1`. Both modes: PASS 1,008, FAIL 0, NOT RUN 0.
+- **The draw:** `agreement_v13.py draw` at `2213e19`, clean code. The bands record matched the scored file.
+- **Frame:** 278,657 of 283,093 documents. Excluded:
+  - labelled: 2,102 (`in_training` of v1 = the training labels: 2,102; neither has a document the other lacks);
+  - calibration: 10;
+  - near-duplicates: 2,259 (4,758 pairs);
+  - calibration stories: 65;
+  - without text: 0.
+- **Strata** (N_h / n_h):
+
+  | stratum | N_h | n_h |
+  |---|---:|---:|
+  | government P3 / P2 / P1 / P0 | 6,432 / 3,772 / 7,486 / 8,619 | 70 / 20 / 5 / 5 |
+  | blogger P3 / P2 / P1 / P0 | 16,592 / 8,607 / 10,228 / 7,925 | 70 / 20 / 5 / 5 |
+  | mass P3 / P2 / P1 / P0 | 21,512 / 22,154 / 82,767 / 82,563 | 70 / 20 / 5 / 5 |
+
+- **Sample:** 300; government 100 (kz 45, parallel 21, ru 34), blogger 100 (kz 13, ru 87), mass 100 (kz 9, mixed 2, ru 89). Every draw check passed.
+- **Sealed:**
+
+  | what | SHA-256 |
+  |---|---|
+  | commitment of the key with its nonce (`<item>\t<doc_id>` in order) | `bf578eed0ec987320a00fdd6a57d9dd3dab89bae483f5bbc6d5a77f3416ccad7` |
+  | `agreement_v13_doc_ids.txt` (canonical text) | `ee13fce3f1d56202c41455749abda15d883365b0501f402ebc92378895051d1a` |
+  | `sealed/agreement_v13_key.parquet` (not in git) | `fce9a677365ab48fe2f94a160372764617c4ebae193d0960bb91891cae0ad9b9` |
+
+- `training_labels` now reads the 300 doc_ids. The training labels still load: 2,102 rows, none in the agreement sample.
+- The sample is sealed by the commit that adds `agreement_v13_preregistration.json` and `agreement_v13_doc_ids.txt`, before any labelling.
