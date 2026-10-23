@@ -149,5 +149,21 @@
     "rows": 300,
     "date_mode": "full",
     "comments": 100
+  },
+  "package": {
+    "page": "AG_labelling_tool.html",
+    "page_sha256": "9765f4ca50c4a3d9e5ccb2ed0f56300fab41d922f967e3096e2d257b92fe81e5",
+    "page_file_sha256": "05aa1e20c48a6ea36504c2f024a91d6189d3ccf9b9182564e77ed70dc8a4a3c3",
+    "items_sha256": "b211fb6c88bbd6e7c6fac78d73ebaa1f34ae5f79509dcca4b4a996e2f2f636f0",
+    "tool_version": "agreement-tool 1.0",
+    "package_id": "agreement-v13-AG",
+    "n_items": 300,
+    "pdfs": {
+      "annotation_guidelines_v1.3.pdf": "bf1387684c10183701954fe3ad523099bd38ba193a25d6cc7641cf06fa88b6c9",
+      "clarifications_v1.3.pdf": "acd6a270c49b31d1a3d5c301daa7ba5e6eb3b16dfc0c6228e887b59358ac5990",
+      "instructions_v1.3.pdf": "3724053199923c4c3758a678a76d32e61c83fbed96862925f5085000b9bb75ad",
+      "calibration_v1.3.pdf": "6bced823aea8dae2de3a2a1c048945778649f5699e83fe2a19eb3d47ff1bca10"
+    },
+    "built_at_commit": "fbb23fc8f3adc96c338425e6521d37bfcdc9a6fc"
   }
 }

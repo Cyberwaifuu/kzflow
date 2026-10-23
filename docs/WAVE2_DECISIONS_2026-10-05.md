@@ -2188,3 +2188,27 @@ Recorded before the draw. They replace the «proposed» and «open» items above
 - Summary: `logs/relevance_v1/share_check.json` (not in git), SHA-256 `e06fd005a0f19036bf685941084c58596e3c5c43d00b74c6b07b46eb014c5ccb`.
 - **Consequence (record B):** stop and report; no series is built until the author decides.
 - It does not block the agreement check (the author, 2026-10-23): p is used only for the strata, and the 1/π weights are valid for any p.
+
+### Calibration PDF and the package (2026-10-23)
+
+- **Calibration reasons approved by the author.** `calibration_v13_answers.json` holds one line per case; case 2 uses the author's own note.
+- **Calibration PDF:** `agreement_v13.py calibration-html` builds it from the author's 10 labels (all equal to their cases), the map and the reasons; it is printed with the same Chrome.
+  - `data/annotation/agreement_v13/pdf/calibration_v1.3.pdf`, SHA-256 `6bced823aea8dae2de3a2a1c048945778649f5699e83fe2a19eb3d47ff1bca10` (HTML `05ef8573...`).
+- **Package:** `agreement_v13.py package` at `fbb23fc`, clean code. Folder `sealed/package/` (not in git).
+
+  | file | SHA-256 |
+  |---|---|
+  | `AG_labelling_tool.html` (file) | `05aa1e20c48a6ea36504c2f024a91d6189d3ccf9b9182564e77ed70dc8a4a3c3` |
+  | page self-hash `page_sha256` (field zeroed) | `9765f4ca...` (in the record) |
+  | items block, 300 items | `b211fb6c...` (in the record) |
+  | `annotation_guidelines_v1.3.pdf` | `bf138768...` (= the rendered rule PDF) |
+  | `clarifications_v1.3.pdf` | `acd6a270...` (= the rendered rule PDF) |
+  | `instructions_v1.3.pdf` | `37240531...` (= the rendered rule PDF) |
+  | `calibration_v1.3.pdf` | `6bced823...` |
+
+- **Checks.**
+  - The package texts, dates and order equal the author's file.
+  - The page self-hash holds.
+  - In headless Chrome the page shows 300 positions with no script error.
+- **What is sent:** the five files above. The folder also holds `agreement_v13_package_manifest.json`, which is internal and is not sent.
+- **Fields shown** are the same for both annotators: position id, date, length and text. A channel's own signature line inside a post text (e.g. «📱 @KZgovernment») is part of the text; there is no channel field.
