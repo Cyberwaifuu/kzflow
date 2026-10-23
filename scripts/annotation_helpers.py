@@ -84,6 +84,11 @@ LABEL_ARROW_TYPES: dict[str, pa.DataType] = {
 # Волна 2: поля разметки сверх схемы золотого набора (есть только в файлах волны 2).
 WAVE2_LABEL_COLS: list[str] = ["label_codeswitching"]
 WAVE2_ARROW_TYPES: dict[str, pa.DataType] = {"label_codeswitching": pa.large_string()}
+# Проверка согласия v1.3 (2026-10-23): сокращённая форма - релевантность и тональность; при слиянии - в группе LABEL_COLS.
+AGREEMENT_LABEL_COLS: list[str] = ["label_relevance"]
+AGREEMENT_ARROW_TYPES: dict[str, pa.DataType] = {"label_relevance": pa.large_string()}
+RELEVANCE_VALUES: list[str] = ["economic", "off_topic"]
+RELEVANCE_LABELS_RU: dict[str, str] = {"economic": "Экономика", "off_topic": "off_topic — не экономика"}
 
 # Горячие клавиши слепого режима: клавиша -> ключ кнопки интерфейса (st-key-<ключ>).
 # Соқыр режимнің пернелері: перне -> батырма кілті.
@@ -102,6 +107,12 @@ BLIND_PRESETS: dict[str, dict] = {
 BLIND_PRESET_HOTKEYS: dict[str, str] = {"0": "btn_preset_A", "9": "btn_preset_B"}
 # (2026-10-21). BLIND_HOTKEYS не меняется: из него собирается пакет второго разметчика.
 BLIND_UI_HOTKEYS: dict[str, str] = {k: v for k, v in {**BLIND_HOTKEYS, **BLIND_PRESET_HOTKEYS}.items() if k != "enter"}
+REDUCED_HOTKEYS: dict[str, str] = {
+    "1": "btn_w_sentiment_1", "2": "btn_w_sentiment_0", "3": "btn_w_sentiment_-1",
+    "e": "btn_w_relevance_economic", "o": "btn_w_relevance_off_topic", "0": "btn_w_relevance_off_topic",
+    "enter": "nav_save",
+}
+REDUCED_UI_HOTKEYS: dict[str, str] = {k: v for k, v in REDUCED_HOTKEYS.items() if k != "enter"}
 
 
 def hotkeys_js(mapping: dict[str, str]) -> str:
@@ -243,7 +254,7 @@ def load_dataframe(path: Path) -> pd.DataFrame:
     """Читает выборку один раз. Поля разметки приводим к object - единый тип,"""
     df = pd.read_parquet(path)
     df = df.reset_index(drop=True)
-    for col in LABEL_COLS + WAVE2_LABEL_COLS:
+    for col in LABEL_COLS + WAVE2_LABEL_COLS + AGREEMENT_LABEL_COLS:
         if col in df.columns:
             df[col] = df[col].astype(object)
     return df
@@ -280,6 +291,8 @@ def _pinned_schema(out: pd.DataFrame, path: Path) -> "pa.Schema | None":
             fields.append(pa.field(name, LABEL_ARROW_TYPES[name], nullable=True))
         elif name in WAVE2_ARROW_TYPES:
             fields.append(pa.field(name, WAVE2_ARROW_TYPES[name], nullable=True))
+        elif name in AGREEMENT_ARROW_TYPES:
+            fields.append(pa.field(name, AGREEMENT_ARROW_TYPES[name], nullable=True))
         else:
             fields.append(inferred.field(name).with_nullable(True))
     return pa.schema(fields)
@@ -346,7 +359,7 @@ def merge_labels_from_disk(df: pd.DataFrame, path: Path) -> tuple[pd.DataFrame, 
             f"{n_disk_labeled}) — запись отменена, чтобы не уничтожить её разметку"
         )
 
-    cols = [c for c in LABEL_COLS + WAVE2_LABEL_COLS if c in df.columns and c in disk.columns]
+    cols = [c for c in LABEL_COLS + WAVE2_LABEL_COLS + AGREEMENT_LABEL_COLS if c in df.columns and c in disk.columns]
     if not cols:
         stats["reason"] = "нет общих колонок разметки"
         return df, stats
@@ -470,9 +483,10 @@ def compute_stats(df: pd.DataFrame) -> dict:
     labeled = count_labeled(df)
     sent_dist = {1: 0, 0: 0, -1: 0}
     low_conf = 0
-    for s, t in zip(df["label_sentiment"], df["label_topic"]):
+    relevance = df["label_relevance"] if "label_relevance" in df.columns else [None] * len(df)
+    for s, t, r in zip(df["label_sentiment"], df["label_topic"], relevance):
         v = to_int_or_none(s)
-        if v in sent_dist and "off_topic" not in parse_topics(t):
+        if v in sent_dist and "off_topic" not in parse_topics(t) and r != "off_topic":
             sent_dist[v] += 1
     for c in df["label_confidence"]:
         if to_int_or_none(c) == 1:

@@ -23,6 +23,7 @@ import pyarrow as pa
 import annotation_helpers as H
 import build_wave2_sample as bws
 import coder2_package as cp
+import training_labels as TL
 import wave2_labelling as wl
 from utils import atomic_write_json
 
@@ -297,6 +298,191 @@ def run_import(export_path: Path, package_path: Path, out_path: Path, frozen_ok=
               "posts": len(is_comment) - sum(is_comment), "nulls": {c: int(frame[c].isna().sum()) for c in frame},
               "sentiment": counts(frame["label_sentiment"]), "confidence": counts(frame["label_confidence"]),
               "codeswitching": counts(frame["label_codeswitching"])}
+    atomic_write_json(report, out_path.with_name(out_path.stem + "_import.json"))
+    return report
+
+
+AGREEMENT_FORMAT_VERSION = 2
+AGREEMENT_TS_FIELDS: tuple[str, ...] = ("shown", "relevance", "sentiment", "notes", "saved")
+AGREEMENT_CHOICE_FIELDS: tuple[str, ...] = ("relevance", "sentiment", "notes")
+AGREEMENT_DIR: Path = bws.PROJECT_ROOT / TL.AGREEMENT_DIR_REL
+AGREEMENT_OUTPUT_SCHEMA = pa.schema([
+    ("doc_id", pa.string()), ("saved", pa.bool_()), ("label_relevance", pa.large_string()),
+    ("label_sentiment", pa.int64()), ("notes", pa.large_string()), ("labeled_by", pa.large_string()),
+    ("first_shown_at", pa.large_string()), ("first_saved_at", pa.large_string()), ("last_saved_at", pa.large_string()),
+    ("n_saves", pa.int64()), ("timestamps", pa.large_string()),
+])
+
+
+@dataclass(frozen=True)
+class AgreementPackage:
+    """Документы страницы, хеш блока документов, версия, id пакета, вписанный самохеш и сходится ли он."""
+    items: list[dict]
+    sha256: str
+    tool_version: str
+    package_id: str
+    page_sha256: str
+    page_ok: bool
+    file_sha256: str
+
+
+def load_agreement_package(path: Path) -> AgreementPackage:
+    """Страница проверки согласия - по байтам файла (самохеш считается по ним же)."""
+    if not path.is_file():
+        raise SystemExit(f"{path}: нет файла пакета")
+    raw = path.read_bytes()
+    page = raw.decode("utf-8")
+    block = cp.extract_block(page, "items")
+    config = json.loads(cp.extract_block(page, "config"))
+    embedded, recomputed = cp.page_self_sha256(page)
+    return AgreementPackage(items=json.loads(block), sha256=cp.block_sha256(block),
+                            tool_version=config.get("tool_version"), package_id=config.get("package_id"),
+                            page_sha256=embedded, page_ok=embedded == recomputed,
+                            file_sha256=hashlib.sha256(raw).hexdigest())
+
+
+def va_header(payload: dict, package: AgreementPackage) -> list[str]:
+    out = []
+    if payload.get("format") != EXPORT_FORMAT or payload.get("format_version") != AGREEMENT_FORMAT_VERSION:
+        out.append(f"формат payload: {payload.get('format')!r} v{payload.get('format_version')!r}")
+    if payload.get("tool_version") != package.tool_version:
+        out.append(f"версия инструмента {payload.get('tool_version')!r} ≠ версии страницы {package.tool_version!r}")
+    if payload.get("package_kind") != "agreement" or payload.get("package_id") != package.package_id:
+        out.append(f"вид пакета {payload.get('package_kind')!r}: импортируется только проверка согласия")
+    if payload.get("package_sha256") != package.sha256:
+        out.append("хэш пакета не совпадает с пересланным HTML: экспорт сделан в другом пакете")
+    if not package.page_ok or payload.get("page_sha256") != package.page_sha256:
+        out.append("самохеш страницы не совпадает: экспорт сделан не в пересланной странице или страница изменена")
+    coder = payload.get("coder")
+    if not isinstance(coder, str) or not coder.strip():
+        out.append("имя разметчика пусто")
+    saved = [it.get("saved") is True for it in item_dicts(payload)]
+    if payload.get("complete") is not (bool(saved) and all(saved)):
+        out.append("complete не совпадает с сохранёнными документами")
+    return out
+
+
+def va_labels(payload: dict, package: AgreementPackage) -> list[str]:
+    out = []
+    for it in item_dicts(payload):
+        iid = item_id(it)
+        r, s, notes = it.get("relevance"), it.get("sentiment"), it.get("notes")
+        if it.get("saved") is False:
+            if r is not None or s is not None or notes is not None:
+                out.append(f"{iid}: не сохранён, но есть метки")
+            continue
+        if it.get("saved") is not True:
+            out.append(f"{iid}: saved — ожидается true или false")
+            continue
+        if r not in H.RELEVANCE_VALUES:
+            out.append(f"{iid}: релевантность {r!r} вне {set(H.RELEVANCE_VALUES)}")
+        if type(s) is not int or s not in H.SENTIMENTS:
+            out.append(f"{iid}: тональность {s!r} вне {{+1, 0, −1}}")
+        if r == "off_topic" and s != 0:
+            out.append(f"{iid}: off_topic — тональность должна быть 0")
+        if not isinstance(notes, str):
+            out.append(f"{iid}: примечания — ожидается строка")
+    return out
+
+
+def va_times(payload: dict, package: AgreementPackage) -> list[str]:
+    started, exported = parse_time(payload.get("started_at")), parse_time(payload.get("exported_at"))
+    out = []
+    if started is None or exported is None:
+        out.append("время: started_at или exported_at не ISO 8601 со смещением UTC")
+    elif started > exported:
+        out.append("время: started_at позже exported_at")
+    for it in item_dicts(payload):
+        iid, ts = item_id(it), it.get("ts")
+        if not isinstance(ts, dict):
+            out.append(f"{iid}: время — нет записи")
+            continue
+        parsed: dict[str, list[datetime]] = {}
+        for f in AGREEMENT_TS_FIELDS:
+            raw = ts.get(f, [])
+            values = [parse_time(v) for v in raw] if isinstance(raw, list) else [None]
+            if any(v is None for v in values):
+                out.append(f"{iid}: время {f} — не ISO 8601 со смещением UTC")
+            parsed[f] = [v for v in values if v is not None]
+            if any(b < a for a, b in zip(parsed[f], parsed[f][1:])):
+                out.append(f"{iid}: время {f} не по порядку")
+        every = [t for f in AGREEMENT_TS_FIELDS for t in parsed[f]]
+        if started is not None and any(t < started for t in every):
+            out.append(f"{iid}: время раньше started_at")
+        if exported is not None and any(t > exported for t in every):
+            out.append(f"{iid}: время после экспорта")
+        if it.get("saved") is not True:
+            continue
+        if not parsed["shown"] or not parsed["saved"]:
+            out.append(f"{iid}: время — нет показа или сохранения")
+            continue
+        lacking = [f for f in ("relevance", "sentiment") if not parsed[f]]
+        if lacking:
+            out.append(f"{iid}: время — нет выбора поля {lacking}")
+        actions = [t for f in (*AGREEMENT_CHOICE_FIELDS, "saved") for t in parsed[f]]
+        if any(t < min(parsed["shown"]) for t in actions):
+            out.append(f"{iid}: время — поле или сохранение раньше первого показа")
+        if any(t > max(parsed["saved"]) for f in AGREEMENT_CHOICE_FIELDS for t in parsed[f]):
+            out.append(f"{iid}: время — поле после последнего сохранения")
+    return out
+
+
+AGREEMENT_VALIDATORS: tuple[tuple[str, object], ...] = (("header", va_header), ("ids", v_ids), ("labels", va_labels),
+                                                        ("times", va_times))
+
+
+def to_frame_agreement(payload: dict, package: AgreementPackage) -> pd.DataFrame:
+    """Строки в порядке страницы: id AG-NNN, сохранён ли, метки, разметчик, время. Текстов нет."""
+    by_id = {it["id"]: it for it in item_dicts(payload)}
+    coder = payload["coder"].strip()
+    rows = []
+    for pit in package.items:
+        it = by_id[pit["id"]]
+        ts, saved = it["ts"], it["saved"] is True
+        rows.append({"doc_id": pit["id"], "saved": saved, "label_relevance": it["relevance"] if saved else None,
+                     "label_sentiment": int(it["sentiment"]) if saved else None,
+                     "notes": it["notes"] if saved else None, "labeled_by": coder,
+                     "first_shown_at": ts["shown"][0] if ts.get("shown") else None,
+                     "first_saved_at": ts["saved"][0] if saved else None,
+                     "last_saved_at": ts["saved"][-1] if saved else None, "n_saves": len(ts.get("saved", [])),
+                     "timestamps": json.dumps(ts, ensure_ascii=False)})
+    return pd.DataFrame(rows, columns=AGREEMENT_OUTPUT_SCHEMA.names)
+
+
+def run_import_agreement(export_path: Path, package_path: Path, out_path: Path, recorded_page_sha256: str,
+                         frozen_ok) -> dict:
+    """Импорт экспорта проверки согласия. До чтения экспорта: снимок меток основного разметчика (frozen_ok) и самохеш"""
+    if not frozen_ok():
+        raise SystemExit("метки владельца не заморожены (заморозка: agreement_v13.py freeze) или снимок изменён, "
+                         "метки второго разметчика не импортируются")
+    guard_output(out_path, (H.SAMPLE_PARQUET, wl.LABELLING_DIR, bws.WAVE2_DIR / bws.SEALED_DIRNAME,
+                            AGREEMENT_DIR / "labelling", AGREEMENT_DIR / "sealed"))
+    package = load_agreement_package(package_path)
+    if package.page_sha256 != recorded_page_sha256:
+        raise SystemExit("самохеш страницы пакета ≠ записанному в предрегистрации")
+    raw = export_path.read_bytes()
+    try:
+        payload = parse_export(raw.decode("utf-8"))
+    except (ExportError, UnicodeDecodeError) as exc:
+        raise SystemExit(f"{export_path.name}: {exc}") from exc
+    found = validate(payload, package, AGREEMENT_VALIDATORS)
+    if found:
+        for p in found[:50]:
+            print(f"  - {p}")
+        raise SystemExit(f"{export_path.name}: экспорт отклонён, замечаний {len(found)}: " + "; ".join(found[:5]))
+    frame = to_frame_agreement(payload, package)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    bws.write_parquet_checked(frame, out_path, AGREEMENT_OUTPUT_SCHEMA)
+    saved = frame[frame["saved"]]
+    report = {"export_file": export_path.name, "export_file_sha256": hashlib.sha256(raw).hexdigest(),
+              "package_file": package_path.name, "package_sha256": package.sha256, "page_sha256": package.page_sha256,
+              "page_file_sha256": package.file_sha256, "tool_version": payload["tool_version"],
+              "coder": payload["coder"].strip(), "started_at": payload["started_at"],
+              "exported_at": payload["exported_at"], "complete": payload["complete"],
+              "imported_at": datetime.now().astimezone().isoformat(timespec="seconds"), "output": out_path.name,
+              "rows_in": len(payload["items"]), "rows_out": len(frame), "saved": int(len(saved)),
+              "relevance": {str(k): int(v) for k, v in saved["label_relevance"].value_counts().items()},
+              "sentiment": {str(k): int(v) for k, v in saved["label_sentiment"].astype("int64").value_counts().items()}}
     atomic_write_json(report, out_path.with_name(out_path.stem + "_import.json"))
     return report
 

@@ -465,6 +465,34 @@ def extract_block(page: str, name: str) -> str:
     return found[0]
 
 
+# Самохеш страницы (открытая задача 4): поле page_sha256 конфигурации = SHA-256 файла, где в этом поле 64 нуля.
+PAGE_SHA_RE = re.compile(r'"page_sha256":"([0-9a-f]{64})"')
+PAGE_SHA_ZERO = "0" * 64
+
+
+def _page_slot(page: str) -> re.Match:
+    found = list(PAGE_SHA_RE.finditer(page))
+    if len(found) != 1:
+        raise ValueError(f"страница: поле page_sha256 найдено {len(found)} раз, нужно ровно одно")
+    return found[0]
+
+
+def embed_page_sha256(page: str) -> str:
+    """Вписать самохеш в поле page_sha256 (в нём должны стоять 64 нуля). / Беттің өзіндік хэші."""
+    m = _page_slot(page)
+    if m.group(1) != PAGE_SHA_ZERO:
+        raise ValueError("страница: в поле page_sha256 уже не нули")
+    sha = hashlib.sha256(page.encode("utf-8")).hexdigest()
+    return page[:m.start(1)] + sha + page[m.end(1):]
+
+
+def page_self_sha256(page: str) -> tuple[str, str]:
+    """(вписанный самохеш, SHA-256 той же страницы с нулями в поле); равны - страница не менялась."""
+    m = _page_slot(page)
+    zeroed = page[:m.start(1)] + PAGE_SHA_ZERO + page[m.end(1):]
+    return m.group(1), hashlib.sha256(zeroed.encode("utf-8")).hexdigest()
+
+
 def package_items(rows: pd.DataFrame) -> list[dict]:
     """Строки второго прохода (doc_id = K2-NNN) -> документы пакета: только ITEM_KEYS."""
     out = []

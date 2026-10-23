@@ -23,6 +23,15 @@ LIVE_LABELLING: tuple[str, ...] = (
     "data/annotation/wave2/labelling/backups/*_before_session_*.parquet",  # резерв сессии
     "data/annotation/wave2/labelling/*.events.jsonl",                 # журнал событий сессии
     "data/annotation/wave2/cs_glossary.csv",                          # глоссарий code-switching (вручную)
+    "data/annotation/agreement_v13/labelling/*.parquet",              # файл разметки (atomic_save)
+    "data/annotation/agreement_v13/labelling/.*.tmp",                 # его temp до os.replace
+    "data/annotation/agreement_v13/labelling/*.parquet.unreadable_*", # копия нечитаемого при слиянии
+    "data/annotation/agreement_v13/labelling/backups/*_before_session_*.parquet",  # резерв сессии
+    "data/annotation/agreement_v13/labelling/*.events.jsonl",         # журнал событий сессии
+    "data/annotation/agreement_v13/calibration/*.parquet",            # файл калибровки автора
+    "data/annotation/agreement_v13/calibration/.*.tmp",               # его temp до os.replace
+    "data/annotation/agreement_v13/calibration/backups/*_before_session_*.parquet",  # резерв сессии
+    "data/annotation/agreement_v13/calibration/*.events.jsonl",       # журнал событий калибровки
 )
 
 

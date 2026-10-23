@@ -40,6 +40,51 @@ class LabelVersionError(ValueError):
     """Файл меток не той версии или не сходится с манифестом. / Белгі файлы манифеске сәйкес емес."""
 
 
+# Проверка согласия v1.3 (2026-10-23): её метки - только для статистики согласия, не для обучения и выбора модели.
+AGREEMENT_DIR_REL = "data/annotation/agreement_v13"
+AGREEMENT_PREREG_NAME = "agreement_v13_preregistration.json"
+AGREEMENT_IDS_NAME = "agreement_v13_doc_ids.txt"
+
+
+def ids_sha256(text: str) -> str:
+    """SHA-256 списка doc_id в каноническом виде (строка на id, LF): перевод строк копии на хеш не влияет."""
+    lines = [x.strip() for x in text.splitlines() if x.strip()]
+    return hashlib.sha256("".join(f"{x}\n" for x in lines).encode("utf-8")).hexdigest()
+
+
+def _in_agreement_dir(path) -> bool:
+    return f"{AGREEMENT_DIR_REL}/" in str(path).replace("\\", "/").lower()
+
+
+def agreement_doc_ids(root: Path = PROJECT_ROOT) -> set[str]:
+    """doc_id выборки проверки согласия по записи; до жеребьёвки - пусто; список без записи или изменён - отказ."""
+    folder = Path(root) / AGREEMENT_DIR_REL
+    prereg = folder / AGREEMENT_PREREG_NAME
+    sample = json.loads(prereg.read_text(encoding="utf-8")).get("sample") if prereg.is_file() else None
+    if not sample:
+        return set()
+    ids_path = folder / AGREEMENT_IDS_NAME
+    if not ids_path.is_file():
+        raise LabelVersionError(f"проверка согласия: выборка записана, а списка {AGREEMENT_IDS_NAME} нет")
+    text = ids_path.read_bytes().decode("utf-8")
+    if ids_sha256(text) != sample.get("doc_ids_sha256"):
+        raise LabelVersionError(f"проверка согласия: {AGREEMENT_IDS_NAME} ≠ записанному SHA-256")
+    ids = {x.strip() for x in text.splitlines() if x.strip()}
+    if len(ids) != sample.get("n"):
+        raise LabelVersionError(f"проверка согласия: в списке {len(ids)} doc_id, в записи {sample.get('n')}")
+    return ids
+
+
+def refuse_agreement_labels(labels: pd.DataFrame, root: Path = PROJECT_ROOT) -> None:
+    """Документ выборки проверки согласия среди меток для обучения - LabelVersionError (только счётчики)."""
+    agreement = agreement_doc_ids(root)
+    bad = labels["doc_id_v3"].astype(str).isin(agreement)
+    if bad.any():
+        raise LabelVersionError(f"документы проверки согласия v1.3 в метках для обучения: {int(bad.sum())} строк, "
+                                f"файлы {sorted(labels.loc[bad, 'label_source'].unique())} — её метки только для "
+                                f"статистики согласия")
+
+
 def load_manifest(path: Path = MANIFEST_PATH) -> dict:
     """Манифест с проверкой структуры. / Манифест, құрылымы тексеріледі."""
     if not Path(path).is_file():
@@ -55,6 +100,9 @@ def load_manifest(path: Path = MANIFEST_PATH) -> dict:
             raise LabelVersionError(f"{key}: kind {entry.get('kind')!r} не из {KINDS}")
         if not entry.get("history"):
             raise LabelVersionError(f"{key}: нет истории перепроверок")
+        if _in_agreement_dir(entry.get("path", "")):
+            raise LabelVersionError(f"{key}: файл меток проверки согласия v1.3 — её метки только для статистики "
+                                    f"согласия, не для обучения и выбора модели")
     return manifest
 
 
@@ -245,6 +293,7 @@ def load_training_labels(manifest_path: Path = MANIFEST_PATH, *, root: Path = PR
     if dup.any():
         raise LabelVersionError(f"doc_id_v3 повторяется: {int(dup.sum())} строк, файлы "
                                 f"{sorted(labels.loc[dup, 'label_source'].unique())}")
+    refuse_agreement_labels(labels, root)
     # Текст для обучения - text_v5 (2026-10-21); где у файла меток есть текст, он обязан совпасть.
     text_v5 = _v5_text(root, manifest, labels["doc_id_v3"])
     has_text = labels["text"].map(lambda t: isinstance(t, str))

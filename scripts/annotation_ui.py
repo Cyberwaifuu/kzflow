@@ -103,6 +103,11 @@ def is_blind_frame(df) -> bool:
     return "channel_or_portal" not in df.columns and all(c in df.columns for c in BLIND_REQUIRED_COLS)
 
 
+def is_reduced_frame(df) -> bool:
+    """Файл проверки согласия v1.3: слепой файл с колонкой релевантности (сокращённая форма)."""
+    return is_blind_frame(df) and all(c in df.columns for c in H.AGREEMENT_LABEL_COLS)
+
+
 def events_path(input_path: Path) -> Path:
     """Журнал событий рядом с файлом разметки. / Оқиғалар журналы."""
     return input_path.with_name(input_path.stem + ".events.jsonl")
@@ -293,9 +298,13 @@ def init_session(input_path: Path, order_file: Optional[Path] = None, official_f
         st.error(f"Не удалось прочитать `{input_path}`: {type(exc).__name__}: {exc}")
         st.stop()
     blind = is_blind_frame(df)
+    reduced = is_reduced_frame(df)
     missing = [c for c in REQUIRED_COLS if c not in df.columns]
     if missing and not blind:
         st.error(f"`{input_path.name}` — не выборка для разметки: нет колонок {missing}.")
+        st.stop()
+    if reduced and order_file is not None:
+        st.error("Режим списка (--order-file) к файлу проверки согласия не применяется. Ничего не записано.")
         st.stop()
     if blind and order_file is not None:
         refusal = blind_list_refusal(df, input_path)
@@ -322,6 +331,7 @@ def init_session(input_path: Path, order_file: Optional[Path] = None, official_f
     st.session_state.official_values = official_values
     st.session_state.df = df
     st.session_state.blind = blind
+    st.session_state.reduced = reduced
     st.session_state.list_mode = list_order is not None
     st.session_state.list_meta = list_meta
     if list_order is not None:
@@ -359,13 +369,15 @@ def current_abs_pos() -> int:
 
 # Загрузка значений строки в «модель» виджетов
 MODEL_KEYS: tuple[str, ...] = ("w_sentiment", "w_topics", "w_confidence", "w_notes",
-                               "w_actor_ok", "w_actor_fix", "w_cs")
+                               "w_actor_ok", "w_actor_fix", "w_cs", "w_relevance")
 
 
 def model_from_row(row) -> dict:
     """Значения формы, соответствующие сохранённым меткам документа."""
     cs = row.get("label_codeswitching") if hasattr(row, "get") else None
+    rel = row.get("label_relevance") if hasattr(row, "get") else None
     model = {
+        "w_relevance": None if H.is_missing(rel) else str(rel),
         "w_sentiment": H.to_int_or_none(row["label_sentiment"]),
         "w_topics": H.parse_topics(row["label_topic"]),
         "w_confidence": H.to_int_or_none(row["label_confidence"]),
@@ -415,6 +427,15 @@ def _set_choice(state_key: str, value) -> None:
     log_event("set", field=state_key, value=value)
 
 
+def _set_relevance(value: str) -> None:
+    """on_click релевантности (сокращённая форма): off_topic - не экономика, тональность 0 (кодбук §3.5)."""
+    st.session_state.w_relevance = value
+    log_event("set", field="w_relevance", value=value)
+    if value == "off_topic" and st.session_state.get("w_sentiment") != 0:
+        st.session_state.w_sentiment = 0
+        log_event("set", field="w_sentiment", value=0, auto="off_topic")
+
+
 def _topics_changed() -> None:
     """on_change мульти-выбора тем - только запись в журнал слепой сессии."""
     log_event("set", field="w_topics", value=list(st.session_state.get("w_topics") or []))
@@ -452,6 +473,15 @@ def current_is_comment() -> bool:
 def validate() -> list[str]:
     """Проверка обязательных полей перед сохранением. Возвращает список проблем."""
     problems: list[str] = []
+    if st.session_state.get("reduced"):
+        rel = st.session_state.get("w_relevance")
+        if rel is None:
+            problems.append("выберите РЕЛЕВАНТНОСТЬ (экономика / off_topic)")
+        if st.session_state.w_sentiment is None:
+            problems.append("выберите ТОНАЛЬНОСТЬ (+1 / 0 / −1)")
+        if rel == "off_topic" and st.session_state.w_sentiment not in (None, 0):
+            problems.append("для off_topic тональность должна быть Нейтрал (0)")
+        return problems
     topics = st.session_state.w_topics or []
     if st.session_state.w_sentiment is None:
         problems.append("выберите ТОНАЛЬНОСТЬ (+1 / 0 / −1)")
@@ -568,15 +598,19 @@ def save_and_next() -> None:
 
     ensure_backup()
     now_iso = datetime.now().isoformat(timespec="seconds")
+    reduced = bool(st.session_state.get("reduced"))     # сокращённая форма: тем, уверенности и code-switching нет
     df.at[abs_pos, "label_sentiment"] = int(st.session_state.w_sentiment)
-    df.at[abs_pos, "label_topic"] = H.dump_topics(st.session_state.w_topics)
-    df.at[abs_pos, "label_confidence"] = int(st.session_state.w_confidence)
+    df.at[abs_pos, "label_topic"] = None if reduced else H.dump_topics(st.session_state.w_topics)
+    df.at[abs_pos, "label_confidence"] = None if reduced else int(st.session_state.w_confidence)
     df.at[abs_pos, "label_actor_confirmed"] = confirmed
     df.at[abs_pos, "labeled_by"] = st.session_state.annotator
     df.at[abs_pos, "labeled_at"] = now_iso
     df.at[abs_pos, "notes"] = notes
     if blind:
-        df.at[abs_pos, "label_codeswitching"] = st.session_state.get("w_cs") if current_is_comment() else None
+        df.at[abs_pos, "label_codeswitching"] = (st.session_state.get("w_cs") if current_is_comment() and not reduced
+                                                 else None)
+    if reduced:
+        df.at[abs_pos, "label_relevance"] = st.session_state.w_relevance
     # Слияние + запись + принятие результата; при отказе записи
     # остаёмся на документе и не делаем вид, что сохранились.
     if not save_frame(df):
@@ -812,6 +846,13 @@ def render_sidebar() -> None:
         st.text_input("Разметчик (labeled_by)", key="annotator")
 
         st.divider()
+        if st.session_state.get("reduced"):
+            st.subheader("Горячие клавиши")
+            st.checkbox("Включить", value=True, key="use_hotkeys_blind",
+                        help="e — экономика; o или 0 — off_topic (тональность 0); 1/2/3 — тональность +1/0/−1; "
+                             "Enter — сохранить; клавишей — не раньше чем через 2 с после показа документа. "
+                             "Буквы — в английской раскладке. В поле примечаний клавиши не срабатывают.")
+            return
         if st.session_state.get("blind"):
             st.subheader("Горячие клавиши")
             st.checkbox("Включить", value=True, key="use_hotkeys_blind",
@@ -858,6 +899,18 @@ def render_list_status(row) -> None:
     st.info(line)
     if len(done) == len(order):
         st.success(f"Все {len(order)} документов списка проверены.")
+
+
+def render_reduced_fields() -> None:
+    """Сокращённая форма (проверка согласия v1.3): релевантность и тональность; off_topic ставит тональность 0."""
+    st.markdown("**РЕЛЕВАНТНОСТЬ** (обязательно)")
+    cur = st.session_state.get("w_relevance")
+    for col, opt in zip(st.columns(len(H.RELEVANCE_VALUES)), H.RELEVANCE_VALUES):
+        col.button(H.RELEVANCE_LABELS_RU[opt], key=f"btn_w_relevance_{opt}",
+                   type="primary" if cur == opt else "secondary", use_container_width=True,
+                   on_click=_set_relevance, args=(opt,))
+    st.markdown("**ТОНАЛЬНОСТЬ** (обязательно; у off_topic — 0)")
+    choice_buttons("w_sentiment", [1, 0, -1], SENT_LABELS)
 
 
 # Основной экран документа
@@ -943,48 +996,51 @@ def render_document() -> None:
 
     # --- Правая колонка: разметка ---
     with right:
-        # Тональность - кнопки (обязательно). Подсказок тона нет.
-        st.markdown("**ТОНАЛЬНОСТЬ** (обязательно)")
-        choice_buttons("w_sentiment", [1, 0, -1], SENT_LABELS)
-
-        # Тема - мульти-выбор. Keyed: состояние держит сам виджет (надёжно),
-        # значение для документа кладётся в session_state до отрисовки.
-        st.multiselect(
-            "ТЕМА (обязательно ≥ 1; можно несколько)",
-            options=H.TOPICS,
-            key="w_topics",
-            format_func=lambda t: H.TOPIC_LABELS_RU.get(t, t),
-            on_change=_topics_changed,
-        )
-
-        # Уверенность - кнопки (обязательно).
-        st.markdown("**УВЕРЕННОСТЬ** (обязательно)")
-        choice_buttons("w_confidence", [1, 2, 3], CONF_LABELS)
-
-        if blind:
-            # Пресеты off_topic: только заполняют поля выше; сохранение - Enter.
-            st.caption("Пресет off_topic (только заполняет форму; сохранить — Enter):")
-            for col, name in zip(st.columns(len(H.BLIND_PRESETS)), H.BLIND_PRESETS):
-                col.button(PRESET_LABELS[name], key=f"btn_preset_{name}", use_container_width=True,
-                           on_click=_apply_preset, args=(name,))
-            # Слепой режим: actor-type не спрашивается; у комментария - code-switching.
-            if bool(row["is_comment"]):
-                st.markdown("**ЕСТЬ CODE-SWITCHING?** (обязательно для комментария)")
-                choice_buttons("w_cs", ["yes", "no"], CS_LABELS)
+        if st.session_state.get("reduced"):
+            render_reduced_fields()
         else:
-            # ACTOR-TYPE верный? - кнопки Да/Нет; при «Нет» - выбор правильного.
-            assigned_confirm = H.normalize_assigned_actor(row["actor_type"])
-            st.markdown(
-                f"**ACTOR-TYPE верный?** (присвоено: `{row['actor_type']}` → `{assigned_confirm}`)"
+            # Тональность - кнопки (обязательно). Подсказок тона нет.
+            st.markdown("**ТОНАЛЬНОСТЬ** (обязательно)")
+            choice_buttons("w_sentiment", [1, 0, -1], SENT_LABELS)
+
+            # Тема - мульти-выбор. Keyed: состояние держит сам виджет (надёжно),
+            # значение для документа кладётся в session_state до отрисовки.
+            st.multiselect(
+                "ТЕМА (обязательно ≥ 1; можно несколько)",
+                options=H.TOPICS,
+                key="w_topics",
+                format_func=lambda t: H.TOPIC_LABELS_RU.get(t, t),
+                on_change=_topics_changed,
             )
-            choice_buttons("w_actor_ok", ["Да", "Нет"], {"Да": "✓ Да", "Нет": "✗ Нет"})
-            if st.session_state.w_actor_ok == "Нет":
-                st.caption("Правильный actor:")
-                choice_buttons("w_actor_fix", H.ACTOR_CONFIRM_OPTIONS,
-                               {"gov": "gov", "blogger": "blogger", "mass": "mass"})
+
+            # Уверенность - кнопки (обязательно).
+            st.markdown("**УВЕРЕННОСТЬ** (обязательно)")
+            choice_buttons("w_confidence", [1, 2, 3], CONF_LABELS)
+
+            if blind:
+                # Пресеты off_topic: только заполняют поля выше; сохранение - Enter.
+                st.caption("Пресет off_topic (только заполняет форму; сохранить — Enter):")
+                for col, name in zip(st.columns(len(H.BLIND_PRESETS)), H.BLIND_PRESETS):
+                    col.button(PRESET_LABELS[name], key=f"btn_preset_{name}", use_container_width=True,
+                               on_click=_apply_preset, args=(name,))
+                # Слепой режим: actor-type не спрашивается; у комментария - code-switching.
+                if bool(row["is_comment"]):
+                    st.markdown("**ЕСТЬ CODE-SWITCHING?** (обязательно для комментария)")
+                    choice_buttons("w_cs", ["yes", "no"], CS_LABELS)
             else:
-                # «Да»/нет ответа -> правильный actor совпадает с присвоенным.
-                st.session_state.w_actor_fix = None
+                # ACTOR-TYPE верный? - кнопки Да/Нет; при «Нет» - выбор правильного.
+                assigned_confirm = H.normalize_assigned_actor(row["actor_type"])
+                st.markdown(
+                    f"**ACTOR-TYPE верный?** (присвоено: `{row['actor_type']}` → `{assigned_confirm}`)"
+                )
+                choice_buttons("w_actor_ok", ["Да", "Нет"], {"Да": "✓ Да", "Нет": "✗ Нет"})
+                if st.session_state.w_actor_ok == "Нет":
+                    st.caption("Правильный actor:")
+                    choice_buttons("w_actor_fix", H.ACTOR_CONFIRM_OPTIONS,
+                                   {"gov": "gov", "blogger": "blogger", "mass": "mass"})
+                else:
+                    # «Да»/нет ответа -> правильный actor совпадает с присвоенным.
+                    st.session_state.w_actor_fix = None
 
         if official_mode():
             st.markdown("**ОЦЕНКА ЧИНОВНИКА** (правило (e); обязательно; пишется в отдельный файл, не в метки)")
@@ -1028,7 +1084,8 @@ def render_document() -> None:
                   width=1, height=1)
     if blind:
         if st.session_state.get("use_hotkeys_blind", True):
-            st.iframe(H.hotkeys_js(H.BLIND_UI_HOTKEYS), width=1, height=1)
+            keymap = H.REDUCED_UI_HOTKEYS if st.session_state.get("reduced") else H.BLIND_UI_HOTKEYS
+            st.iframe(H.hotkeys_js(keymap), width=1, height=1)
         return
 
     if st.session_state.get("use_hotkeys") and _SHORTCUTS_AVAILABLE:

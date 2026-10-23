@@ -43,3 +43,10 @@ data/annotation/wave2/sealed/
 data/annotation/wave2/labelling/
 # Волна 2: экспорт второго разметчика - не в git (в имени файла - имя человека).
 data/annotation/wave2/coder2_returns/
+# Проверка согласия v1.3: ключ с солью, пакет, файлы разметки, экспорт второго разметчика.
+data/annotation/agreement_v13/sealed/
+data/annotation/agreement_v13/labelling/
+data/annotation/agreement_v13/coder2_returns/
+data/annotation/agreement_v13/calibration/*.parquet
+data/annotation/agreement_v13/calibration/*.events.jsonl
+data/annotation/agreement_v13/calibration/backups/

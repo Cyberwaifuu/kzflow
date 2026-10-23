@@ -32,6 +32,14 @@ All commands run from the project root. They are written for Windows PowerShell 
 
 The commands, their order and the selection step are recorded in `docs/WAVE2_DECISIONS_2026-10-05.md`, «Training loader step 5: callers switched; the long run».
 
+## Agreement check under v1.3
+
+The rules are in `docs/WAVE2_DECISIONS_2026-10-05.md`, «Agreement check under v1.3: pre-registration». The commands, in order:
+- `venv\Scripts\python scripts\agreement_v13.py calibration-labelling`, then the primary annotator labels `data/annotation/agreement_v13/calibration/calibration_v13_for_labeling.parquet` in the UI.
+- `venv\Scripts\python scripts\agreement_v13.py draw` (needs `data/filtered/all_documents_v5_scored_v1.parquet`; once, committed code only), then `labelling`.
+- The author's form: `venv\Scripts\python -m streamlit run scripts/annotation_ui.py -- --input data/annotation/agreement_v13/labelling/agreement_v13_for_labeling.parquet`.
+- `venv\Scripts\python scripts\agreement_v13.py package --codebook-pdf <PDF> --sheet-pdf <PDF> --calibration-pdf <PDF>`; then `freeze`, `import --export <file>`, `compute`.
+
 ## Data not in git: where it is and how to rebuild it
 
 | registry name | where | rebuild |

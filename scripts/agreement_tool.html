@@ -1,0 +1,590 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<!--
+  Офлайн-инструмент проверки согласия v1.3 (scripts/agreement_v13.py собирает, scripts/coder2_import.py
+  импортирует экспорт). Без сети, сервера и установки. Поля — сокращённая форма интерфейса разметки:
+  релевантность и тональность (+ примечания). Клавиши — annotation_helpers.REDUCED_HOTKEYS, у каждой —
+  запасной физический код (CONFIG.hotkey_codes), чтобы они работали в любой раскладке.
+-->
+<!-- Блоки данных собирает agreement_v13.tool_config; сюда их не вписывать. -->
+<style>
+  :root {
+    --bg: #ffffff; --fg: #1f2328; --muted: #59636e; --line: #d1d9e0; --soft: #f6f8fa;
+    --accent: #ff4b4b; --accent-fg: #ffffff; --ok: #1a7f37; --ok-soft: #dafbe1;
+    --err: #cf222e; --err-soft: #ffebe9; --warn-soft: #fff8c5; --info-soft: #ddf4ff;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 15px/1.5 "Segoe UI", system-ui, -apple-system, Arial, sans-serif; }
+  .wrap { max-width: 1200px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 22px; margin: 4px 0 2px; }
+  code { font-family: Consolas, "Courier New", monospace; font-size: 13px; background: var(--soft);
+         padding: 0 3px; border-radius: 3px; }
+  .meta { color: var(--muted); font-size: 13px; }
+  .banner { border-radius: 8px; padding: 10px 12px; margin: 10px 0; }
+  .banner.warn { background: var(--warn-soft); }
+  .intro ol { margin: 6px 0; padding-left: 22px; }
+  .intro li { margin: 2px 0; }
+  .coder { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 10px 0;
+           padding: 10px 12px; background: var(--soft); border-radius: 8px; }
+  .coder input[type=text] { font: inherit; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px;
+                            min-width: 220px; }
+  .filebtn { cursor: pointer; border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 7px 10px; }
+  .filebtn:hover { border-color: var(--accent); }
+  .bar { height: 6px; background: var(--soft); border-radius: 3px; overflow: hidden; margin-top: 12px; }
+  .bar > div { height: 100%; background: var(--accent); width: 0; }
+  #progress-text { margin: 6px 0; }
+  .flash { border-radius: 8px; padding: 9px 12px; margin: 8px 0; }
+  .flash.success { background: var(--ok-soft); }
+  .flash.error { background: var(--err-soft); }
+  .flash.info { background: var(--info-soft); }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 12px 0; }
+  .grid { display: grid; grid-template-columns: 3fr 2fr; gap: 28px; }
+  @media (max-width: 820px) { .grid { grid-template-columns: 1fr; } }
+  .textbox { height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 12px;
+             white-space: pre-wrap; overflow-wrap: anywhere; }
+  .field-title { display: block; font-weight: 600; margin: 12px 0 6px; }
+  .field-title:first-child { margin-top: 0; }
+  .req { font-weight: 400; color: var(--muted); }
+  .btnrow { display: grid; gap: 8px; grid-auto-flow: column; grid-auto-columns: 1fr; }
+  button { font: inherit; cursor: pointer; border: 1px solid var(--line); background: #fff; color: var(--fg);
+           border-radius: 8px; padding: 7px 10px; }
+  button:hover { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; border-color: var(--line); }
+  button.on, button.primary { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  textarea { width: 100%; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px;
+             resize: vertical; }
+  .navrow { display: grid; grid-template-columns: 1fr 2fr 1fr; gap: 10px; margin: 6px 0 12px; }
+  details.navbox { margin: 8px 0; } details.navbox summary { cursor: pointer; }
+  #nav-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(64px, 1fr)); gap: 4px; margin-top: 8px; }
+  #nav-grid button { padding: 3px 2px; font-size: 12px; border-radius: 5px; }
+  #nav-grid button.saved { background: var(--ok-soft); border-color: #8fd19e; }
+  #nav-grid button.cur { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #reminder .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+  footer { color: var(--muted); font-size: 13px; margin-top: 16px; border-top: 1px solid var(--line); padding-top: 8px; }
+</style>
+</head>
+<body>
+<noscript><p>Для работы инструмента нужен JavaScript.</p></noscript>
+<div class="wrap">
+  <h1 id="title"></h1>
+  <div class="meta"><span id="tool-version"></span> · кодбук v<span id="cb-version"></span> · пакет
+    <code id="pkg-hash"></code> · страница <code id="page-hash"></code></div>
+  <div id="storage-warning" class="banner warn" hidden>Браузер не даёт сохранять прогресс (хранилище
+    localStorage недоступно). Метки живут только до закрытия вкладки — нажимайте «Сохранить прогресс
+    в файл» после каждых нескольких документов и продолжайте через «Восстановить из файла».</div>
+
+  <section class="intro">
+    <ol>
+      <li>Работайте в Google Chrome. Safari может сам удалить сохранённый в браузере прогресс.</li>
+      <li>Введите своё имя — оно записывается в файл с результатом.</li>
+      <li>Правила — три PDF рядом с этим файлом: кодбук v1.3, лист уточнений и калибровка. Для каждого
+        документа отметьте два поля: <b>релевантность</b> (экономика или <code>off_topic</code>) и
+        <b>тональность</b> (+1 / 0 / −1; у <code>off_topic</code> — всегда 0). Темы и уверенность в этой
+        проверке не размечаются. Работайте самостоятельно: не обсуждайте документы и никому не пересылайте
+        их тексты.</li>
+      <li><b>Enter</b> — сохранить документ и перейти к следующему. Каждый документ сохраняется в этом
+        браузере сразу. Каждые 25 документов — перерыв 10 минут, инструмент напомнит.</li>
+      <li>В конце каждой сессии нажмите «Сохранить прогресс в файл» — это резервная копия (файл обычно
+        попадает в «Загрузки»). Не очищайте данные браузера до конца работы. Если прогресс пропал или вы
+        продолжаете на другом компьютере — «Восстановить из файла» и выберите последний файл.</li>
+      <li>Документы идут в заданном порядке — размечайте их подряд, не пропуская. Когда закончите (или когда
+        работа остановлена), нажмите «Сохранить прогресс в файл» ещё раз и отправьте этот последний файл.</li>
+    </ol>
+  </section>
+
+  <div class="coder">
+    <label for="coder">Имя разметчика:</label>
+    <input id="coder" type="text" autocomplete="name" spellcheck="false">
+    <button id="export" type="button">Сохранить прогресс в файл</button>
+    <label class="filebtn" for="restore">Восстановить из файла</label>
+    <input id="restore" type="file" accept=".json,application/json" hidden>
+    <span id="export-status" class="meta"></span>
+  </div>
+
+  <div class="bar"><div id="bar-fill"></div></div>
+  <div id="progress-text"></div>
+  <div id="reminder" class="banner warn" hidden></div>
+  <div id="flash"></div>
+  <hr>
+  <div class="grid">
+    <section>
+      <div id="doc-meta"></div>
+      <div class="field-title">ТЕКСТ:</div>
+      <div id="doc-text" class="textbox" tabindex="0"></div>
+    </section>
+    <section>
+      <div class="field-title">РЕЛЕВАНТНОСТЬ <span class="req">(обязательно)</span></div>
+      <div id="relevance" class="btnrow"></div>
+      <div class="field-title">ТОНАЛЬНОСТЬ <span class="req">(обязательно; у off_topic — 0)</span></div>
+      <div id="sentiment" class="btnrow"></div>
+      <label class="field-title" for="notes">ПРИМЕЧАНИЯ <span class="req">(опционально)</span></label>
+      <textarea id="notes" rows="3"></textarea>
+    </section>
+  </div>
+  <hr>
+  <div class="navrow">
+    <button id="back" type="button">← Назад</button>
+    <button id="save" type="button" class="primary"></button>
+    <button id="next" type="button">Далее →</button>
+  </div>
+  <details class="navbox" open>
+    <summary>Все документы (зелёные — сохранены)</summary>
+    <div id="nav-grid"></div>
+  </details>
+  <footer id="hotkey-help"></footer>
+</div>
+
+<script type="application/json" id="config">__CONFIG__</script>
+<script type="application/json" id="items">__ITEMS__</script>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+
+  // --- SHA-256 (FIPS 180-4) на чистом JS: без crypto.subtle, работает из file:// ---
+  var K = [0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2];
+  function rotr(x, n) { return (x >>> n) | (x << (32 - n)); }
+  function sha256Hex(str) {
+    var bytes = new TextEncoder().encode(str);
+    var len = bytes.length, total = Math.ceil((len + 9) / 64) * 64;
+    var buf = new Uint8Array(total);
+    buf.set(bytes);
+    buf[len] = 0x80;
+    var dv = new DataView(buf.buffer);
+    dv.setUint32(total - 8, Math.floor(len / 0x20000000));
+    dv.setUint32(total - 4, (len * 8) >>> 0);
+    var H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19];
+    var W = new Uint32Array(64);
+    for (var off = 0; off < total; off += 64) {
+      var i;
+      for (i = 0; i < 16; i++) W[i] = dv.getUint32(off + 4 * i);
+      for (i = 16; i < 64; i++) {
+        var s0 = rotr(W[i - 15], 7) ^ rotr(W[i - 15], 18) ^ (W[i - 15] >>> 3);
+        var s1 = rotr(W[i - 2], 17) ^ rotr(W[i - 2], 19) ^ (W[i - 2] >>> 10);
+        W[i] = (W[i - 16] + s0 + W[i - 7] + s1) >>> 0;
+      }
+      var a = H[0], b = H[1], c = H[2], d = H[3], e = H[4], f = H[5], g = H[6], h = H[7];
+      for (i = 0; i < 64; i++) {
+        var t1 = (h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + K[i] + W[i]) >>> 0;
+        var t2 = ((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
+        h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      H[0] = (H[0] + a) >>> 0; H[1] = (H[1] + b) >>> 0; H[2] = (H[2] + c) >>> 0; H[3] = (H[3] + d) >>> 0;
+      H[4] = (H[4] + e) >>> 0; H[5] = (H[5] + f) >>> 0; H[6] = (H[6] + g) >>> 0; H[7] = (H[7] + h) >>> 0;
+    }
+    return H.map(function (v) { return ('00000000' + v.toString(16)).slice(-8); }).join('');
+  }
+
+  // --- Данные пакета ---
+  var CONFIG = JSON.parse($('config').textContent);
+  var ITEMS_TEXT = $('items').textContent;
+  var ITEMS = JSON.parse(ITEMS_TEXT);
+  var PACKAGE_SHA = sha256Hex(ITEMS_TEXT);
+  var PAGE_SHA = CONFIG.page_sha256;
+  var N = ITEMS.length;
+  var STORE_KEY = 'sp-agree:' + CONFIG.package_id + ':' + PACKAGE_SHA.slice(0, 16) + ':' + PAGE_SHA.slice(0, 16);
+  var FIELDS = ['relevance', 'sentiment', 'notes'];
+  var EXPORT_HEAD = /^\{"export_sha256":"([0-9a-f]{64})","payload":/;
+  var REMIND_EVERY = CONFIG.remind_every;
+
+  // --- Состояние: localStorage под try/catch ---
+  function emptyTs() { return {shown: [], relevance: [], sentiment: [], notes: [], saved: []}; }
+  function freshState() {
+    return {v: 2, coder: '', started_at: null, last_ms: 0, cur: 0, unexported: false, exported_at: null,
+            since_export: 0, items: {}};
+  }
+  var storageOk = true;
+  function warnStorage() { storageOk = false; $('storage-warning').hidden = false; }
+  function loadState() {
+    try {
+      localStorage.setItem(STORE_KEY + ':probe', '1');
+      localStorage.removeItem(STORE_KEY + ':probe');
+      var raw = localStorage.getItem(STORE_KEY);
+      if (raw) {
+        var s = JSON.parse(raw);
+        if (s && s.v === 2 && s.items) return s;
+      }
+    } catch (err) { warnStorage(); }
+    return null;
+  }
+  function persist() {
+    if (!storageOk) return;
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); } catch (err) { warnStorage(); }
+  }
+
+  var state = loadState();
+  // Время строго возрастает внутри пакета (и после перезагрузки): импорт проверяет порядок.
+  function pad(n, w) { return ('000' + n).slice(-(w || 2)); }
+  function isoLocal(d) {
+    var off = -d.getTimezoneOffset(), a = Math.abs(off);
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' +
+      pad(d.getMinutes()) + ':' + pad(d.getSeconds()) + '.' + pad(d.getMilliseconds(), 3) +
+      (off >= 0 ? '+' : '-') + pad(Math.floor(a / 60)) + ':' + pad(a % 60);
+  }
+  function nowIso() {
+    var ms = Date.now();
+    if (ms <= state.last_ms) ms = state.last_ms + 1;
+    state.last_ms = ms;
+    return isoLocal(new Date(ms));
+  }
+  if (!state) { state = freshState(); state.started_at = nowIso(); persist(); }
+  function itemState(id) {
+    if (!state.items[id]) state.items[id] = {saved: false, labels: null, ts: emptyTs()};
+    return state.items[id];
+  }
+  function isSaved(id) { return !!(state.items[id] && state.items[id].saved); }
+  function nSaved() { return ITEMS.filter(function (it) { return isSaved(it.id); }).length; }
+  function firstUnsaved() {
+    for (var i = 0; i < N; i++) if (!isSaved(ITEMS[i].id)) return i;
+    return -1;
+  }
+
+  // --- Черновик текущего документа: поля до сохранения ---
+  var draft = null;
+  function startDraft(item) {
+    var st = state.items[item.id];
+    var base = st && st.labels ? st.labels : {relevance: null, sentiment: null, notes: ''};
+    draft = {id: item.id, labels: JSON.parse(JSON.stringify(base)), ts: {relevance: [], sentiment: [], notes: []},
+             dirty: false};
+  }
+  function setField(field, value) {
+    draft.labels[field] = value;
+    draft.ts[field].push(nowIso());
+    // off_topic — не экономика: тональность 0 (кодбук §3.5), как в интерфейсе разметки.
+    if (field === 'relevance' && value === 'off_topic' && draft.labels.sentiment !== 0) {
+      draft.labels.sentiment = 0;
+      draft.ts.sentiment.push(nowIso());
+    }
+    draft.dirty = true;
+    renderForm();
+  }
+
+  // --- Отрисовка ---
+  function flash(level, msg) {
+    var box = $('flash');
+    box.textContent = '';
+    if (!level) return;
+    var div = document.createElement('div');
+    div.className = 'flash ' + level;
+    div.textContent = msg;
+    box.appendChild(div);
+  }
+  function choiceButtons(containerId, field, order, labels) {
+    var box = $(containerId);
+    order.forEach(function (v) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = labels[String(v)];
+      b.dataset.value = JSON.stringify(v);
+      b.addEventListener('click', function () { setField(field, v); });
+      box.appendChild(b);
+    });
+  }
+  function markButtons(containerId, value) {
+    Array.prototype.forEach.call($(containerId).children, function (b) {
+      var on = JSON.stringify(value) === b.dataset.value;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+  // Подсказка по клавишам — из той же конфигурации, что и обработчик (один источник).
+  function buildHotkeyHelp() {
+    var groups = {};
+    Object.keys(CONFIG.hotkeys).forEach(function (k) {
+      var a = CONFIG.hotkeys[k];
+      (groups[a[0]] = groups[a[0]] || []).push({key: k, value: a[1]});
+    });
+    function keyName(k) { return k === 'enter' ? 'Enter' : k.toUpperCase(); }
+    function sign(v) { return v > 0 ? '+' + v : (v < 0 ? '−' + (-v) : '0'); }
+    var parts = [];
+    if (groups.relevance) {
+      groups.relevance.forEach(function (x) {
+        parts.push([keyName(x.key), CONFIG.relevance_labels[x.value]]);
+      });
+    }
+    if (groups.sentiment) {
+      parts.push([groups.sentiment.map(function (x) { return keyName(x.key); }).join(' / '),
+        'тональность ' + groups.sentiment.map(function (x) { return sign(x.value); }).join(' / ')]);
+    }
+    if (groups.save) parts.push([keyName(groups.save[0].key), 'сохранить и далее']);
+    var box = $('hotkey-help');
+    box.appendChild(document.createTextNode('Клавиши: '));
+    parts.forEach(function (p, i) {
+      var b = document.createElement('b');
+      b.textContent = p[0];
+      box.appendChild(b);
+      box.appendChild(document.createTextNode(' — ' + p[1] + (i < parts.length - 1 ? '; ' : '. ')));
+    });
+    box.appendChild(document.createTextNode('Клавиши работают в любой раскладке — русской, казахской, ' +
+      'английской: важна клавиша, а не буква. В поле примечаний клавиши не действуют.'));
+  }
+  function buildStatic() {
+    $('title').textContent = CONFIG.title;
+    $('cb-version').textContent = CONFIG.codebook_version;
+    $('tool-version').textContent = CONFIG.tool_version;
+    $('pkg-hash').textContent = PACKAGE_SHA.slice(0, 16);
+    $('page-hash').textContent = PAGE_SHA.slice(0, 16);
+    choiceButtons('relevance', 'relevance', CONFIG.relevance_order, CONFIG.relevance_labels);
+    choiceButtons('sentiment', 'sentiment', CONFIG.sentiment_order, CONFIG.sentiment_labels);
+    buildHotkeyHelp();
+    ITEMS.forEach(function (it, i) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = it.id;
+      b.addEventListener('click', function () { go(i); });
+      $('nav-grid').appendChild(b);
+    });
+    $('save').textContent = CONFIG.save_label;
+  }
+  function renderForm() {
+    var L = draft.labels;
+    markButtons('relevance', L.relevance);
+    markButtons('sentiment', L.sentiment);
+    if ($('notes').value !== L.notes) $('notes').value = L.notes || '';
+  }
+  function appendLine(box, label, text) {
+    var p = document.createElement('div');
+    var b = document.createElement('b');
+    b.textContent = label;
+    p.appendChild(b);
+    p.appendChild(document.createTextNode(' ' + text));
+    box.appendChild(p);
+  }
+  function render() {
+    var item = ITEMS[state.cur], done = nSaved();
+    $('bar-fill').style.width = (100 * done / N) + '%';
+    $('progress-text').innerHTML = '';
+    var strong = document.createElement('b');
+    strong.textContent = 'Размечено: ' + done + ' / ' + N;
+    $('progress-text').appendChild(strong);
+    $('progress-text').appendChild(document.createTextNode(' · осталось ' + (N - done) + ' · позиция ' +
+      (state.cur + 1) + ' из ' + N + (state.cur === N - 1 ? ' · это последний документ' : '')));
+    var meta = $('doc-meta');
+    meta.textContent = '';
+    appendLine(meta, 'Документ:', item.id);
+    if (item.date) appendLine(meta, 'Дата:', item.date);
+    appendLine(meta, 'Длина:', item.word_count + ' слов');
+    $('doc-text').textContent = item.text;
+    $('doc-text').scrollTop = 0;
+    $('back').disabled = state.cur === 0;
+    $('next').disabled = state.cur === N - 1;
+    Array.prototype.forEach.call($('nav-grid').children, function (b, i) {
+      b.classList.toggle('saved', isSaved(ITEMS[i].id));
+      b.classList.toggle('cur', i === state.cur);
+    });
+    var status = state.exported_at ? 'Файл прогресса: ' + state.exported_at.slice(0, 16).replace('T', ' ') +
+      (state.since_export ? '; сохранений после него: ' + state.since_export + '.' : '; новых сохранений нет.') :
+      (done ? 'Файл прогресса ещё не сохранялся.' : '');
+    $('export-status').textContent = status;
+    renderForm();
+  }
+
+  // --- Навигация и сохранение ---
+  function show(index) {
+    state.cur = index;
+    var item = ITEMS[index];
+    itemState(item.id).ts.shown.push(nowIso());
+    persist();
+    startDraft(item);
+    render();
+  }
+  function go(index) {
+    if (index < 0 || index >= N || index === state.cur) return;
+    if (draft && draft.dirty && !window.confirm('Изменения в этом документе не сохранены и будут потеряны. Перейти?')) {
+      return;
+    }
+    flash(null);
+    show(index);
+  }
+  function problems() {
+    var p = [], L = draft.labels;
+    if (L.relevance === null) p.push('выберите РЕЛЕВАНТНОСТЬ (экономика / off_topic)');
+    if (L.sentiment === null) p.push('выберите ТОНАЛЬНОСТЬ (+1 / 0 / −1)');
+    if (L.relevance === 'off_topic' && L.sentiment !== null && L.sentiment !== 0) {
+      p.push('для off_topic тональность должна быть Нейтрал (0)');
+    }
+    return p;
+  }
+  // Напоминание каждые REMIND_EVERY сохранённых документов: перерыв и файл прогресса.
+  function hideReminder() { $('reminder').hidden = true; $('reminder').textContent = ''; }
+  function showReminder(done) {
+    var box = $('reminder');
+    box.textContent = '';
+    var p = document.createElement('div');
+    p.textContent = 'Сохранено ' + done + ' из ' + N + '. Пора сделать перерыв на 10 минут. ' +
+      'Если на сегодня всё — нажмите «Сохранить прогресс в файл».';
+    box.appendChild(p);
+    var row = document.createElement('div');
+    row.className = 'btns';
+    [['Сохранить прогресс в файл', doExport], ['Продолжить', hideReminder]].forEach(function (x) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = x[0];
+      b.addEventListener('click', x[1]);
+      row.appendChild(b);
+    });
+    box.appendChild(row);
+    box.hidden = false;
+  }
+  function save() {
+    var item = ITEMS[state.cur], p = problems();
+    if (p.length) { flash('error', 'Нельзя сохранить: ' + p.join('; ') + '.'); return; }
+    var before = nSaved();
+    var st = itemState(item.id);
+    FIELDS.forEach(function (f) { st.ts[f] = st.ts[f].concat(draft.ts[f]); });
+    st.ts.saved.push(nowIso());
+    st.labels = {relevance: draft.labels.relevance, sentiment: draft.labels.sentiment,
+                 notes: (draft.labels.notes || '').trim()};
+    st.saved = true;
+    state.unexported = true;
+    state.since_export += 1;
+    persist();
+    var done = nSaved();
+    if (REMIND_EVERY > 0 && done > before && done % REMIND_EVERY === 0 && done < N) showReminder(done);
+    if (state.cur === N - 1) {
+      startDraft(item);
+      render();
+      flash('success', 'Сохранено (' + item.id + '). Это последний документ: проверьте список ниже и нажмите ' +
+        '«Сохранить прогресс в файл» — этот файл и есть результат.');
+      return;
+    }
+    show(state.cur + 1);
+    flash('success', 'Сохранено (' + item.id + ').');
+  }
+
+  // --- Экспорт и восстановление ---
+  function fileName(coder) {
+    var safe = coder.replace(/[^0-9A-Za-zА-Яа-яЁёӘәҒғҚқҢңӨөҰұҮүІіҺһ_-]+/g, '_').slice(0, 40) || 'coder';
+    var t = nowIso().slice(0, 16).replace(/[-:]/g, '').replace('T', '_');
+    return 'agreement_v13_' + safe + '_' + t + '.json';
+  }
+  function download(text, name) {
+    var blob = new Blob([text], {type: 'application/json'});
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+  }
+  function doExport() {
+    var coder = ($('coder').value || '').trim();
+    if (!coder) {
+      flash('error', 'Введите имя разметчика — оно записывается в файл с результатом.');
+      $('coder').focus();
+      return;
+    }
+    state.coder = coder;
+    var items = ITEMS.map(function (it) {
+      var st = state.items[it.id], saved = !!(st && st.saved), L = saved ? st.labels : null;
+      return {id: it.id, saved: saved, relevance: L ? L.relevance : null, sentiment: L ? L.sentiment : null,
+              notes: L ? L.notes : null, ts: st ? st.ts : emptyTs()};
+    });
+    var done = items.filter(function (x) { return x.saved; }).length;
+    var payload = {format: CONFIG.export_format, format_version: CONFIG.export_format_version,
+                   tool_version: CONFIG.tool_version, package_kind: CONFIG.kind, package_id: CONFIG.package_id,
+                   package_sha256: PACKAGE_SHA, page_sha256: PAGE_SHA, coder: coder, started_at: state.started_at,
+                   exported_at: nowIso(), complete: done === N, user_agent: navigator.userAgent, items: items};
+    var body = JSON.stringify(payload);
+    var name = fileName(coder);
+    download('{"export_sha256":"' + sha256Hex(body) + '","payload":' + body + '}\n', name);
+    state.unexported = false;
+    state.since_export = 0;
+    state.exported_at = payload.exported_at;
+    persist();
+    hideReminder();
+    render();
+    flash('success', 'Прогресс сохранён в файл ' + name + ' (обычно — папка «Загрузки»): сохранено ' + done + ' из ' +
+      N + '.' + (done === N ? ' Разметка завершена — отправьте этот файл.' : ' Разметка не закончена: это резервная копия.'));
+  }
+  function maxMs(p) {
+    var m = Date.parse(p.exported_at) || 0;
+    p.items.forEach(function (x) {
+      Object.keys(x.ts || {}).forEach(function (k) {
+        (x.ts[k] || []).forEach(function (t) { m = Math.max(m, Date.parse(t) || 0); });
+      });
+    });
+    return m;
+  }
+  function restoreFrom(raw) {
+    var text = raw.replace(/^﻿/, '').replace(/\s+$/, '');
+    var m = EXPORT_HEAD.exec(text);
+    if (!m || text.charAt(text.length - 1) !== '}') { flash('error', 'Это не файл прогресса этого инструмента.'); return; }
+    var body = text.slice(m[0].length, -1);
+    if (sha256Hex(body) !== m[1]) { flash('error', 'Контрольная сумма не сходится: файл изменён после экспорта.'); return; }
+    var p;
+    try { p = JSON.parse(body); } catch (err) { flash('error', 'Файл прогресса не читается.'); return; }
+    if (p.package_sha256 !== PACKAGE_SHA || p.page_sha256 !== PAGE_SHA) {
+      flash('error', 'Этот файл сохранён в другом пакете или другой версии страницы.');
+      return;
+    }
+    var inFile = p.items.filter(function (x) { return x.saved; }).length;
+    if (!window.confirm('Восстановить: в файле сохранено ' + inFile + ' из ' + N + ' (сейчас в браузере ' + nSaved() +
+      '). Прогресс в браузере будет заменён. Продолжить?')) return;
+    var s = freshState();
+    s.coder = p.coder || '';
+    s.started_at = p.started_at;
+    s.exported_at = p.exported_at;
+    s.last_ms = maxMs(p);
+    p.items.forEach(function (x) {
+      s.items[x.id] = {saved: !!x.saved, ts: x.ts || emptyTs(), labels: x.saved ? {relevance: x.relevance,
+        sentiment: x.sentiment, notes: x.notes || ''} : null};
+    });
+    state = s;
+    $('coder').value = state.coder;
+    hideReminder();
+    var start = firstUnsaved();
+    show(start === -1 ? 0 : start);
+    flash('success', 'Восстановлено из файла: сохранено ' + inFile + ' из ' + N + '.');
+  }
+
+  // --- События ---
+  buildStatic();
+  $('coder').value = state.coder || '';
+  $('coder').addEventListener('change', function () { state.coder = $('coder').value.trim(); persist(); });
+  $('notes').addEventListener('input', function () { draft.labels.notes = $('notes').value; draft.dirty = true; });
+  $('notes').addEventListener('change', function () { draft.ts.notes.push(nowIso()); });
+  $('save').addEventListener('click', save);
+  $('back').addEventListener('click', function () { go(state.cur - 1); });
+  $('next').addEventListener('click', function () { go(state.cur + 1); });
+  $('export').addEventListener('click', doExport);
+  $('restore').addEventListener('change', function (e) {
+    var file = e.target.files && e.target.files[0];
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function () { restoreFrom(String(reader.result)); e.target.value = ''; };
+    reader.onerror = function () { flash('error', 'Файл не читается.'); e.target.value = ''; };
+    reader.readAsText(file, 'utf-8');
+  });
+  document.addEventListener('keydown', function (e) {
+    var t = e.target, tag = ((t && t.tagName) || '').toLowerCase();
+    if (tag === 'textarea' || tag === 'select' || (t && t.isContentEditable)) return;
+    if (tag === 'input' && ['checkbox', 'radio', 'button'].indexOf((t.type || '').toLowerCase()) < 0) return;
+    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    // Сначала символ клавиши; если он не клавиша инструмента (русская или казахская раскладка) — физическая
+    // клавиша по e.code.
+    var action = CONFIG.hotkeys[(e.key || '').toLowerCase()] || CONFIG.hotkeys[CONFIG.hotkey_codes[e.code || ''] || ''];
+    if (!action) return;
+    e.preventDefault();
+    if (action[0] === 'save') { if (!e.repeat) save(); return; }
+    setField(action[0], action[1]);
+  });
+
+  var first = firstUnsaved();
+  show(first === -1 ? Math.min(state.cur || 0, N - 1) : first);
+})();
+</script>
+</body>
+</html>

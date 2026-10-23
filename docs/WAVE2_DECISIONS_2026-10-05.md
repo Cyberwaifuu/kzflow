@@ -1904,3 +1904,99 @@ Recorded before the runs they concern.
 
 **I.** The sentiment dry run runs after the relevance run ends.
 
+
+## Agreement check under v1.3: pre-registration (2026-10-23)
+
+Recorded before the draw. It completes record H of «Decisions of 2026-10-22»: the author confirmed the size. Code: `scripts/agreement_v13.py`; page `scripts/agreement_tool.html`; import `scripts/coder2_import.py` (kind agreement); the author's form in `scripts/annotation_ui.py` (reduced form). Tests: `tests/test_agreement_v13.py`, `tests/test_annotation_ui_reduced.py`.
+
+**1. Size and order**.
+- n = 300, fixed now. No documents are added after any kappa is computed.
+- The package order is one random permutation, seed **20261024** (`ORDER_SEED`). Ids `AG-001` ... `AG-300` follow it. Both annotators get the same order.
+- **Deadline and fallback.** If not all 300 are labelled by both annotators by 2026-10-28 23:59 (Astana time), kappa is computed on the longest common prefix of that order, provided it has at least 200 documents.
+  - The times are the save events of the author's UI log (Unix seconds) and the save times in the second annotator's export (ISO with UTC offset, his browser's clock).
+  - Fewer than 200 in the common prefix: no kappa is computed under this pre-registration; any later computation is a recorded deviation.
+
+**2. The sample** (design of record H, p from relevance v1).
+- Frame: v5 with the relevance v1 scores (`data/filtered/all_documents_v5_scored_v1.parquet`, key `relevance_v1`, stage final). Excluded, in this order:
+  - documents without text;
+  - labelled documents: `in_training` of v1 and every `doc_id_v3` of `training_labels` (gold, rejection sample, wave 2 with all positions);
+  - the 10 calibration documents (point 5);
+  - near-duplicates of both, by the wave-2 rule: character 5-grams of the normalised text, Jaccard >= 4/5, exact search (`build_wave2_sample.near_duplicate_pairs`);
+  - documents of the calibration stories: fixed text stems per calibration document (`CALIB_STORY_STEMS`, Python `re`, case-insensitive; a group matches when all its stems are found). This keeps the answer of a calibration example away from a sample document of the same story, as `CALIB_OVERLAP` did in wave 2.
+- Allocation per layer: P3 70, P2 20, P1 5, P0 5 (100 per layer, 300 in total).
+- Simple random sampling without replacement within each stratum: stream `stratum_rng(20261023, stratum)`, documents sorted by `doc_id`. π = n_h / N_h, weight 1/π.
+- A stratum with N_h < n_h stops the draw (a design error).
+
+**3. Sealing** (as in the wave-2 pre-registration).
+- `agreement_v13.py draw` runs only on committed code and only once.
+- `sealed/` (git-ignored) holds the full key, the nonce and the draw report: item, document, order, stratum, band, p, N_h, n_h, π.
+- `data/annotation/agreement_v13/` (in git) holds:
+  - `agreement_v13_doc_ids.txt`, the sorted doc_ids without order or stratum;
+  - `agreement_v13_preregistration.json`: the rules (this record), the commitment SHA-256 of the key with its nonce (lines `<item>\t<doc_id>` in order), the SHA-256 of the doc_id list and the stratum table (N_h, n_h, π). It holds nothing per document.
+- The sample is sealed by the commit that adds these two files, before any labelling.
+- **Use restriction.** These labels are used only for agreement statistics, never for training or model selection.
+  - `training_labels.load_manifest` refuses any label file under `data/annotation/agreement_v13/`.
+  - `training_labels.load_training_labels` refuses any row whose document is in the doc_id list.
+  - A list that is missing or differs from its recorded SHA-256 is refused too.
+
+**4. Rules for both annotators.**
+- Codebook v1.3 (`50e9b59`, read from git) and the clarification sheet `docs/AGREEMENT_V13_CLARIFICATIONS.md`.
+- The sheet lists every clarification recorded since `50e9b59` that affects relevance or sentiment, each with its commit:
+  - #18 Kazakh «жұмыспен қамту», `095f00b`;
+  - §3.6 named benefit for a stated group, including social and charity projects, `344baa7`;
+  - §3.8 foreign cues, `d15f146`;
+  - history and biography in tree step 3, `fcb0af2`.
+- The sheet is shown to the author before sealing; the author compares it with the summary given to the second annotator.
+- The new page has no in-tool codebook summary, unlike the K2 page (it summarised v1.2.3). Otherwise the second annotator would have a rule source the author does not have.
+
+**5. Calibration.**
+- 10 documents outside the sample and outside every labelled set, one per case of the author's list:
+
+  | case | document | language |
+  |---|---|---|
+  | 1 | `tgpost_@KZgovernment:24734` | kz |
+  | 2 | `tgpost_@qazaqstantv:55329` | kz |
+  | 3 | `tgpost_@qazaqstantv:56136` | kz |
+  | 4 | `tgpost_@samrukkazynaofficial:9050` | kz |
+  | 5 | `tgcomment_@atamekenbusiness:573837` | ru |
+  | 6 | `tgpost_@tv24kz_kaz:52959` | kz |
+  | 7 | `tgpost_@bessimptomno:33627` | ru |
+  | 8 | `tgpost_@ulysmedia:24042` | kz |
+  | 9 | `tgpost_@kapitalkz:14812` | ru |
+  | 10 | `tgpost_@baidildinovoil:2668` | ru |
+
+- Checked on 2026-10-23: none of them is labelled and none is a near-duplicate of a labelled document; 6 are Kazakh.
+- The primary annotator labels them first, in the reduced form (`agreement_v13.py calibration-labelling`; positions C-01 ... C-10 shuffled with seed 20261026).
+- They go into the v1.3 calibration PDF for both annotators: the primary annotator's label and a one-line reason each.
+
+**6. Reduced form for both annotators.**
+- Fields: relevance (economic / `off_topic`) and sentiment (+1 / 0 / -1; `off_topic` sets 0 and requires 0); notes optional. No topics, confidence or code-switching.
+- **The author:** a blind file in the annotation UI, the same 300 documents in the same order, with the same text and date (Astana day) as the page.
+  - Before the second annotator's export is imported, the primary annotator's labels are frozen: `agreement_v13.py freeze` copies the file and its event log and records their SHA-256 in `agreement_v13_frozen_labels.json`.
+  - The import refuses without a valid freeze.
+- **The second annotator:** the offline page `AG_labelling_tool.html`. It keeps progress over several sessions: browser storage plus «Сохранить прогресс в файл» / «Восстановить из файла».
+- **The page-file hash (open task 4).**
+  - The page carries `page_sha256` = SHA-256 of the page file with this 64-character field set to zeros (`coder2_package.page_self_sha256`). A file cannot contain its own plain SHA-256; this is the standard way round it.
+  - Any changed byte outside the field breaks it, and the field must hold exactly that value. The plain file SHA-256 is recorded too.
+  - Every export carries `page_sha256`. `coder2_import.run_import_agreement` checks it against the page and against the value recorded at the package build, and refuses on any mismatch. It also refuses a different items block, labels outside the form, and an export made without the author's freeze.
+  - Incomplete exports are accepted: the deadline rule selects the population.
+
+**7. Statistics** (as the wave-2 kappa answers of 2026-10-19).
+- Relevance κ and Gwet AC1 on all documents of the population; sentiment κ and linear-weighted κ on documents both annotators labelled economic; four-class κ {-1, 0, +1, `off_topic`}; percent agreement; prevalence per annotator.
+- Unweighted on the sample, with the layer mix reported.
+- 95 % percentile bootstrap: documents resampled, subsets recomputed, undefined resamples counted and excluded; B = 2000, seed **20261025**.
+- Decision on point estimates: κ >= 0.6 accepted; < 0.6: review the disagreements and revise the codebook as a new recorded version.
+- **Open for the author:** a design-weighted (1/π) estimate as a secondary description. It is not coded; the weights are recorded with the key.
+
+**Status (2026-10-23).**
+- The relevance v1 scoring of v5 has not run yet (no `all_documents_v5_scored_v1.parquet`), so the draw waits for it.
+- The code and tests are in branch `wt/agreement-2026-10-23` (worktree), merged after the relevance run.
+- Order of the remaining steps:
+  1. relevance v1 scoring;
+  2. merge;
+  3. the author confirms the sheet and labels the calibration;
+  4. `draw` and sealing commit;
+  5. `labelling` and the calibration PDF;
+  6. `package`;
+  7. labelling until 2026-10-28 23:59;
+  8. `freeze`, `import`, `compute`.
