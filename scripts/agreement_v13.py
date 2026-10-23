@@ -4,10 +4,13 @@
 Кодбук v1.3 бойынша келісім тексерісі.
   venv\\Scripts\\python scripts\\agreement_v13.py calibration-check          калибровка: v5, размеченные, языки
   venv\\Scripts\\python scripts\\agreement_v13.py calibration-labelling      файл калибровки для автора
+  venv\\Scripts\\python scripts\\agreement_v13.py bands                      границы полос и размещение (до draw, в git)
+  venv\\Scripts\\python scripts\\agreement_v13.py record-pdfs --codebook-pdf <PDF> --sheet-pdf <PDF> [--instructions-pdf <PDF>]
   venv\\Scripts\\python scripts\\agreement_v13.py draw                       выборка и предрегистрация
   venv\\Scripts\\python scripts\\agreement_v13.py labelling                  слепой файл основного разметчика (сокращённая форма)
-  venv\\Scripts\\python scripts\\agreement_v13.py html --what codebook|sheet --out <файл.html>
-  venv\\Scripts\\python scripts\\agreement_v13.py package --codebook-pdf <PDF> --sheet-pdf <PDF> --calibration-pdf <PDF>
+  venv\\Scripts\\python scripts\\agreement_v13.py html --what codebook|sheet|instructions --out <файл.html>
+  venv\\Scripts\\python scripts\\agreement_v13.py package --codebook-pdf <PDF> --sheet-pdf <PDF> --instructions-pdf <PDF>
+      --calibration-pdf <PDF>
   venv\\Scripts\\python scripts\\agreement_v13.py freeze                     снимок меток основного разметчика (SHA-256)
   venv\\Scripts\\python scripts\\agreement_v13.py import --export <файл.json>
   venv\\Scripts\\python scripts\\agreement_v13.py compute
@@ -68,6 +71,8 @@ RESULTS_PATH: Path = PROJECT_ROOT / "logs" / "agreement_v13" / "agreement_kappa.
 SCORED_V1_PATH: Path = PROJECT_ROOT / "data" / "filtered" / "all_documents_v5_scored_v1.parquet"
 SCORED_KEY = b"relevance_v1"
 TEMPLATE_PATH: Path = Path(__file__).resolve().parent / "agreement_tool.html"
+PDF_NAMES: dict[str, str] = {"codebook": "annotation_guidelines_v1.3.pdf", "sheet": "clarifications_v1.3.pdf",
+                             "instructions": "instructions_v1.3.pdf", "calibration": "calibration_v1.3.pdf"}
 
 # Решение 2026-10-23
 N_TOTAL = 300
@@ -80,6 +85,14 @@ ORDER_SEED = 20261024
 BOOT_SEED = 20261025
 BOOT_B = 2000
 CALIB_ORDER_SEED = 20261026
+WEIGHTED_BOOT_SEED = 20261027
+BANDS_RECORD_NAME = "agreement_v13_bands.json"          # границы и размещение - в git до жеребьёвки
+RULES_PDFS_NAME = "agreement_v13_rules_pdfs.json"       # SHA-256 PDF правил, отправленных до жеребьёвки
+PDF_DIRNAME = "pdf"
+INSTRUCTIONS_PATH: Path = PROJECT_ROOT / "docs" / "AGREEMENT_V13_INSTRUCTIONS.md"
+WAVE2_TOTALS_PATH: Path = PROJECT_ROOT / "data" / "annotation" / "wave2" / "kappa_drift_totals.json"
+COMPARISON_NOTE = ("descriptive only: the samples differ in on-topic share, and v1.3 was written after reviewing the "
+                   "disagreements with this same second annotator")
 ITEM_FORMAT = "AG-{:03d}"
 ITEM_RE = re.compile(r"^AG-\d{3}$")
 ASTANA = timezone(timedelta(hours=5))
@@ -108,6 +121,12 @@ CALIBRATION: dict[str, int] = {
     "tgpost_@kapitalkz:14812": 9,             # сделка казахстанской компании без оценки -> 0
     "tgpost_@baidildinovoil:2668": 10,        # блогер: «долго, дорого и неэффективно» -> -1
 }
+# Ответы случаев калибровки из списка автора (2026-10-23): (релевантность, тональность).
+CALIB_EXPECTED: dict[int, tuple[str, int]] = {1: ("economic", 0), 2: ("economic", 1), 3: ("economic", 0),
+                                              4: ("economic", 1), 5: ("economic", -1), 6: ("off_topic", 0),
+                                              7: ("off_topic", 0), 8: ("off_topic", 0), 9: ("economic", 0),
+                                              10: ("economic", -1)}
+CALIB_ANSWERS_NAME = "calibration_v13_answers.json"     # причины в одну строку (в git)
 # Сюжеты калибровки (Python re, без учёта регистра): группа срабатывает, если найдены все её основы.
 CALIB_STORY_STEMS: dict[str, tuple[tuple[str, ...], ...]] = {
     "tgpost_@KZgovernment:24734": ((r"228 мың", r"жұмыспен қамт"), (r"228 тыс", r"занятост|трудоустр")),
@@ -298,14 +317,21 @@ def rules_record() -> dict:
         "no_additions": "no documents are added after any kappa is computed",
         "use": USE_RESTRICTION, "codebook_commit": CODEBOOK_COMMIT,
         "seeds": {"draw": DRAW_SEED, "package_order": ORDER_SEED, "bootstrap": BOOT_SEED,
-                  "calibration_order": CALIB_ORDER_SEED},
-        "statistics": "relevance kappa and Gwet AC1 (all documents of the population); sentiment kappa and linear "
-                      "weighted kappa on documents both annotators labelled economic; four-class kappa {-1, 0, +1, "
-                      "off_topic}; percent agreement; prevalence per annotator; unweighted on the sample, layer mix "
-                      "reported; 95 % percentile bootstrap, documents resampled, subsets recomputed, undefined "
-                      f"resamples counted and excluded, B = {BOOT_B}",
-        "decision": "point estimates: kappa >= 0.6 accepted; < 0.6 review the disagreements and revise the codebook "
-                    "as a new recorded version",
+                  "weighted_bootstrap": WEIGHTED_BOOT_SEED, "calibration_order": CALIB_ORDER_SEED},
+        "primary": "unweighted Cohen's kappa on the labelled documents of the population: relevance on all, "
+                   "sentiment on documents both annotators labelled economic (the 2026-10-19 plan); 95 % percentile "
+                   "bootstrap, documents resampled, subsets recomputed, undefined resamples counted and excluded, "
+                   f"B = {BOOT_B}",
+        "also_reported": "relevance Gwet AC1, sentiment linear-weighted kappa, four-class kappa {-1, 0, +1, off_topic}, "
+                         "percent agreement, prevalence per annotator, layer mix",
+        "secondary": "design-weighted (1/pi) kappa as a description: relevance, sentiment (both economic), four-class; "
+                     f"bootstrap within strata (layer x band), B = {BOOT_B}, seed {WEIGHTED_BOOT_SEED}",
+        "wave2_comparison": COMPARISON_NOTE + "; the on-topic share of both samples and Gwet AC1 are reported "
+                                              "alongside kappa",
+        "failed_check": f"a common prefix shorter than {MIN_PREFIX}: no kappa under this pre-registration; reported "
+                        "as a failed check",
+        "decision": "point estimates of the primary statistics: kappa >= 0.6 accepted; < 0.6 review the disagreements "
+                    "and revise the codebook as a new recorded version",
     }
 
 
@@ -614,6 +640,124 @@ def kappa_report(f: pd.DataFrame, B: int = BOOT_B, seed: int = BOOT_SEED) -> dic
             "layers": {str(k): int(v) for k, v in f["layer"].value_counts().sort_index().items()}}
 
 
+def weighted_kappa(a, b, w, categories: tuple) -> float | None:
+    """κ Коэна с весами документов w (1/π): доли согласия и категорий - взвешенные. Пусто или pe = 1 - None."""
+    a, b, w = list(a), list(b), np.asarray(w, dtype=float)
+    if not len(a) == len(b) == len(w):
+        raise ValueError("разная длина")
+    total = float(w.sum())
+    if not a or total <= 0:
+        return None
+    po = float(sum(wi for x, y, wi in zip(a, b, w) if x == y)) / total
+    pa = {c: float(sum(wi for x, wi in zip(a, w) if x == c)) / total for c in categories}
+    pb = {c: float(sum(wi for x, wi in zip(b, w) if x == c)) / total for c in categories}
+    pe = sum(pa[c] * pb[c] for c in categories)
+    return None if 1 - pe <= 1e-15 else (po - pe) / (1 - pe)
+
+
+def weighted_pairs(f: pd.DataFrame) -> dict[str, tuple[list, list, np.ndarray, tuple]]:
+    """Вторичные статистики: значения обоих, веса 1/π и категории; тональность - на обоих-экономика."""
+    w = f["weight"].to_numpy(dtype=float)
+    pairs = stat_pairs(f.assign(layer=""))
+    both = ((f["o_rel"] == "economic") & (f["c_rel"] == "economic")).to_numpy()
+    return {"relevance": (*pairs["relevance"][:2], w, REL_CATS),
+            "sentiment": (*pairs["sentiment"][:2], w[both], wk.SENT_CATS),
+            "four_class": (*pairs["four_class"][:2], w, wk.FOUR_CATS)}
+
+
+def weighted_table(f: pd.DataFrame) -> dict[str, dict]:
+    """Оценки взвешенной каппы, n и сумма весов каждой вторичной статистики."""
+    return {name: {"estimate": weighted_kappa(a, b, w, cats), "n": len(a), "weight_sum": float(np.sum(w))}
+            for name, (a, b, w, cats) in weighted_pairs(f).items()}
+
+
+def stratified_bootstrap(f: pd.DataFrame, B: int = BOOT_B, seed: int = WEIGHTED_BOOT_SEED) -> dict[str, dict]:
+    """Перцентильный бутстрэп взвешенной каппы: документы с возвращением внутри каждой страты популяции."""
+    rng = np.random.default_rng(seed)
+    groups = [np.flatnonzero((f["stratum"] == h).to_numpy()) for h in sorted(set(f["stratum"]))]
+    draws: dict[str, list[float]] = {}
+    undefined: dict[str, int] = {}
+    for _ in range(B):
+        g = f.iloc[np.concatenate([rng.choice(ix, size=len(ix), replace=True) for ix in groups])]
+        for name, (a, b, w, cats) in weighted_pairs(g).items():
+            v = weighted_kappa(a, b, w, cats)
+            draws.setdefault(name, [])
+            undefined.setdefault(name, 0)
+            if v is None:
+                undefined[name] += 1
+            else:
+                draws[name].append(v)
+    out = {}
+    for name, vals in draws.items():
+        lo, hi = (np.quantile(vals, [0.025, 0.975]) if vals else (None, None))
+        out[name] = {"lo": None if lo is None else float(lo), "hi": None if hi is None else float(hi),
+                     "undefined": undefined[name], "defined": len(vals)}
+    return out
+
+
+def wave2_reference(path: Path = WAVE2_TOTALS_PATH) -> dict:
+    """Каппа волны 2 по v1.2.3 (первичная популяция, агрегаты из git) - только для описания рядом."""
+    d = json.loads(path.read_text(encoding="utf-8"))
+    st = d["kappa"]["primary"]["statistics"]
+    prev = st["relevance"]["prevalence"]
+    return {"source": path.relative_to(PROJECT_ROOT).as_posix(), "source_sha256": cp.file_sha256(path),
+            "codebook": "1.2.3", "n": int(d["kappa"]["primary"]["n_population"]),
+            **{s: round(float(st[s]["estimate"]), 3) for s in ("relevance", "relevance_ac1", "sentiment", "four_class")},
+            "on_topic_share": {"owner": prev["owner"]["on_topic"], "coder2": prev["coder2"]["on_topic"]}}
+
+
+# Записи до жеребьёвки
+def bands_record(meta: dict, scored_sha256: str) -> dict:
+    """Точные границы полос (float32) и размещение по полосам; порог не строго в (0.05, 0.5) - остановка."""
+    t = float(meta["threshold_p_on_topic"])
+    try:
+        cuts = band_cuts(t)
+    except ValueError:
+        raise SystemExit(f"порог v1 {t} не строго между {P_LOW} и {P_HIGH}: жеребьёвка остановлена, "
+                         "границы полос не придумываются: нужно решение владельца") from None
+    e = [float(np.float32(c)) for c in cuts]
+    return {"threshold_p_on_topic": t, "edges": e, "comparison": "float32, intervals [a, b)",
+            "intervals": {"P0": f"p < {e[0]}", "P1": f"{e[0]} <= p < {e[1]}", "P2": f"{e[1]} <= p < {e[2]}",
+                          "P3": f"p >= {e[2]}"},
+            "allocation_per_layer": dict(BAND_ALLOCATION), "allocation": allocation(),
+            "scored_file_sha256": scored_sha256, "scored_commit": meta.get("commit"),
+            "model_sha256": meta.get("model_sha256")}
+
+
+def check_bands(record: dict, meta: dict, scored_sha256: str) -> list[str]:
+    """Расхождения записи полос с файлом скоринга, по которому идёт жеребьёвка (пусто - совпадает)."""
+    problems = []
+    if float(meta["threshold_p_on_topic"]) != record.get("threshold_p_on_topic"):
+        problems.append("порог в файле скоринга ≠ записанному")
+    if scored_sha256 != record.get("scored_file_sha256"):
+        problems.append("файл скоринга ≠ записанному (SHA-256)")
+    if record.get("allocation") != allocation():
+        problems.append("размещение ≠ записанному")
+    try:
+        if record.get("edges") != bands_record(meta, scored_sha256)["edges"]:
+            problems.append("границы полос ≠ записанным")
+    except SystemExit as exc:
+        problems.append(str(exc))
+    return problems
+
+
+def rules_pdfs_record(files: dict[str, Path]) -> dict:
+    """SHA-256 PDF правил, отправленных второму разметчику до жеребьёвки."""
+    return {name: {"file": p.name, "sha256": cp.file_sha256(p), "bytes": p.stat().st_size} for name, p in files.items()}
+
+
+def check_rules_pdfs(record: dict, files: dict[str, Path]) -> list[str]:
+    """Пакет берёт ровно отправленные PDF: каждый записанный - с тем же SHA-256."""
+    problems = []
+    for name, rec in record.items():
+        p = files.get(name)
+        if p is None or not p.is_file():
+            problems.append(f"нет PDF «{name}»")
+        elif cp.file_sha256(p) != rec["sha256"]:
+            problems.append(f"PDF «{name}» ≠ отправленному (SHA-256)")
+    return problems
+
+
 # 7. Калибровка / Калибрлеу
 def calibration_check(v5_path: Path = rv.V5_PATH) -> dict:
     """Документы калибровки на настоящих данных: есть в v5, вне размеченных и их почти-копий, языки (счётчики)."""
@@ -625,6 +769,57 @@ def calibration_check(v5_path: Path = rv.V5_PATH) -> dict:
     return {"in_v5": int(len(v5)), "labelled": len(set(ids) & set(labels["doc_id_v3"].astype(str))),
             "near_duplicates_of_labelled": len({p[0] for p in pairs}), "kz": int((v5["language"] == "kz").sum()),
             "by_language": v5["language"].value_counts().to_dict()}
+
+
+def calibration_mismatches(owner: dict[int, tuple]) -> list[int]:
+    """Случаи, где метка основного разметчика (релевантность, тональность) ≠ ответу случая или отсутствует."""
+    return sorted(c for c, exp in CALIB_EXPECTED.items() if tuple(owner.get(c) or ()) != exp)
+
+
+def calibration_html(docs: list[dict]) -> str:
+    """Калибровочный PDF: 10 документов по случаям - текст как есть (экранирован), ответ, причина."""
+    rel = {"economic": "экономика", "off_topic": "off_topic"}
+    sign = {1: "+1", 0: "0", -1: "−1"}
+    parts = []
+    for d in sorted(docs, key=lambda x: x["case"]):
+        answer = rel[d["relevance"]] + ("" if d["relevance"] == "off_topic" else f", тональность {sign[d['sentiment']]}")
+        meta = f"{'комментарий' if d['is_comment'] else 'пост'} · {d['date']} · {d['word_count']} слов"
+        parts.append(f"<h2>Пример {d['case']}</h2>\n<p class=\"meta\">{html_lib.escape(meta)}</p>\n"
+                     f"<div class=\"doc\">{html_lib.escape(d['text'])}</div>\n"
+                     f"<p><b>Ответ:</b> {html_lib.escape(answer)}</p>\n<p><b>Причина:</b> {html_lib.escape(d['reason'])}</p>")
+    style = cp.GUIDELINES_CSS + ".doc{white-space:pre-wrap;border:1px solid #ccc;padding:8px;}.meta{color:#555;}"
+    return ("<!doctype html>\n<html lang=\"ru\">\n<head>\n<meta charset=\"utf-8\">\n"
+            "<title>Калибровка v1.3</title>\n<style>" + style + "</style>\n</head>\n<body>\n"
+            "<h1>Калибровка v1.3: 10 разобранных примеров</h1>\n"
+            "<p>Документы не входят в проверку согласия. Ответ — метка основного разметчика по кодбуку v1.3 и листу "
+            "уточнений; причина — одна строка. Сначала прочитайте текст и решите сами, потом сверьтесь с ответом.</p>\n"
+            + "\n".join(parts) + "\n</body>\n</html>\n")
+
+
+def run_calibration_html(out_dir: Path, out: Path) -> int:
+    """HTML калибровочного PDF из меток основного разметчика (файл калибровки), карты и причин; расхождение - стоп."""
+    folder = out_dir / CALIB_DIRNAME
+    lab = pd.read_parquet(folder / CALIB_LABELLING_NAME)
+    cmap = {x["item_id"]: x for x in json.loads((folder / CALIB_MAP_NAME).read_text(encoding="utf-8"))["items"]}
+    reasons = {int(k): v for k, v in json.loads((folder / CALIB_ANSWERS_NAME).read_text(encoding="utf-8")).items()}
+    docs, owner = [], {}
+    for r in lab.itertuples():
+        case = int(cmap[r.doc_id]["case"])
+        if not H.is_missing(r.label_relevance) and not H.is_missing(r.label_sentiment):
+            owner[case] = (str(r.label_relevance), int(r.label_sentiment))
+        docs.append({"case": case, "text": r.text, "date": r.date, "word_count": int(r.word_count),
+                     "is_comment": bool(r.is_comment), "relevance": owner.get(case, (None,))[0],
+                     "sentiment": owner.get(case, (None, None))[1], "reason": reasons.get(case, "")})
+    bad = calibration_mismatches(owner)
+    if bad:
+        raise SystemExit(f"метки владельца ≠ ответам случаев {bad} (или не размечены) — PDF не собирается, решает "
+                         "владелец")
+    if sorted(reasons) != sorted(CALIBRATION.values()) or not all(reasons.values()):
+        raise SystemExit("причина нужна у каждого из 10 случаев")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(calibration_html(docs).encode("utf-8"))
+    print(json.dumps({"html": str(out), "cases": len(docs)}, ensure_ascii=False))
+    return 0
 
 
 def calibration_key(seed: int = CALIB_ORDER_SEED) -> pd.DataFrame:
@@ -667,6 +862,13 @@ def run_draw(scored: Path, out_dir: Path) -> int:
         raise SystemExit(f"выборка уже есть, не перезаписывается: {existing}")
     meta = scored_metadata(scored)
     threshold = float(meta["threshold_p_on_topic"])
+    scored_sha = cp.file_sha256(scored)
+    bands_path = out_dir / BANDS_RECORD_NAME
+    if not bands_path.is_file():
+        raise SystemExit(f"нет {BANDS_RECORD_NAME}: границы полос записываются (`bands`) и коммитятся до жеребьёвки")
+    problems = check_bands(json.loads(bands_path.read_text(encoding="utf-8")), meta, scored_sha)
+    if problems:
+        raise SystemExit(f"{BANDS_RECORD_NAME} не совпадает с файлом скоринга: {problems}")
     docs = pq.read_table(scored, columns=["doc_id", "actor_type", "p_on_topic", "in_training", "text", "source",
                                           "language", "word_count"]).to_pandas()
     labels = TL.load_training_labels()
@@ -688,7 +890,7 @@ def run_draw(scored: Path, out_dir: Path) -> int:
                                "labels_not_in_training": len(labelled - in_training)},
               "scored": {"path": scored.relative_to(PROJECT_ROOT).as_posix() if scored.is_relative_to(PROJECT_ROOT)
                          else str(scored), "commit": meta.get("commit"), "model_sha256": meta.get("model_sha256"),
-                         "threshold_p_on_topic": threshold, "file_sha256": cp.file_sha256(scored)},
+                         "threshold_p_on_topic": threshold, "file_sha256": scored_sha},
               "band_cuts": list(band_cuts(threshold)), "frame_by_stratum": {h: int(N.get(h, 0)) for h in sorted(alloc)},
               "checks": checks,
               "sanity": {"rows": int(len(key)), "by_layer": key["actor_type"].value_counts().to_dict(),
@@ -742,7 +944,10 @@ def run_html(what: str, out: Path) -> int:
     md = codebook_at_commit() if what == "codebook" else SHEET_PATH.read_text(encoding="utf-8")
     if what == "codebook" and cp.codebook_version(md) != "1.3":
         raise SystemExit("кодбук не v1.3")
-    page = cp.guidelines_html(md) if what == "codebook" else doc_html(md, "Лист уточнений к кодбуку v1.3")
+    if what == "instructions":
+        md = INSTRUCTIONS_PATH.read_text(encoding="utf-8")
+    titles = {"sheet": "Лист уточнений к кодбуку v1.3", "instructions": "Проверка согласия v1.3 — инструкция"}
+    page = cp.guidelines_html(md) if what == "codebook" else doc_html(md, titles[what])
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(page.encode("utf-8"))
     print(json.dumps({"html": str(out), "sha256": cp.file_sha256(out)}, ensure_ascii=False))
@@ -750,9 +955,15 @@ def run_html(what: str, out: Path) -> int:
 
 
 def run_package(out_dir: Path, pdfs: dict[str, Path]) -> int:
-    """Страница второго разметчика и три PDF в sealed/package/; хеши - в запись (один раз)."""
+    """Страница второго разметчика и четыре PDF в sealed/package/; PDF правил - ровно отправленные; хеши - в запись."""
     identity = rv.run_identity()
     require_clean(identity)
+    rules_path = out_dir / RULES_PDFS_NAME
+    if not rules_path.is_file():
+        raise SystemExit(f"нет {RULES_PDFS_NAME}: PDF правил записываются (`record-pdfs`) до пакета")
+    problems = check_rules_pdfs(json.loads(rules_path.read_text(encoding="utf-8")), pdfs)
+    if problems:
+        raise SystemExit(f"PDF пакета ≠ отправленным: {problems}")
     key = verify_sealed_key(out_dir)
     lab = build_labelling(key, v5_rows(key["doc_id"].tolist()))
     owner_path = out_dir / LABELLING_DIRNAME / LABELLING_NAME
@@ -765,8 +976,7 @@ def run_package(out_dir: Path, pdfs: dict[str, Path]) -> int:
     folder = out_dir / SEALED_DIRNAME / PACKAGE_DIRNAME
     folder.mkdir(parents=True, exist_ok=True)
     status = {PAGE_NAME: cp.write_once(page, folder / PAGE_NAME)}
-    names = {"codebook": "annotation_guidelines_v1.3.pdf", "sheet": "clarifications_v1.3.pdf",
-             "calibration": "calibration_v1.3.pdf"}
+    names = PDF_NAMES
     shas = {}
     for what, src in pdfs.items():
         if not src.is_file() or src.suffix.lower() != ".pdf":
@@ -784,6 +994,43 @@ def run_package(out_dir: Path, pdfs: dict[str, Path]) -> int:
     append_record(out_dir, "package", record)
     print(json.dumps({"status": status, "page_sha256": emb[:16], "items_sha256": record["items_sha256"][:16]},
                      ensure_ascii=False, indent=2))
+    return 0
+
+
+def run_bands(scored: Path, out_dir: Path) -> int:
+    """Записать точные границы полос и размещение по файлу скоринга v1 (до жеребьёвки; один раз)."""
+    meta = scored_metadata(scored)
+    rec = bands_record(meta, cp.file_sha256(scored))
+    path = out_dir / BANDS_RECORD_NAME
+    if path.exists():
+        if json.loads(path.read_text(encoding="utf-8")) != rec:
+            raise SystemExit(f"{BANDS_RECORD_NAME} уже записан для другого файла скоринга — не перезаписывается")
+    else:
+        atomic_write_json(rec, path)
+    print(json.dumps({k: rec[k] for k in ("threshold_p_on_topic", "edges", "intervals", "allocation_per_layer")},
+                     ensure_ascii=False, indent=2))
+    return 0
+
+
+def run_record_pdfs(out_dir: Path, files: dict[str, Path]) -> int:
+    """PDF правил, отправленные до жеребьёвки: копии в pdf/ (в git) и SHA-256 (один раз)."""
+    folder = out_dir / PDF_DIRNAME
+    copied = {}
+    for name, src in files.items():
+        if not src.is_file() or src.suffix.lower() != ".pdf":
+            raise SystemExit(f"{src}: нет PDF ({name})")
+        cp.write_once(src.read_bytes(), folder / PDF_NAMES[name])
+        copied[name] = folder / PDF_NAMES[name]
+    rec = rules_pdfs_record(copied)
+    path = out_dir / RULES_PDFS_NAME
+    if path.exists():
+        old = json.loads(path.read_text(encoding="utf-8"))
+        if any(k in old and old[k] != v for k, v in rec.items()):
+            raise SystemExit(f"{RULES_PDFS_NAME}: PDF уже отправлены с другими SHA-256 — изменение только по решению "
+                             "владельца")
+        rec = {**old, **rec}
+    atomic_write_json(rec, path)
+    print(json.dumps({k: v["sha256"] for k, v in rec.items()}, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -833,7 +1080,10 @@ def run_compute(out_dir: Path, out_path: Path = RESULTS_PATH, B: int = BOOT_B) -
                             done_by_deadline(last_saves_coder(coder)))
     out = {"run_identity": rv.run_identity(), "deadline": DEADLINE.isoformat(), "min_prefix": MIN_PREFIX,
            "population": {k: pop[k] for k in ("n", "complete", "defined")}}
-    if pop["defined"]:
+    if not pop["defined"]:
+        out["status"] = "failed_check"
+        out["reason"] = f"common prefix labelled by both by the deadline: {pop['n']} < {MIN_PREFIX}; no kappa"
+    else:
         n = pop["n"]
         empty = int(owner[["label_relevance", "label_sentiment"]].iloc[:n].isna().any(axis=1).sum()
                     + coder[["label_relevance", "label_sentiment"]].iloc[:n].isna().any(axis=1).sum())
@@ -843,8 +1093,25 @@ def run_compute(out_dir: Path, out_path: Path = RESULTS_PATH, B: int = BOOT_B) -
                           "c_rel": coder["label_relevance"].iloc[:n].to_numpy(),
                           "o_sent": owner["label_sentiment"].iloc[:n].astype(int).to_numpy(),
                           "c_sent": coder["label_sentiment"].iloc[:n].astype(int).to_numpy(),
-                          "layer": key["actor_type"].iloc[:n].to_numpy()})
-        out["kappa"] = kappa_report(f, B, BOOT_SEED)
+                          "layer": key["actor_type"].iloc[:n].to_numpy(), "stratum": key["stratum"].iloc[:n].to_numpy(),
+                          "weight": key["weight"].iloc[:n].to_numpy(dtype=float)})
+        out["status"] = "computed"
+        out["primary"] = kappa_report(f, B, BOOT_SEED)
+        wtab = weighted_table(f)
+        wboot = stratified_bootstrap(f, B, WEIGHTED_BOOT_SEED)
+        for name, row in wtab.items():
+            row["ci"] = [wboot[name]["lo"], wboot[name]["hi"]]
+            row["undefined_resamples"] = wboot[name]["undefined"]
+        out["secondary_weighted"] = {"statistics": wtab, "bootstrap": {"B": B, "seed": WEIGHTED_BOOT_SEED,
+                                                                       "resampling": "within strata (layer x band)"}}
+        prim = out["primary"]["statistics"]
+        out["description"] = {
+            "note": COMPARISON_NOTE,
+            "this_sample": {"n": n, "codebook": "1.3",
+                            "on_topic_share": {"owner": float((f["o_rel"] == "economic").mean()),
+                                               "coder2": float((f["c_rel"] == "economic").mean())},
+                            **{s: prim[s]["estimate"] for s in ("relevance", "relevance_ac1", "sentiment", "four_class")}},
+            "wave2": wave2_reference()}
     out_path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_json(out, out_path, default=bws.fa._json_default)
     return out
@@ -875,11 +1142,22 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     lb = sub.add_parser("labelling", help="слепой файл владельца")
     lb.add_argument("--out-dir", type=Path, default=AGREE_DIR)
     h = sub.add_parser("html", help="HTML для печати в PDF")
-    h.add_argument("--what", choices=("codebook", "sheet"), required=True)
+    h.add_argument("--what", choices=("codebook", "sheet", "instructions"), required=True)
     h.add_argument("--out", type=Path, required=True)
+    ch = sub.add_parser("calibration-html", help="HTML калибровочного PDF из меток владельца")
+    ch.add_argument("--out", type=Path, required=True)
+    ch.add_argument("--out-dir", type=Path, default=AGREE_DIR)
+    bd = sub.add_parser("bands", help="границы полос и размещение до жеребьёвки")
+    bd.add_argument("--scored", type=Path, default=SCORED_V1_PATH)
+    bd.add_argument("--out-dir", type=Path, default=AGREE_DIR)
+    rp = sub.add_parser("record-pdfs", help="SHA-256 PDF правил, отправленных до жеребьёвки")
+    for name in ("codebook", "sheet", "instructions"):
+        rp.add_argument(f"--{name}-pdf", type=Path)
+    rp.add_argument("--out-dir", type=Path, default=AGREE_DIR)
     pk = sub.add_parser("package", help="пакет второго разметчика")
     pk.add_argument("--codebook-pdf", type=Path, required=True)
     pk.add_argument("--sheet-pdf", type=Path, required=True)
+    pk.add_argument("--instructions-pdf", type=Path, required=True)
     pk.add_argument("--calibration-pdf", type=Path, required=True)
     pk.add_argument("--out-dir", type=Path, default=AGREE_DIR)
     fz = sub.add_parser("freeze", help="снимок меток владельца")
@@ -905,17 +1183,26 @@ def main(argv: list[str] | None = None) -> int:
         return run_labelling(args.out_dir)
     if args.command == "html":
         return run_html(args.what, args.out)
+    if args.command == "calibration-html":
+        return run_calibration_html(args.out_dir, args.out)
+    if args.command == "bands":
+        return run_bands(args.scored, args.out_dir)
+    if args.command == "record-pdfs":
+        files = {n: getattr(args, f"{n}_pdf") for n in ("codebook", "sheet", "instructions") if getattr(args, f"{n}_pdf")}
+        return run_record_pdfs(args.out_dir, files)
     if args.command == "package":
         return run_package(args.out_dir, {"codebook": args.codebook_pdf, "sheet": args.sheet_pdf,
-                                          "calibration": args.calibration_pdf})
+                                          "instructions": args.instructions_pdf, "calibration": args.calibration_pdf})
     if args.command == "freeze":
         return run_freeze(args.out_dir)
     if args.command == "import":
         return run_import(args.export, args.out_dir)
     if args.command == "compute":
         out = run_compute(args.out_dir)
-        print(json.dumps({"population": out["population"],
-                          "estimates": {k: v["estimate"] for k, v in out.get("kappa", {}).get("statistics", {}).items()}},
+        print(json.dumps({"status": out["status"], "population": out["population"],
+                          "primary": {k: v["estimate"] for k, v in out.get("primary", {}).get("statistics", {}).items()},
+                          "secondary_weighted": {k: v["estimate"] for k, v in
+                                                 out.get("secondary_weighted", {}).get("statistics", {}).items()}},
                          ensure_ascii=False, indent=2))
         return 0
     return 0

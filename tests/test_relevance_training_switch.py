@@ -273,10 +273,13 @@ def n1_mutants(base: Path) -> None:
              ("relevance_score подхватывает ключ v0", "score", fallback,
               "    return (cfg.get(\"final_threshold_all_labelled\") or cfg[\"final_threshold_all_620\"])[variant]",
               s7_with_score)]
+    needs = {"dry run пишет метрику": ("wave2:training_labels", "v5")}
     for i, (name, which, anchor, repl, run) in enumerate(cases):
         src = {"cv": cv_src, "sel": sel_src, "score": score_src}[which]
         if src.count(anchor) != 1:
             check(False, f"N1 мутант «{name}»: якорь встречается {src.count(anchor)} раз, нужен 1")
+            continue
+        if not all(ud.requires(n, OWNER, f"N1 мутант «{name}»", check) for n in needs.get(name, ())):
             continue
         saved, FAILURES, QUIET = FAILURES, [], True
         try:

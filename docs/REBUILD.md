@@ -36,7 +36,10 @@ The commands, their order and the selection step are recorded in `docs/WAVE2_DEC
 
 The rules are in `docs/WAVE2_DECISIONS_2026-10-05.md`, «Agreement check under v1.3: pre-registration». The commands, in order:
 - `venv\Scripts\python scripts\agreement_v13.py calibration-labelling`, then the primary annotator labels `data/annotation/agreement_v13/calibration/calibration_v13_for_labeling.parquet` in the UI.
-- `venv\Scripts\python scripts\agreement_v13.py draw` (needs `data/filtered/all_documents_v5_scored_v1.parquet`; once, committed code only), then `labelling`.
+- Rule PDFs before the draw: `agreement_v13.py html --what codebook|sheet|instructions --out <file.html>`, printed to PDF, then `agreement_v13.py record-pdfs --codebook-pdf <PDF> --sheet-pdf <PDF> [--instructions-pdf <PDF>]` (SHA-256 into `agreement_v13_rules_pdfs.json`).
+- `venv\Scripts\python scripts\agreement_v13.py bands` after the relevance v1 `finalize` (band edges and allocation; committed before the draw).
+- `venv\Scripts\python scripts\agreement_v13.py draw` (needs `data/filtered/all_documents_v5_scored_v1.parquet` and the committed bands record; once, committed code only), then `labelling`.
+- Calibration PDF after the primary annotator's labels: `agreement_v13.py calibration-html --out <file.html>`, printed to PDF.
 - The author's form: `venv\Scripts\python -m streamlit run scripts/annotation_ui.py -- --input data/annotation/agreement_v13/labelling/agreement_v13_for_labeling.parquet`.
 - `venv\Scripts\python scripts\agreement_v13.py package --codebook-pdf <PDF> --sheet-pdf <PDF> --calibration-pdf <PDF>`; then `freeze`, `import --export <file>`, `compute`.
 

@@ -1988,7 +1988,7 @@ Recorded before the draw. It completes record H of «Decisions of 2026-10-22»: 
 - Unweighted on the sample, with the layer mix reported.
 - 95 % percentile bootstrap: documents resampled, subsets recomputed, undefined resamples counted and excluded; B = 2000, seed **20261025**.
 - Decision on point estimates: κ >= 0.6 accepted; < 0.6: review the disagreements and revise the codebook as a new recorded version.
-- **Open for the author:** a design-weighted (1/π) estimate as a secondary description. It is not coded; the weights are recorded with the key.
+- The design-weighted (1/π) estimate: see «The answers before sealing», point 4.
 
 **Status (2026-10-23).**
 - The relevance v1 scoring of v5 has not run yet (no `all_documents_v5_scored_v1.parquet`), so the draw waits for it.
@@ -2002,3 +2002,88 @@ Recorded before the draw. It completes record H of «Decisions of 2026-10-22»: 
   6. `package`;
   7. labelling until 2026-10-28 23:59;
   8. `freeze`, `import`, `compute`.
+
+### The answers before sealing (2026-10-23, evening)
+
+Recorded before the draw. They replace the «proposed» and «open» items above.
+
+**1. Bands - confirmed.**
+- Edges: 0.05 | `threshold_p_on_topic` of v1 | 0.5, compared in float32, intervals [a, b).
+- `agreement_v13.py bands` writes the exact float32 edges and the allocation per band into `agreement_v13_bands.json`, with the SHA-256 of the scored file. It runs after `finalize`, and the file is committed before the draw.
+- `draw` refuses unless the scored file, its threshold, the edges and the allocation equal that record.
+- If the v1 threshold is not strictly between 0.05 and 0.5, `bands` stops before the draw and the author decides. No edges are improvised.
+
+**2. Deadline rule - confirmed** as stated in point 1 above: last save before 2026-10-29 00:00 +05:00; a re-save after the deadline excludes the item.
+
+**3. Fewer than 200 in the common prefix - confirmed.** No kappa is computed under this pre-registration. `compute` writes status `failed_check`, and the result is reported as a failed check.
+
+**4. Statistics.**
+- **Primary:** the unweighted Cohen's kappas on the labelled documents of the population, as in the 2026-10-19 plan:
+  - relevance on all documents;
+  - sentiment on the documents both annotators called economic.
+- **Secondary description:** design-weighted (1/π) kappa for relevance, sentiment (both economic) and four classes. The CI is a 95 % percentile bootstrap within strata (layer x band), B = 2000, seed **20261027**.
+- **Comparison with wave 2 (κ under v1.2.3) - descriptive only.**
+  - The samples differ in on-topic share, and v1.3 was written after reviewing the disagreements with this same second annotator.
+  - Reported alongside kappa: the on-topic share of both samples (each annotator) and Gwet's AC1.
+  - The wave-2 values are read from `data/annotation/wave2/kappa_drift_totals.json` (primary population, n = 100).
+
+**5. Calibration set approved. The clarification sheet: two candidate rules.**
+- **(a) A digest with one economic item in one line -> `off_topic`.** It is already in the v1.3 text (`50e9b59`):
+  - §0, tree step 3, last bullet: «Дайджест и календарь событий: один экономический пункт в одну строку -> `off_topic`…»;
+  - §3.10, table row «Дайджест (подборка новостей), календарь событий (v1.3)», with the constructed example.
+  - Not added to the sheet: the sheet lists only clarifications recorded after `50e9b59`.
+- **(b) Charity or cultural projects without a sum -> `off_topic`: not recorded. The author decides the wording, for the agreement check only.**
+  - **The v1.3 text contradicts it.** §0, tree step 1, lists «социальные проекты национальных компаний -> `other`» among economic objects, with no condition on a sum.
+  - **`344baa7`** says «the topic is `other` when a sum is named» and is silent on the case without a sum. It also says «there is no exception for charity, so that no new boundary between «social» and «economic» projects is drawn».
+  - **Counts (read-only).**
+    - Source: the training labels of the manifest (gold 500, rejection sample 120, wave 2 1,482), text = text_v5; economic = any topic other than `off_topic`.
+    - Markers (Python `re`, case-insensitive):
+      - charity: `\bблаготвор`, `\bмеценат`, `\bспонсор`, `\bдемеуші`, `\bқайырымдылық`, `\bcharity\b`, `\bsamruk-kazyna trust\b`, `\bинклюзи`, `\bсоциальн\w* проект`, `\bәлеуметтік жоба`, `\bпожертвов`, `\bмарафон`;
+      - culture: `\bкультурн\w* (проект|наслед|мероприят|программ|центр)`, `\bмәдени`, `\bтеатр`, `\bмузе[йяю]`, `\bконцерт`, `\bфестивал`, `\bвыставк`, `\bкөрме`, `\bбиблиотек`, `\bкітапхана`, `\bмұражай`.
+    - Groups:
+      - **a sum named:** a number followed by млн, млрд, трлн, тыс, мың, миллион, миллиард, триллион, тенге, теңге, тг, ₸, доллар, $, евро, € or рубл, or a currency sign before a number;
+      - **money named without a sum:** otherwise one of `\bденьг`, `\bденежн`, `\bсредств`, `\bфинансир`, `\bбюджет`, `\bгрант`, `\bинвестиц`, `\bпожертв`, `\bвыдел(ил|ен|ят)`, `\bпрофинансир`, `\bоплат`, `\bақша`, `\bқаражат`, `\bқаржы`, `\bинвестиция`, `\bсомасы`;
+      - **no money named:** neither.
+
+    | markers | group | economic | off_topic |
+    |---|---|---:|---:|
+    | charity | a sum named | 7 (gold 6, wave 2 1) | 0 |
+    | charity | money without a sum | 2 (wave 2 2) | 0 |
+    | charity | no money | 0 | 8 (gold 1, rejection 2, wave 2 5) |
+    | culture | a sum named | 12 | 5 |
+    | culture | money without a sum | 5 | 1 |
+    | culture | no money | 7 | 28 |
+    | either | a sum named | 19 | 5 |
+    | either | money without a sum | 7 | 1 |
+    | either | no money | 7 | 34 |
+
+  - **The pattern is not the one required.**
+    - Charity splits at «money named vs not»: money without a sum is economic (2 of 2).
+    - Culture is mixed in every group.
+    - So the rule is not recorded and not added to the sheet. Existing labels are not changed: they were used for model selection (`488a7ce`), the W check and the relevance v1 training.
+  - **Limitation:** labels of charity and cultural projects in the training labels are mixed (table above).
+
+**6. One instruction page for both annotators:** `docs/AGREEMENT_V13_INSTRUCTIONS.md`.
+- The second annotator receives only the package files: the codebook PDF, the sheet PDF, the calibration PDF, the instruction PDF and the tool. No other summary of the rules, so the sheet must be complete together with the codebook.
+- The tool's intro list points to the instruction and does not repeat or change it.
+
+**7. Rule PDFs before the draw.**
+- After the author approves the final sheet, the codebook v1.3 PDF (from `50e9b59`) and the sheet PDF are rendered and sent to the second annotator.
+- `agreement_v13.py record-pdfs` copies them into `data/annotation/agreement_v13/pdf/` (in git) and records their SHA-256 in `agreement_v13_rules_pdfs.json`.
+- `package` refuses PDFs whose SHA-256 differs.
+- If the sheet has to change after it is sent: stop and tell the author.
+
+**8. Fields per document, the same for both annotators:**
+- shown: the position id (AG-NNN), the date (Astana day), the length in words and the text;
+- not shown: channel, author, layer, parent post of a comment, p, band, stratum, weight or any model output. The author's file has no such columns.
+
+**9. Order after the relevance v1 run** (train, score, finalize, verify `--no-share-check`):
+1. merge both branches into master;
+2. tests of the merged and dependent modules;
+3. `bands` and its commit, then `draw` and the sealing commit;
+4. `labelling`;
+5. the calibration PDF after the primary annotator labels the 10 documents;
+6. `package`;
+7. the full suite, before the primary annotator starts labelling.
+- The share check (`relevance_share_check.py check`, from master after the merge) is read-only and does not block the draw: p is used only for the strata, and 1/π weights are valid for any p. A failed share check blocks only the series.
+- **Test fix:** `tests/test_relevance_training_switch.py`, the mutant «dry run пишет метрику», reads data not in git. Without the data it is now `[NOT RUN]` (clean clone) or FAIL (full run), like its scenario S6.

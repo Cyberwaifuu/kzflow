@@ -132,6 +132,47 @@ def synthetic_key(n: int = 6) -> tuple[pd.DataFrame, pd.DataFrame]:
     return key, rows
 
 
+def compute_case(ag, cimp, key, docs, report, d: Path, late_from: int, kw: dict):
+    """Синтетика A15: запечатывание, файл и заморозка автора, страница, экспорт второго (позиции с late_from + 1
+    сохранены после срока), импорт, compute. Возвращает отчёт и метки."""
+    import build_wave2_sample as bws
+    ag.seal_draw(key, report, d, nonce="ef" * 32)
+    lab = ag.build_labelling(key, docs[["doc_id", "text", "date", "word_count", "source"]])
+    rng = np.random.default_rng(15)
+    rel = rng.choice(["economic", "off_topic"], size=len(key))
+    sent = [0 if r == "off_topic" else int(rng.choice([1, 0, -1])) for r in rel]
+    lab["label_relevance"], lab["label_sentiment"] = list(rel), sent
+    lab["labeled_at"] = "2026-10-25T10:00:00"
+    lab_dir = d / ag.LABELLING_DIRNAME
+    lab_dir.mkdir()
+    bws.write_parquet_checked(lab, lab_dir / ag.LABELLING_NAME, ag.LABELLING_SCHEMA)
+    ev = lab_dir / (Path(ag.LABELLING_NAME).stem + ".events.jsonl")
+    ev.write_text("".join(json.dumps({"t": DEADLINE_LITERAL.timestamp() - 3600, "item": i, "event": "save"}) + "\n"
+                          for i in lab["doc_id"]), encoding="utf-8")
+    ag.freeze_labels(lab_dir / ag.LABELLING_NAME, ev, lab_dir / ag.FROZEN_DIRNAME, d / ag.FROZEN_RECORD_NAME)
+    items = ag.package_items(lab)
+    page = ag.render_page(items)
+    pdir = d / ag.SEALED_DIRNAME / ag.PACKAGE_DIRNAME
+    pdir.mkdir(parents=True)
+    (pdir / ag.PAGE_NAME).write_bytes(page.encode("utf-8"))
+    emb, _ = cp.page_self_sha256(page)
+    pk = cimp.load_agreement_package(pdir / ag.PAGE_NAME)
+    flip = set(rng.choice(len(key), size=40, replace=False).tolist())
+    coder = {}
+    for k, it in enumerate(items):
+        r, s = rel[k], sent[k]
+        if k in flip:
+            r = "off_topic" if r == "economic" else "economic"
+            s = 0 if r == "off_topic" else 1
+        coder[it["id"]] = (str(r), int(s))
+    t0 = DEADLINE_LITERAL - timedelta(minutes=late_from, seconds=-30)
+    ex = d / "export.json"
+    ex.write_text(make_export(items, coder, emb, pk.sha256, t0=t0, **kw), encoding="utf-8")
+    cimp.run_import_agreement(ex, pdir / ag.PAGE_NAME, d / ag.RETURNS_DIRNAME / ag.IMPORT_NAME, emb,
+                              lambda: ag.frozen_ok(d))
+    return ag.run_compute(d, d / "kappa.json", B=50), rel, sent, coder, items
+
+
 def main(out_dir: Path | None = None) -> None:
     global OUT_DIR
     FAILURES.clear()
@@ -439,54 +480,92 @@ def main(out_dir: Path | None = None) -> None:
     check(cp.codebook_version(ag.codebook_at_commit()) == "1.3", "кодбук из git на 50e9b59 — версия 1.3")
 
     print("\n[A15] сквозной расчёт: запечатывание → владелец → экспорт → импорт → compute")
-    d15 = case_dir("a15")
-    ag.seal_draw(key, report, d15, nonce="ef" * 32)
-    rows15 = docs[["doc_id", "text", "date", "word_count", "source"]]
-    lab15 = ag.build_labelling(key, rows15)
-    rng15 = np.random.default_rng(15)
-    rel15 = rng15.choice(["economic", "off_topic"], size=300)
-    sent15 = [0 if r == "off_topic" else int(rng15.choice([1, 0, -1])) for r in rel15]
-    lab15["label_relevance"], lab15["label_sentiment"] = list(rel15), sent15
-    lab15["labeled_at"] = "2026-10-25T10:00:00"
-    lab_dir = d15 / ag.LABELLING_DIRNAME
-    lab_dir.mkdir()
-    import build_wave2_sample as bws
-    bws.write_parquet_checked(lab15, lab_dir / ag.LABELLING_NAME, ag.LABELLING_SCHEMA)
-    ev_path = lab_dir / (Path(ag.LABELLING_NAME).stem + ".events.jsonl")
-    ev_path.write_text("".join(json.dumps({"t": DEADLINE_LITERAL.timestamp() - 3600, "item": i, "event": "save"}) + "\n"
-                               for i in lab15["doc_id"]), encoding="utf-8")
-    ag.freeze_labels(lab_dir / ag.LABELLING_NAME, ev_path, lab_dir / ag.FROZEN_DIRNAME, d15 / ag.FROZEN_RECORD_NAME)
-    items15 = ag.package_items(lab15)
-    page15 = ag.render_page(items15)
-    pdir = d15 / ag.SEALED_DIRNAME / ag.PACKAGE_DIRNAME
-    pdir.mkdir(parents=True)
-    (pdir / ag.PAGE_NAME).write_bytes(page15.encode("utf-8"))
-    emb15, _ = cp.page_self_sha256(page15)
-    pk15 = cimp.load_agreement_package(pdir / ag.PAGE_NAME)
-    flip = set(rng15.choice(300, size=40, replace=False).tolist())
-    coder15 = {}
-    for k, it in enumerate(items15):
-        r, s = rel15[k], sent15[k]
-        if k in flip:
-            r = "off_topic" if r == "economic" else "economic"
-            s = 0 if r == "off_topic" else 1
-        coder15[it["id"]] = (str(r), int(s))
-    t0 = DEADLINE_LITERAL - timedelta(minutes=260, seconds=-30)     # позиции с 261-й сохранены после срока
-    ex15 = d15 / "export.json"
-    ex15.write_text(make_export(items15, coder15, emb15, pk15.sha256, t0=t0, **kw), encoding="utf-8")
-    cimp.run_import_agreement(ex15, pdir / ag.PAGE_NAME, d15 / ag.RETURNS_DIRNAME / ag.IMPORT_NAME, emb15,
-                              lambda: ag.frozen_ok(d15))
-    res = ag.run_compute(d15, d15 / "kappa.json", B=50)
-    check(res["population"] == {"n": 260, "complete": False, "defined": True},
+    res, rel15, sent15, coder15, items15 = compute_case(ag, cimp, key, docs, report, case_dir("a15"), 260, kw)
+    check(res["population"] == {"n": 260, "complete": False, "defined": True} and res["status"] == "computed",
           f"популяция: префикс 260 — второй разметчик сохранил остальные после срока ({res['population']})")
-    direct = ag.kappa_table(pd.DataFrame({"o_rel": rel15[:260], "c_rel": [coder15[x["id"]][0] for x in items15[:260]],
-                                          "o_sent": sent15[:260], "c_sent": [coder15[x["id"]][1] for x in items15[:260]],
-                                          "layer": key["actor_type"].iloc[:260].to_numpy()}))
-    got = res["kappa"]["statistics"]
+    c_rel15 = [coder15[x["id"]][0] for x in items15[:260]]
+    c_sent15 = [coder15[x["id"]][1] for x in items15[:260]]
+    direct = ag.kappa_table(pd.DataFrame({"o_rel": rel15[:260], "c_rel": c_rel15, "o_sent": sent15[:260],
+                                          "c_sent": c_sent15, "layer": key["actor_type"].iloc[:260].to_numpy()}))
+    got = res["primary"]["statistics"]
     check(all(abs(got[s]["estimate"] - direct[s]["estimate"]) < 1e-12 for s in direct),
-          "оценки compute = прямому расчёту на тех же 260 позициях")
-    check(sum(res["kappa"]["layers"].values()) == 260 and res["kappa"]["bootstrap"]["B"] == 50,
+          "первичные оценки compute (без весов) = прямому расчёту на тех же 260 позициях")
+    check(sum(res["primary"]["layers"].values()) == 260 and res["primary"]["bootstrap"]["B"] == 50,
           "состав слоёв и параметры бутстрэпа — в отчёте")
+    wdirect = ag.weighted_table(pd.DataFrame({
+        "o_rel": rel15[:260], "c_rel": c_rel15, "o_sent": sent15[:260], "c_sent": c_sent15,
+        "weight": key["weight"].iloc[:260].to_numpy(), "stratum": key["stratum"].iloc[:260].to_numpy()}))
+    wgot = res["secondary_weighted"]["statistics"]
+    check(set(wgot) == {"relevance", "sentiment", "four_class"}
+          and all(abs(wgot[s]["estimate"] - wdirect[s]["estimate"]) < 1e-12 for s in wgot),
+          "вторичная взвешенная (1/π) каппа = прямому расчёту с весами ключа")
+    desc = res["description"]
+    check(desc["wave2"]["relevance"] == 0.551 and desc["wave2"]["relevance_ac1"] == 0.73
+          and desc["wave2"]["on_topic_share"] == {"owner": 0.18, "coder2": 0.31}
+          and set(desc["this_sample"]["on_topic_share"]) == {"owner", "coder2"} and "descriptive" in desc["note"],
+          "описание: доли on-topic и AC1 обеих выборок рядом с каппой (волна 2 — из kappa_drift_totals.json)")
+    res_b = compute_case(ag, cimp, key, docs, report, case_dir("a15b"), 150, kw)[0]
+    check(res_b["status"] == "failed_check" and not res_b["population"]["defined"] and "primary" not in res_b,
+          "общий префикс 150 < 200 — проверка не состоялась, каппа не считается")
+
+    print("\n[A16] взвешенная каппа")
+    fw = pd.DataFrame({"o_rel": ["economic", "economic", "off_topic", "off_topic"],
+                       "c_rel": ["economic", "off_topic", "off_topic", "off_topic"],
+                       "o_sent": [1, 0, 0, 0], "c_sent": [1, 0, 0, 0], "weight": [1.0, 1.0, 2.0, 4.0],
+                       "stratum": ["a", "a", "b", "b"]})
+    # Вручную: po = 7/8; author econ 2/8, coder econ 1/8 -> pe = 2/64 + 42/64 = 11/16 -> κ = (14/16 - 11/16)/(5/16) = 3/5.
+    check(abs(ag.weighted_table(fw)["relevance"]["estimate"] - 0.6) < 1e-12, "взвешенная κ релевантности = 3/5")
+    fe = f.assign(weight=1.0, stratum="s")
+    ue, we = ag.kappa_table(f), ag.weighted_table(fe)
+    check(all(abs(ue[s]["estimate"] - we[s]["estimate"]) < 1e-12 for s in we), "равные веса — как без весов")
+    sb = ag.stratified_bootstrap(fw, B=40, seed=3)
+    check(all(v["undefined"] + v["defined"] == 40 for v in sb.values()), "стратифицированный бутстрэп считает все повторы")
+
+    print("\n[A17] запись полос до жеребьёвки")
+    meta = {"threshold_p_on_topic": 0.2875, "commit": "abc", "model_sha256": "m" * 64, "stage": "final"}
+    rec = ag.bands_record(meta, "s" * 64)
+    check(rec["edges"] == [float(np.float32(0.05)), float(np.float32(0.2875)), float(np.float32(0.5))]
+          and rec["allocation"] == ALLOCATION_LITERAL and rec["scored_file_sha256"] == "s" * 64,
+          "границы полос (float32), размещение по полосам, SHA-256 файла скоринга")
+    check(ag.check_bands(rec, meta, "s" * 64) == [] and bool(ag.check_bands(rec, {**meta, "threshold_p_on_topic": 0.3}, "s" * 64))
+          and bool(ag.check_bands(rec, meta, "t" * 64)), "draw сверяет запись: другой порог или другой файл — отказ")
+    stops = []
+    for thr in (0.05, 0.5, 0.6, 0.01):
+        try:
+            ag.bands_record({**meta, "threshold_p_on_topic": thr}, "s" * 64)
+            stops.append(False)
+        except SystemExit:
+            stops.append(True)
+    check(all(stops), "порог не строго между 0.05 и 0.5 — остановка до жеребьёвки, границы не придумываются")
+
+    print("\n[A18] PDF правил: пакет — те же файлы, что отправлены")
+    d18 = case_dir("a18")
+    (d18 / "a.pdf").write_bytes(b"%PDF-1.4 a")
+    (d18 / "b.pdf").write_bytes(b"%PDF-1.4 b")
+    rec18 = ag.rules_pdfs_record({"codebook": d18 / "a.pdf", "sheet": d18 / "b.pdf"})
+    check(ag.check_rules_pdfs(rec18, {"codebook": d18 / "a.pdf", "sheet": d18 / "b.pdf"}) == [],
+          "те же байты — проходит")
+    (d18 / "b2.pdf").write_bytes(b"%PDF-1.4 b changed")
+    check(bool(ag.check_rules_pdfs(rec18, {"codebook": d18 / "a.pdf", "sheet": d18 / "b2.pdf"})),
+          "другой PDF листа — отказ")
+    check(bool(ag.check_rules_pdfs(rec18, {"codebook": d18 / "a.pdf"})), "PDF листа не передан — отказ")
+
+    print("\n[A19] калибровочный PDF: ответ владельца и причина")
+    check(ag.CALIB_EXPECTED == {1: ("economic", 0), 2: ("economic", 1), 3: ("economic", 0), 4: ("economic", 1),
+                                5: ("economic", -1), 6: ("off_topic", 0), 7: ("off_topic", 0), 8: ("off_topic", 0),
+                                9: ("economic", 0), 10: ("economic", -1)}, "ответы случаев = списку владельца")
+    reasons = {c: f"причина {c}" for c in range(1, 11)}
+    owner = {c: ag.CALIB_EXPECTED[c] for c in range(1, 11)}
+    docs19 = [{"case": c, "text": "Текст <script>x</script> «цены»", "date": "2026-03-15", "word_count": 4,
+               "is_comment": c == 5, "relevance": owner[c][0], "sentiment": owner[c][1], "reason": reasons[c]}
+              for c in range(1, 11)]
+    page19 = ag.calibration_html(docs19)
+    check("<script>x" not in page19 and "&lt;script&gt;" in page19 and all(f"<b>Причина:</b> причина {c}<" in page19 for c in range(1, 11)),
+          "текст экранирован, у каждого случая — причина")
+    check(ag.calibration_mismatches(owner) == [], "метки владельца = ответам случаев — расхождений нет")
+    off = {**owner, 3: ("economic", 1)}
+    check(ag.calibration_mismatches(off) == [3], "другая метка владельца — случай назван (PDF не собирается)")
+    check(ag.calibration_mismatches({c: v for c, v in owner.items() if c != 7}) == [7], "неразмеченный случай назван")
 
     print("\n[N1] мутанты модуля")
     m = mutant(MODULE, "    excluded_calib = calib_ids & set(base[\"doc_id\"])\n",
