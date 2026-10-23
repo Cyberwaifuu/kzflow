@@ -1913,6 +1913,7 @@ Recorded before the draw. It completes record H of «Decisions of 2026-10-22»: 
 - n = 300, fixed now. No documents are added after any kappa is computed.
 - The package order is one random permutation, seed **20261024** (`ORDER_SEED`). Ids `AG-001` ... `AG-300` follow it. Both annotators get the same order.
 - **Deadline and fallback.** If not all 300 are labelled by both annotators by 2026-10-28 23:59 (Astana time), kappa is computed on the longest common prefix of that order, provided it has at least 200 documents.
+  - Operational rule (proposed in this record; the author confirms before the draw): an item counts for an annotator if it is saved and its **last** save is before 2026-10-29 00:00 +05:00. A re-save after the deadline removes the item from that annotator's labelled set.
   - The times are the save events of the author's UI log (Unix seconds) and the save times in the second annotator's export (ISO with UTC offset, his browser's clock).
   - Fewer than 200 in the common prefix: no kappa is computed under this pre-registration; any later computation is a recorded deviation.
 
@@ -1923,6 +1924,7 @@ Recorded before the draw. It completes record H of «Decisions of 2026-10-22»: 
   - the 10 calibration documents (point 5);
   - near-duplicates of both, by the wave-2 rule: character 5-grams of the normalised text, Jaccard >= 4/5, exact search (`build_wave2_sample.near_duplicate_pairs`);
   - documents of the calibration stories: fixed text stems per calibration document (`CALIB_STORY_STEMS`, Python `re`, case-insensitive; a group matches when all its stems are found). This keeps the answer of a calibration example away from a sample document of the same story, as `CALIB_OVERLAP` did in wave 2.
+- Strata: layer x p band of relevance v1. Bands (proposed in this record; the author confirms before the draw): P0 < 0.05 <= P1 < t <= P2 < 0.5 <= P3, where t is `threshold_p_on_topic` of the scored file, compared in float32. Record H used the v0 bands 0.05 / 0.24 / 0.5; 0.24 was the v0 threshold. A threshold outside (0.05, 0.5) stops the draw.
 - Allocation per layer: P3 70, P2 20, P1 5, P0 5 (100 per layer, 300 in total).
 - Simple random sampling without replacement within each stratum: stream `stratum_rng(20261023, stratum)`, documents sorted by `doc_id`. π = n_h / N_h, weight 1/π.
 - A stratum with N_h < n_h stops the draw (a design error).
