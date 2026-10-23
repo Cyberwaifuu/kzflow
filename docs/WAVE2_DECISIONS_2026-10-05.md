@@ -2088,7 +2088,7 @@ Recorded before the draw. They replace the «proposed» and «open» items above
 - The share check (`relevance_share_check.py check`, from master after the merge) is read-only and does not block the draw: p is used only for the strata, and 1/π weights are valid for any p. A failed share check blocks only the series.
 - **Test fix:** `tests/test_relevance_training_switch.py`, the mutant «dry run пишет метрику», reads data not in git. Without the data it is now `[NOT RUN]` (clean clone) or FAIL (full run), like its scenario S6.
 
-### Rule PDFs sent, the 5b decision, calibration labels (2026-10-23, night)
+### Rule PDFs rendered, the 5b decision, calibration labels (2026-10-23, night)
 
 **The sheet and the instruction are approved as shown** (`docs/AGREEMENT_V13_CLARIFICATIONS.md`, SHA-256 `46e96d2e...`; `docs/AGREEMENT_V13_INSTRUCTIONS.md`, `bba77979...`).
 
@@ -2099,7 +2099,7 @@ Recorded before the draw. They replace the «proposed» and «open» items above
 - National-company social projects stay as in v1.3 §0.
 - Culture labels are mixed. **Limitation:** the counts of «The answers before sealing», point 5b. Existing labels are unchanged.
 
-**Rule PDFs, rendered 2026-10-23 before the draw and sent to the second annotator.**
+**Rule PDFs, rendered 2026-10-23 before the draw. The author sends them to the second annotator (correction, 2026-10-23: not sent at the time of the draw).**
 - Sources:
   - the codebook v1.3 from `50e9b59` (`agreement_v13.py html --what codebook`, HTML SHA-256 `15d53508...`);
   - the sheet (`--what sheet`, `4d2d4613...`);
