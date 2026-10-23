@@ -2125,3 +2125,20 @@ Recorded before the draw. They replace the «proposed» and «open» items above
 - That file did not exist, and the UI stops at «Файл для разметки не найден… Ничего не создано» before any write.
 - Checked read-only: there is no `data/annotation/agreement_v13/` and no 2026-10-23 session log in the main tree; `git status` shows no new file from the UI.
 - Nothing to remove.
+
+### Band edges and allocation, recorded before the draw (2026-10-23)
+
+- The relevance v1 run ended: train, score, finalize and `verify --no-share-check` at `fd191b9`, clean code; verify `all_ok` true, 283,093 rows.
+- `threshold_p_on_topic` of v1 = 0.1861023650264916, strictly between 0.05 and 0.5.
+- Edges (float32, intervals [a, b)):
+
+  | band | interval | per layer |
+  |---|---|---:|
+  | P3 | p >= 0.5 | 70 |
+  | P2 | 0.18610236048698425 <= p < 0.5 | 20 |
+  | P1 | 0.05000000074505806 <= p < 0.18610236048698425 | 5 |
+  | P0 | p < 0.05000000074505806 | 5 |
+
+- Three layers, 300 in total.
+- Scored file `data/filtered/all_documents_v5_scored_v1.parquet`: SHA-256 `447a71c099404854f4087c3dc821b23d969d160aaaafea8e43a0212c72bf30fb`; model `2415477b...`.
+- The record file is `agreement_v13_bands.json`. `draw` refuses if the scored file or its threshold differs.
