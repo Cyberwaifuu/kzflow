@@ -2276,3 +2276,28 @@ Recorded before the draw. They replace the «proposed» and «open» items above
     - 5 defend the housing scheme «Асар Баспана» («пирамида емес»): `tgcomment_@zakonkz:3623061`, `tgcomment_@zakonkz:3622787`, `tgcomment_@atamekenbusiness:572021`, `tgcomment_@zakonkz:3623911`, `tgcomment_@atamekenbusiness:572079`;
     - 1 is about financial literacy (bank loans put into a financial pyramid): `tgcomment_@atamekenbusiness_qaz:289879`.
   - Under the §3.10 reading used by the agreement check, pyramids are an `off_topic` subject unless budget or state money is named. The 6 labels are kept and reported as a limitation.
+
+### Full suite after the package; two test fixes (2026-10-23)
+
+**Full suite** after the package of 21:25 (`35bfc62`), `SP_FULL_RUN=1`, 21:26-22:08:
+
+| mode | PASS | FAIL | NOT RUN |
+|---|---:|---:|---:|
+| pytest | 3,051 | 3 | 0 |
+| script mode | 3,043 | 3 | 0, and one file stopped with an exception |
+
+The modes differ by 8 checks: the stopped file did not reach them. No failure concerns the agreement check:
+- **`test_paper_refs.py`, D7 and V1 (`lazarsfeld1944`):** the known pair of the paper build.
+- **`test_relevance_score.py`, S16 «смоук в каталог финальной модели -> отказ»: a defect of the test.**
+  - The refusal happened, but the check also required that `models/relevance_v1/final/model.json` does not exist. The author's final model now exists there.
+  - The test did not change it: `model.json` and `state.npz` are as written at 20:36; `model.json` SHA-256 `2415477b...` = the record.
+
+**The decisions and what was done.**
+1. Not part of this release.
+2. **The two tests were fixed, tests first, each with negative controls** (commit `6ce60a0`). Both files in both modes: PASS 95, FAIL 0, NOT RUN 0.
+   - **S16** runs the smoke with `MODEL_DIR` patched to a temporary folder with sample files.
+     - It checks the refusal (ValueError about the smoke) and that `model.json` and `state.npz` are byte-identical afterwards.
+     - It also checks that the real final model files are unchanged.
+     - Mutants: «guard removed» (fails earlier with another error, caught by the refusal check) and «guard writes into the model before refusing» (caught by the byte check).
+3. Not part of this release.
+- The full suite was not rerun after the fixes; the two changed test files were run in both modes.
