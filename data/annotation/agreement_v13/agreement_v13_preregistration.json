@@ -142,5 +142,12 @@
       "draw_seed": 20261023,
       "order_seed": 20261024
     }
+  },
+  "labelling": {
+    "file": "labelling/agreement_v13_for_labeling.parquet",
+    "sha256_empty": "920315b5e913d829581170a1cfc558ec2bbb5089a6875abdcea972c28d37dee5",
+    "rows": 300,
+    "date_mode": "full",
+    "comments": 100
   }
 }
