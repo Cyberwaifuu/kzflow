@@ -2263,7 +2263,11 @@ Recorded before the draw. They replace the «proposed» and «open» items above
   - In headless Chrome 154 the page shows «Размечено: 0 / 300, позиция 1 из 300», the new help text and no page error.
   - The tests of the affected modules (`test_agreement_v13.py`, `test_annotation_ui_reduced.py`): pytest PASS 149, FAIL 0, NOT RUN 0; script mode 129 + 20, the same counts.
 - **What is sent:** `AG_labelling_tool.html` and `labelling_brief_v1.3.pdf` from `sealed/package/`. The manifest is internal. The four earlier PDFs stay in git as records and are not sent.
-- **Limitation: pyramid and smuggling documents in the labelled sets** (read-only count; labels are final and unchanged).
+- **Pyramid and smuggling documents in the labelled sets** (read-only count; labels are final and unchanged). Amended 2026-10-23: checked against the fraud-story rule, «Known limitation: topic coding of fraud stories (2026-10-19)» (`d5fb56d`).
+  - That rule was recorded before the codebook v1.3 was approved (`d5fb56d` is an ancestor of `50e9b59`), and it adds no rule.
+    - Its `off_topic` branch is §3.10 «Преступления и коррупция»; the wording is the same in v1.2.3 and v1.3.
+    - Its `other` branch is tree step 1 (money, business) with no exception, and §3.10 «Финансовая грамотность».
+    - So it is not a clarification for the sheet.
   - Markers: Python `re`, case-insensitive, stems «контрабанд» (covers «контрабанда» in Russian and Kazakh) and «пирамид» (covers «финансовая пирамида», «қаржы пирамидасы»). Forms found: «пирамида» 6, «пирамидасына» 1; no «контрабанд…». Kazakh paraphrases of smuggling (e.g. «заңсыз әкелу») are not covered.
 
     | set | documents with a marker | economic | `off_topic` |
@@ -2272,10 +2276,12 @@ Recorded before the draw. They replace the «proposed» and «open» items above
     | rejection sample (120) | 0 | 0 | 0 |
     | wave 2 (1,482) | 7 | 6 | 1 |
 
-  - The 6 economic ones, all wave-2 comments, topic `other`:
-    - 5 defend the housing scheme «Асар Баспана» («пирамида емес»): `tgcomment_@zakonkz:3623061`, `tgcomment_@zakonkz:3622787`, `tgcomment_@atamekenbusiness:572021`, `tgcomment_@zakonkz:3623911`, `tgcomment_@atamekenbusiness:572079`;
-    - 1 is about financial literacy (bank loans put into a financial pyramid): `tgcomment_@atamekenbusiness_qaz:289879`.
-  - Under the §3.10 reading used by the agreement check, pyramids are an `off_topic` subject unless budget or state money is named. The 6 labels are kept and reported as a limitation.
+  - The 7 wave-2 documents are the 7 «пирамид-» documents of that limitation. Each was checked against the rule; all 7 are consistent with it.
+    - 6 `other`:
+      - 5 comments defend «Асар Баспана» as a project, not as a fraud story («пирамида емес», «шынайы әділ жоба», «нағыз қара халыққа керек жоба»), or describe its cooperative's trade;
+      - 1 is about financial literacy (bank loans put into pyramids, a school subject proposed).
+    - 1 `off_topic`: «пирамида емес» with a fair court decision wished for a named person; no organisation or economic activity in the text.
+  - **Inconsistent documents: none.** Gold and the rejection sample have no marker; there is no smuggling marker in any set.
 
 ### Full suite after the package; two test fixes (2026-10-23)
 
