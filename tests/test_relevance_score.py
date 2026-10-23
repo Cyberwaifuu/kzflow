@@ -1,11 +1,14 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import hashlib
+import importlib.util
 import json
 import shutil
 import sys
 import tempfile
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -553,13 +556,60 @@ def s15_cv_reproduction() -> None:
     check(err is not None and "ValueError" in err, "отр. контроль: другой seed → отказ")
 
 
+SMOKE_GUARD = "        raise ValueError(f\"смоук пишется только в отдельный --model-dir, не в {MODEL_DIR}\")\n"
+SMOKE_MUTANTS = (("защита снята", "        pass\n"),
+                 ("защита пишет в модель до отказа",
+                  "        (Path(model_dir) / \"model.json\").write_text(\"smoke\", encoding=\"utf-8\")\n" + SMOKE_GUARD))
+
+
+def file_shas(folder: Path, names) -> dict:
+    return {n: hashlib.sha256((folder / n).read_bytes()).hexdigest() if (folder / n).is_file() else None for n in names}
+
+
+def smoke_into_final(rs_mod, d: Path) -> tuple[str | None, bool]:
+    """Смоук в каталог финальной модели (MODEL_DIR модуля подменён на d/final с файлами-образцами):"""
+    final = d / "final"
+    final.mkdir(parents=True)
+    names = ("model.json", "state.npz")
+    for n in names:
+        (final / n).write_bytes(f"sentinel {n}".encode("utf-8"))
+    before = file_shas(final, names)
+    with mock.patch.object(rs_mod, "MODEL_DIR", final):
+        err = raises(rs_mod.train, final, d / "final_model.json", smoke=100, identity=IDENT, summary_dir=d)
+    return err, file_shas(final, names) == before
+
+
+def load_copy(src: str, name: str, d: Path):
+    path = d / f"{name}.py"
+    path.write_text(src, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[name] = mod                    # dataclass ищет модуль в sys.modules при загрузке
+    try:
+        spec.loader.exec_module(mod)
+    finally:
+        sys.modules.pop(name, None)
+    return mod
+
+
 def s16_smoke_guards() -> None:
     print("\n[S16] Смоук не попадает в финальную модель")
     rs = _rs()
     d = case_dir("s16")
-    err = raises(rs.train, rs.MODEL_DIR, d / "final_model.json", smoke=100, identity=IDENT, summary_dir=d)
-    check(err is not None and "ValueError" in err and not (rs.MODEL_DIR / "model.json").exists(),
-          "смоук в каталог финальной модели → отказ")
+    real = file_shas(rs.MODEL_DIR, ("model.json", "state.npz"))
+    err, unchanged = smoke_into_final(rs, case_dir("s16_guard"))
+    check(err is not None and err.startswith("ValueError") and "смоук" in err and unchanged,
+          "смоук в каталог финальной модели → отказ, файлы модели побайтно те же")
+    check(file_shas(rs.MODEL_DIR, ("model.json", "state.npz")) == real, "настоящая финальная модель не тронута")
+    src = Path(rs.__file__).read_text(encoding="utf-8")
+    for i, (name, repl) in enumerate(SMOKE_MUTANTS):
+        if src.count(SMOKE_GUARD) != 1:
+            check(False, f"мутант «{name}»: якорь встречается {src.count(SMOKE_GUARD)} раз, нужен 1")
+            continue
+        dm = case_dir(f"s16_mut{i}")
+        m_err, m_unchanged = smoke_into_final(load_copy(src.replace(SMOKE_GUARD, repl), f"rs_s16_mut{i}", dm), dm)
+        caught = not (m_err is not None and m_err.startswith("ValueError") and "смоук" in m_err and m_unchanged)
+        check(caught, f"мутант «{name}» пойман ({(m_err or '')[:60]}; файлы те же: {m_unchanged})")
     _, net = tiny_m2()
     sel = "m2|kw=self+parent|par=ru"
     for smoke, want in ((100, None), (None, 100)):
