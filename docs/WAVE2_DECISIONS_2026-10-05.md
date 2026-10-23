@@ -2173,3 +2173,18 @@ Recorded before the draw. They replace the «proposed» and «open» items above
 
 - `training_labels` now reads the 300 doc_ids. The training labels still load: 2,102 rows, none in the agreement sample.
 - The sample is sealed by the commit that adds `agreement_v13_preregistration.json` and `agreement_v13_doc_ids.txt`, before any labelling.
+
+### Relevance v1 share check: failed in the mass layer (2026-10-23)
+
+`relevance_share_check.py check` ran from master after the merge (read-only), with the reference `share_reference.json` = `7eb50df3...` of record B, copied from the branch's `logs/`.
+
+| layer | frame documents | mean p v1 | reference share [95 % CI] | inside |
+|---|---:|---:|---|---|
+| government | 26,850 | 0.2763 | 0.2696 [0.2188, 0.3279] | yes |
+| blogger | 44,164 | 0.3889 | 0.3514 [0.2891, 0.4128] | yes |
+| mass | 211,400 | 0.1576 | 0.1869 [0.1592, 0.2182] | **no** (0.0016 below the lower bound) |
+| all (description) | 282,414 | 0.2051 | - | - |
+
+- Summary: `logs/relevance_v1/share_check.json` (not in git), SHA-256 `e06fd005a0f19036bf685941084c58596e3c5c43d00b74c6b07b46eb014c5ccb`.
+- **Consequence (record B):** stop and report; no series is built until the author decides.
+- It does not block the agreement check (the author, 2026-10-23): p is used only for the strata, and the 1/π weights are valid for any p.
