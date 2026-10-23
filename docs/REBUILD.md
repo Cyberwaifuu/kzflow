@@ -41,7 +41,8 @@ The rules are in `docs/WAVE2_DECISIONS_2026-10-05.md`, «Agreement check under v
 - `venv\Scripts\python scripts\agreement_v13.py draw` (needs `data/filtered/all_documents_v5_scored_v1.parquet` and the committed bands record; once, committed code only), then `labelling`.
 - Calibration PDF after the primary annotator's labels: `agreement_v13.py calibration-html --out <file.html>`, printed to PDF.
 - The author's form: `venv\Scripts\python -m streamlit run scripts/annotation_ui.py -- --input data/annotation/agreement_v13/labelling/agreement_v13_for_labeling.parquet`.
-- `venv\Scripts\python scripts\agreement_v13.py package --codebook-pdf <PDF> --sheet-pdf <PDF> --calibration-pdf <PDF>`; then `freeze`, `import --export <file>`, `compute`.
+- The one package PDF «Разметка — коротко» (2026-10-23; replaces the four PDFs in the package): `agreement_v13.py brief-html --out <file.html>` (`docs/AGREEMENT_V13_BRIEF.md` + appendix A, the 10 calibration documents; B, the codebook v1.3; C, the clarification sheet), printed to PDF, then `agreement_v13.py record-pdfs --brief-pdf <PDF>`.
+- `venv\Scripts\python scripts\agreement_v13.py package --brief-pdf <PDF>` (committed code only; `--supersede` replaces a recorded package, only before any labelling); then `freeze`, `import --export <file>`, `compute`.
 
 ## Data not in git: where it is and how to rebuild it
 

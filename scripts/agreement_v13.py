@@ -5,12 +5,13 @@
   venv\\Scripts\\python scripts\\agreement_v13.py calibration-check          калибровка: v5, размеченные, языки
   venv\\Scripts\\python scripts\\agreement_v13.py calibration-labelling      файл калибровки для автора
   venv\\Scripts\\python scripts\\agreement_v13.py bands                      границы полос и размещение (до draw, в git)
-  venv\\Scripts\\python scripts\\agreement_v13.py record-pdfs --codebook-pdf <PDF> --sheet-pdf <PDF> [--instructions-pdf <PDF>]
+  venv\\Scripts\\python scripts\\agreement_v13.py record-pdfs [--codebook-pdf <PDF>] [--sheet-pdf <PDF>] [--instructions-pdf <PDF>]
+      [--brief-pdf <PDF>]
   venv\\Scripts\\python scripts\\agreement_v13.py draw                       выборка и предрегистрация
   venv\\Scripts\\python scripts\\agreement_v13.py labelling                  слепой файл основного разметчика (сокращённая форма)
   venv\\Scripts\\python scripts\\agreement_v13.py html --what codebook|sheet|instructions --out <файл.html>
-  venv\\Scripts\\python scripts\\agreement_v13.py package --codebook-pdf <PDF> --sheet-pdf <PDF> --instructions-pdf <PDF>
-      --calibration-pdf <PDF>
+  venv\\Scripts\\python scripts\\agreement_v13.py brief-html --out <файл.html>   PDF «Разметка - коротко» (приложения A-C)
+  venv\\Scripts\\python scripts\\agreement_v13.py package --brief-pdf <PDF> [--supersede]   страница и один PDF
   venv\\Scripts\\python scripts\\agreement_v13.py freeze                     снимок меток основного разметчика (SHA-256)
   venv\\Scripts\\python scripts\\agreement_v13.py import --export <файл.json>
   venv\\Scripts\\python scripts\\agreement_v13.py compute
@@ -72,7 +73,14 @@ SCORED_V1_PATH: Path = PROJECT_ROOT / "data" / "filtered" / "all_documents_v5_sc
 SCORED_KEY = b"relevance_v1"
 TEMPLATE_PATH: Path = Path(__file__).resolve().parent / "agreement_tool.html"
 PDF_NAMES: dict[str, str] = {"codebook": "annotation_guidelines_v1.3.pdf", "sheet": "clarifications_v1.3.pdf",
-                             "instructions": "instructions_v1.3.pdf", "calibration": "calibration_v1.3.pdf"}
+                             "instructions": "instructions_v1.3.pdf", "calibration": "calibration_v1.3.pdf",
+                             "brief": "labelling_brief_v1.3.pdf"}
+RECORDED_PDFS: tuple[str, ...] = ("codebook", "sheet", "instructions", "brief")   # record-pdfs
+# Решение 2026-10-23: в пакете страница и один PDF «Разметка - коротко»; он заменяет четыре PDF.
+PACKAGE_PDFS: tuple[str, ...] = ("brief",)
+BRIEF_PATH: Path = PROJECT_ROOT / "docs" / "AGREEMENT_V13_BRIEF.md"
+BRIEF_TITLE = "Разметка — коротко"
+SUPERSEDED_KEY = "superseded_packages"
 
 # Решение 2026-10-23
 N_TOTAL = 300
@@ -127,6 +135,13 @@ CALIB_EXPECTED: dict[int, tuple[str, int]] = {1: ("economic", 0), 2: ("economic"
                                               7: ("off_topic", 0), 8: ("off_topic", 0), 9: ("economic", 0),
                                               10: ("economic", -1)}
 CALIB_ANSWERS_NAME = "calibration_v13_answers.json"     # причины в одну строку (в git)
+# Примеры 1...10 листа «Разметка - коротко» -> случаи калибровки (порядок листа основного разметчика, 2026-10-23).
+BRIEF_EXAMPLE_CASES: tuple[int, ...] = (2, 5, 3, 4, 6, 1, 9, 10, 7, 8)
+BRIEF_EXAMPLES_INTRO = ("Документы не входят в проверку согласия. Ответ — метка основного разметчика по кодбуку v1.3 "
+                        "(приложение B) и уточнениям (приложение C); причина — одна строка; «уточнение N» — пункт N "
+                        "приложения C. Сначала прочитайте текст и решите сами, потом сверьтесь с ответом.")
+BRIEF_ANSWER_RE = re.compile(r"^\d+\. [^\n]*→ (?:(не экономика)|экономика, ([+−]1|0))", re.M)
+EXAMPLE_CSS = ".doc{white-space:pre-wrap;border:1px solid #ccc;padding:8px;}.meta{color:#555;}"
 # Сюжеты калибровки (Python re, без учёта регистра): группа срабатывает, если найдены все её основы.
 CALIB_STORY_STEMS: dict[str, tuple[tuple[str, ...], ...]] = {
     "tgpost_@KZgovernment:24734": ((r"228 мың", r"жұмыспен қамт"), (r"228 тыс", r"занятост|трудоустр")),
@@ -758,6 +773,13 @@ def check_rules_pdfs(record: dict, files: dict[str, Path]) -> list[str]:
     return problems
 
 
+def package_pdf_problems(record: dict, pdfs: dict[str, Path]) -> list[str]:
+    """Пакет = страница + PDF из PACKAGE_PDFS, каждый с записанным SHA-256; других PDF в пакете нет."""
+    problems = [f"PDF «{n}» не записан (`record-pdfs`)" for n in PACKAGE_PDFS if n not in record]
+    problems += [f"PDF «{n}» не входит в пакет" for n in pdfs if n not in PACKAGE_PDFS]
+    return problems + check_rules_pdfs({n: record[n] for n in PACKAGE_PDFS if n in record}, pdfs)
+
+
 # 7. Калибровка / Калибрлеу
 def calibration_check(v5_path: Path = rv.V5_PATH) -> dict:
     """Документы калибровки на настоящих данных: есть в v5, вне размеченных и их почти-копий, языки (счётчики)."""
@@ -776,18 +798,21 @@ def calibration_mismatches(owner: dict[int, tuple]) -> list[int]:
     return sorted(c for c, exp in CALIB_EXPECTED.items() if tuple(owner.get(c) or ()) != exp)
 
 
-def calibration_html(docs: list[dict]) -> str:
-    """Калибровочный PDF: 10 документов по случаям - текст как есть (экранирован), ответ, причина."""
+def example_part(n: int, d: dict) -> str:
+    """Разобранный пример n: текст как есть (экранирован), ответ, причина."""
     rel = {"economic": "экономика", "off_topic": "off_topic"}
     sign = {1: "+1", 0: "0", -1: "−1"}
-    parts = []
-    for d in sorted(docs, key=lambda x: x["case"]):
-        answer = rel[d["relevance"]] + ("" if d["relevance"] == "off_topic" else f", тональность {sign[d['sentiment']]}")
-        meta = f"{'комментарий' if d['is_comment'] else 'пост'} · {d['date']} · {d['word_count']} слов"
-        parts.append(f"<h2>Пример {d['case']}</h2>\n<p class=\"meta\">{html_lib.escape(meta)}</p>\n"
-                     f"<div class=\"doc\">{html_lib.escape(d['text'])}</div>\n"
-                     f"<p><b>Ответ:</b> {html_lib.escape(answer)}</p>\n<p><b>Причина:</b> {html_lib.escape(d['reason'])}</p>")
-    style = cp.GUIDELINES_CSS + ".doc{white-space:pre-wrap;border:1px solid #ccc;padding:8px;}.meta{color:#555;}"
+    answer = rel[d["relevance"]] + ("" if d["relevance"] == "off_topic" else f", тональность {sign[d['sentiment']]}")
+    meta = f"{'комментарий' if d['is_comment'] else 'пост'} · {d['date']} · {d['word_count']} слов"
+    return (f"<h2>Пример {n}</h2>\n<p class=\"meta\">{html_lib.escape(meta)}</p>\n"
+            f"<div class=\"doc\">{html_lib.escape(d['text'])}</div>\n"
+            f"<p><b>Ответ:</b> {html_lib.escape(answer)}</p>\n<p><b>Причина:</b> {html_lib.escape(d['reason'])}</p>")
+
+
+def calibration_html(docs: list[dict]) -> str:
+    """Калибровочный PDF: 10 документов по случаям - текст как есть (экранирован), ответ, причина."""
+    parts = [example_part(d["case"], d) for d in sorted(docs, key=lambda x: x["case"])]
+    style = cp.GUIDELINES_CSS + EXAMPLE_CSS
     return ("<!doctype html>\n<html lang=\"ru\">\n<head>\n<meta charset=\"utf-8\">\n"
             "<title>Калибровка v1.3</title>\n<style>" + style + "</style>\n</head>\n<body>\n"
             "<h1>Калибровка v1.3: 10 разобранных примеров</h1>\n"
@@ -796,8 +821,42 @@ def calibration_html(docs: list[dict]) -> str:
             + "\n".join(parts) + "\n</body>\n</html>\n")
 
 
-def run_calibration_html(out_dir: Path, out: Path) -> int:
-    """HTML калибровочного PDF из меток основного разметчика (файл калибровки), карты и причин; расхождение - стоп."""
+def brief_example_answers(md_text: str) -> list[tuple[str, int]]:
+    """Ответы примеров листа «Разметка - коротко» по порядку: (релевантность, тональность)."""
+    section = md_text.split("## 10 примеров", 1)[1] if "## 10 примеров" in md_text else ""
+    sign = {"+1": 1, "0": 0, "−1": -1}
+    return [("off_topic", 0) if m.group(1) else ("economic", sign[m.group(2)]) for m in BRIEF_ANSWER_RE.finditer(section)]
+
+
+def brief_mismatches(md_text: str, owner: dict[int, tuple]) -> list[int]:
+    """Номера примеров листа, где ответ ≠ метке основного разметчика его случая (или примера нет)."""
+    shown = brief_example_answers(md_text)
+    expected = [tuple(owner.get(c) or ()) for c in BRIEF_EXAMPLE_CASES]
+    return [i + 1 for i in range(max(len(shown), len(expected)))
+            if i >= len(shown) or i >= len(expected) or shown[i] != expected[i]]
+
+
+def brief_html(brief_md: str, docs: list[dict], codebook_md: str, sheet_md: str) -> str:
+    """Один PDF пакета: лист; A - 10 примеров в порядке листа; B - кодбук v1.3 целиком; C - лист уточнений."""
+    if not (cp.raw_html_free(brief_md) and cp.raw_html_free(sheet_md)):
+        raise SystemExit("в markdown сырой HTML: markdown-it уберёт его из PDF")
+    by_case = {d["case"]: d for d in docs}
+    if len(docs) != len(BRIEF_EXAMPLE_CASES) or sorted(by_case) != sorted(BRIEF_EXAMPLE_CASES):
+        raise SystemExit("документы калибровки ≠ 10 случаям примеров листа")
+    from markdown_it import MarkdownIt
+    md = MarkdownIt("commonmark").enable("table")
+    label = "<p class=\"appendix\">Приложение {}</p>\n"
+    examples = "\n".join(example_part(n, by_case[c]) for n, c in enumerate(BRIEF_EXAMPLE_CASES, 1))
+    style = cp.GUIDELINES_CSS + EXAMPLE_CSS + ".appendix{page-break-before:always;color:#555;margin:0;}"
+    return ("<!doctype html>\n<html lang=\"ru\">\n<head>\n<meta charset=\"utf-8\">\n"
+            f"<title>{BRIEF_TITLE}</title>\n<style>" + style + "</style>\n</head>\n<body>\n" + md.render(brief_md)
+            + label.format("A") + "<h1>10 примеров полностью</h1>\n<p>" + html_lib.escape(BRIEF_EXAMPLES_INTRO)
+            + "</p>\n" + examples + "\n" + label.format("B") + md.render(codebook_md)
+            + label.format("C") + md.render(sheet_md) + "</body>\n</html>\n")
+
+
+def calibration_docs(out_dir: Path) -> list[dict]:
+    """10 документов калибровки с метками основного разметчика и причинами; метка ≠ ответу случая или нет причины - стоп."""
     folder = out_dir / CALIB_DIRNAME
     lab = pd.read_parquet(folder / CALIB_LABELLING_NAME)
     cmap = {x["item_id"]: x for x in json.loads((folder / CALIB_MAP_NAME).read_text(encoding="utf-8"))["items"]}
@@ -816,9 +875,31 @@ def run_calibration_html(out_dir: Path, out: Path) -> int:
                          "владелец")
     if sorted(reasons) != sorted(CALIBRATION.values()) or not all(reasons.values()):
         raise SystemExit("причина нужна у каждого из 10 случаев")
+    return docs
+
+
+def run_calibration_html(out_dir: Path, out: Path) -> int:
+    """HTML калибровочного PDF из меток основного разметчика (файл калибровки), карты и причин; расхождение - стоп."""
+    docs = calibration_docs(out_dir)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_bytes(calibration_html(docs).encode("utf-8"))
     print(json.dumps({"html": str(out), "cases": len(docs)}, ensure_ascii=False))
+    return 0
+
+
+def run_brief_html(out_dir: Path, out: Path) -> int:
+    """HTML PDF «Разметка - коротко»; ответ примера листа ≠ метке основного разметчика его случая - стоп."""
+    docs = calibration_docs(out_dir)
+    brief = BRIEF_PATH.read_text(encoding="utf-8")
+    bad = brief_mismatches(brief, {d["case"]: (d["relevance"], d["sentiment"]) for d in docs})
+    if bad:
+        raise SystemExit(f"ответы примеров листа ≠ меткам владельца: примеры {bad} — PDF не собирается, решает владелец")
+    codebook = codebook_at_commit()
+    if cp.codebook_version(codebook) != "1.3":
+        raise SystemExit("кодбук не v1.3")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_bytes(brief_html(brief, docs, codebook, SHEET_PATH.read_text(encoding="utf-8")).encode("utf-8"))
+    print(json.dumps({"html": str(out), "sha256": cp.file_sha256(out), "examples": len(docs)}, ensure_ascii=False))
     return 0
 
 
@@ -954,16 +1035,52 @@ def run_html(what: str, out: Path) -> int:
     return 0
 
 
-def run_package(out_dir: Path, pdfs: dict[str, Path]) -> int:
-    """Страница второго разметчика и четыре PDF в sealed/package/; PDF правил - ровно отправленные; хеши - в запись."""
+def stale_package_files(folder: Path, pdfs: dict[str, Path]) -> list[str]:
+    """Файлы в папке пакета, которых в этом пакете нет (старые PDF не остаются рядом с новым)."""
+    allowed = {PAGE_NAME, PACKAGE_MANIFEST_NAME, *(PDF_NAMES[n] for n in pdfs)}
+    return sorted(p.name for p in folder.iterdir() if p.name not in allowed) if folder.is_dir() else []
+
+
+def supersede_package(out_dir: Path) -> dict | None:
+    """Заменить пакет до любой разметки: папка -> sealed/package_superseded_<k>/, запись -> superseded_packages."""
+    path = out_dir / PREREG_NAME
+    prereg = json.loads(path.read_text(encoding="utf-8"))
+    if "package" not in prereg:
+        return None
+    owner_path = out_dir / LABELLING_DIRNAME / LABELLING_NAME
+    started = [p.name for p in (out_dir / FROZEN_RECORD_NAME, out_dir / RETURNS_DIRNAME) if p.exists()]
+    if owner_path.is_file() and pd.read_parquet(owner_path, columns=["label_relevance"])["label_relevance"].notna().any():
+        started.append(f"{LABELLING_NAME}: есть метки")
+    if started:
+        raise SystemExit(f"разметка уже началась ({started}) — пакет не заменяется")
+    archive = prereg.get(SUPERSEDED_KEY, [])
+    folder = out_dir / SEALED_DIRNAME / PACKAGE_DIRNAME
+    dest = folder.with_name(f"{PACKAGE_DIRNAME}_superseded_{len(archive) + 1}")
+    if dest.exists():
+        raise SystemExit(f"{dest}: уже есть")
+    if folder.exists():
+        folder.rename(dest)
+    old = prereg.pop("package")
+    prereg[SUPERSEDED_KEY] = archive + [{**old, "folder": f"{SEALED_DIRNAME}/{dest.name}"}]
+    atomic_write_json(prereg, path, default=bws.fa._json_default)
+    leaks = public_leaks(out_dir)
+    if leaks:
+        raise RuntimeError(f"утечка запечатанного в файлы для git: {leaks}")
+    return old
+
+
+def run_package(out_dir: Path, pdfs: dict[str, Path], supersede: bool = False) -> int:
+    """Страница второго разметчика и один PDF «Разметка - коротко» в sealed/package/; PDF - ровно записанный."""
     identity = rv.run_identity()
     require_clean(identity)
     rules_path = out_dir / RULES_PDFS_NAME
     if not rules_path.is_file():
-        raise SystemExit(f"нет {RULES_PDFS_NAME}: PDF правил записываются (`record-pdfs`) до пакета")
-    problems = check_rules_pdfs(json.loads(rules_path.read_text(encoding="utf-8")), pdfs)
+        raise SystemExit(f"нет {RULES_PDFS_NAME}: PDF записываются (`record-pdfs`) до пакета")
+    problems = package_pdf_problems(json.loads(rules_path.read_text(encoding="utf-8")), pdfs)
     if problems:
-        raise SystemExit(f"PDF пакета ≠ отправленным: {problems}")
+        raise SystemExit(f"PDF пакета ≠ записанным: {problems}")
+    if "package" in json.loads((out_dir / PREREG_NAME).read_text(encoding="utf-8")) and not supersede:
+        raise SystemExit("пакет уже записан: замена только с --supersede и только до разметки")
     key = verify_sealed_key(out_dir)
     lab = build_labelling(key, v5_rows(key["doc_id"].tolist()))
     owner_path = out_dir / LABELLING_DIRNAME / LABELLING_NAME
@@ -973,8 +1090,16 @@ def run_package(out_dir: Path, pdfs: dict[str, Path]) -> int:
             raise SystemExit("документы пакета ≠ файлу владельца (тексты, даты, порядок)")
     items = package_items(lab)
     page = render_page(items)
+    emb, comp = cp.page_self_sha256(page)
+    if emb != comp:
+        raise RuntimeError("самохеш страницы не сходится после сборки")
+    if supersede:
+        supersede_package(out_dir)
     folder = out_dir / SEALED_DIRNAME / PACKAGE_DIRNAME
+    extra = stale_package_files(folder, pdfs)
     folder.mkdir(parents=True, exist_ok=True)
+    if extra:
+        raise SystemExit(f"в папке пакета чужие файлы: {extra}")
     status = {PAGE_NAME: cp.write_once(page, folder / PAGE_NAME)}
     names = PDF_NAMES
     shas = {}
@@ -983,13 +1108,10 @@ def run_package(out_dir: Path, pdfs: dict[str, Path]) -> int:
             raise SystemExit(f"{src}: нет PDF ({what})")
         status[names[what]] = cp.write_once(src.read_bytes(), folder / names[what])
         shas[names[what]] = cp.file_sha256(folder / names[what])
-    emb, comp = cp.page_self_sha256(page)
     block = cp.extract_block(page, "items")
     record = {"page": PAGE_NAME, "page_sha256": emb, "page_file_sha256": cp.file_sha256(folder / PAGE_NAME),
               "items_sha256": cp.block_sha256(block), "tool_version": TOOL_VERSION, "package_id": PACKAGE_ID,
               "n_items": len(items), "pdfs": shas, "built_at_commit": identity["git_commit"]}
-    if emb != comp:
-        raise RuntimeError("самохеш страницы не сходится после сборки")
     atomic_write_json(record, folder / PACKAGE_MANIFEST_NAME)
     append_record(out_dir, "package", record)
     print(json.dumps({"status": status, "page_sha256": emb[:16], "items_sha256": record["items_sha256"][:16]},
@@ -1013,7 +1135,7 @@ def run_bands(scored: Path, out_dir: Path) -> int:
 
 
 def run_record_pdfs(out_dir: Path, files: dict[str, Path]) -> int:
-    """PDF правил, отправленные до жеребьёвки: копии в pdf/ (в git) и SHA-256 (один раз)."""
+    """PDF правил и PDF пакета: копии в pdf/ (в git) и SHA-256; каждый один раз, старые записи остаются."""
     folder = out_dir / PDF_DIRNAME
     copied = {}
     for name, src in files.items():
@@ -1150,15 +1272,16 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     bd = sub.add_parser("bands", help="границы полос и размещение до жеребьёвки")
     bd.add_argument("--scored", type=Path, default=SCORED_V1_PATH)
     bd.add_argument("--out-dir", type=Path, default=AGREE_DIR)
-    rp = sub.add_parser("record-pdfs", help="SHA-256 PDF правил, отправленных до жеребьёвки")
-    for name in ("codebook", "sheet", "instructions"):
+    br = sub.add_parser("brief-html", help="HTML PDF «Разметка: коротко» (лист, приложения A–C)")
+    br.add_argument("--out", type=Path, required=True)
+    br.add_argument("--out-dir", type=Path, default=AGREE_DIR)
+    rp = sub.add_parser("record-pdfs", help="SHA-256 PDF правил и PDF пакета (каждый один раз)")
+    for name in RECORDED_PDFS:
         rp.add_argument(f"--{name}-pdf", type=Path)
     rp.add_argument("--out-dir", type=Path, default=AGREE_DIR)
-    pk = sub.add_parser("package", help="пакет второго разметчика")
-    pk.add_argument("--codebook-pdf", type=Path, required=True)
-    pk.add_argument("--sheet-pdf", type=Path, required=True)
-    pk.add_argument("--instructions-pdf", type=Path, required=True)
-    pk.add_argument("--calibration-pdf", type=Path, required=True)
+    pk = sub.add_parser("package", help="пакет второго разметчика: страница и один PDF")
+    pk.add_argument("--brief-pdf", type=Path, required=True)
+    pk.add_argument("--supersede", action="store_true", help="заменить записанный пакет (только до разметки)")
     pk.add_argument("--out-dir", type=Path, default=AGREE_DIR)
     fz = sub.add_parser("freeze", help="снимок меток владельца")
     fz.add_argument("--out-dir", type=Path, default=AGREE_DIR)
@@ -1187,12 +1310,13 @@ def main(argv: list[str] | None = None) -> int:
         return run_calibration_html(args.out_dir, args.out)
     if args.command == "bands":
         return run_bands(args.scored, args.out_dir)
+    if args.command == "brief-html":
+        return run_brief_html(args.out_dir, args.out)
     if args.command == "record-pdfs":
-        files = {n: getattr(args, f"{n}_pdf") for n in ("codebook", "sheet", "instructions") if getattr(args, f"{n}_pdf")}
+        files = {n: getattr(args, f"{n}_pdf") for n in RECORDED_PDFS if getattr(args, f"{n}_pdf")}
         return run_record_pdfs(args.out_dir, files)
     if args.command == "package":
-        return run_package(args.out_dir, {"codebook": args.codebook_pdf, "sheet": args.sheet_pdf,
-                                          "instructions": args.instructions_pdf, "calibration": args.calibration_pdf})
+        return run_package(args.out_dir, {"brief": args.brief_pdf}, args.supersede)
     if args.command == "freeze":
         return run_freeze(args.out_dir)
     if args.command == "import":

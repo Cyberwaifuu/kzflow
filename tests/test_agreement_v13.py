@@ -34,6 +34,11 @@ ALLOCATION_LITERAL = {f"{layer}|{band}": n for layer in ("government", "blogger"
                       for band, n in (("P3", 70), ("P2", 20), ("P1", 5), ("P0", 5))}
 DEADLINE_LITERAL = datetime(2026, 10, 29, 0, 0, tzinfo=ASTANA)      # сохранение строго раньше: 28.10 23:59
 CALIB_CASES_LITERAL = list(range(1, 11))
+# Лист «Разметка - коротко» (2026-10-23): пример 1...10 -> случай калибровки и ответ примера.
+BRIEF_CASES_LITERAL = (2, 5, 3, 4, 6, 1, 9, 10, 7, 8)
+BRIEF_ANSWERS_LITERAL = [("economic", 1), ("economic", -1), ("economic", 0), ("economic", 1), ("off_topic", 0),
+                         ("economic", 0), ("economic", 0), ("economic", -1), ("off_topic", 0), ("off_topic", 0)]
+FRAUD_LINE_LITERAL = "мошенничество между частными лицами, пирамиды, контрабанда"     # §3.10 v1.3, дословно
 
 
 def check(condition: bool, label: str) -> None:
@@ -343,6 +348,8 @@ def main(out_dir: Path | None = None) -> None:
           and cfg["relevance_order"] == ["economic", "off_topic"], "конфигурация: только релевантность и тональность")
     check(cfg["hotkeys"]["0"] == ["relevance", "off_topic"] and cfg["hotkeys"]["enter"] == ["save", None]
           and cfg["hotkeys"]["1"] == ["sentiment", 1], "клавиши страницы — из REDUCED_HOTKEYS")
+    check("в PDF «Разметка — коротко» рядом с этим файлом" in page and "четыре" not in page
+          and "лист уточнений и калибровка" not in page, "справка страницы: правила — один PDF «Разметка — коротко»")
 
     print("\n[A9] импорт экспорта (coder2_import, agreement)")
     d9 = case_dir("a9")
@@ -549,6 +556,34 @@ def main(out_dir: Path | None = None) -> None:
     check(bool(ag.check_rules_pdfs(rec18, {"codebook": d18 / "a.pdf", "sheet": d18 / "b2.pdf"})),
           "другой PDF листа — отказ")
     check(bool(ag.check_rules_pdfs(rec18, {"codebook": d18 / "a.pdf"})), "PDF листа не передан — отказ")
+    check(ag.PACKAGE_PDFS == ("brief",) and ag.PDF_NAMES["brief"] == "labelling_brief_v1.3.pdf",
+          "в пакете — один PDF, labelling_brief_v1.3.pdf")
+    (d18 / "brief.pdf").write_bytes(b"%PDF-1.4 brief")
+    rec18b = {**rec18, **ag.rules_pdfs_record({"brief": d18 / "brief.pdf"})}
+    check(ag.package_pdf_problems(rec18b, {"brief": d18 / "brief.pdf"}) == [],
+          "записанный PDF «Разметка — коротко» — проходит; старые записи пакету не нужны")
+    check(bool(ag.package_pdf_problems(rec18, {"brief": d18 / "brief.pdf"})), "PDF не записан — отказ")
+    (d18 / "brief2.pdf").write_bytes(b"%PDF-1.4 brief changed")
+    check(bool(ag.package_pdf_problems(rec18b, {"brief": d18 / "brief2.pdf"})), "другие байты — отказ")
+    check(bool(ag.package_pdf_problems(rec18b, {"brief": d18 / "brief.pdf", "codebook": d18 / "a.pdf"})),
+          "лишний PDF в пакете — отказ")
+    check(bool(ag.package_pdf_problems(rec18b, {})), "PDF не передан — отказ")
+    d18c = case_dir("a18c")
+    ag.main(["record-pdfs", "--codebook-pdf", str(d18 / "a.pdf"), "--sheet-pdf", str(d18 / "b.pdf"), "--out-dir", str(d18c)])
+    ag.main(["record-pdfs", "--brief-pdf", str(d18 / "brief.pdf"), "--out-dir", str(d18c)])
+    r18 = json.loads((d18c / ag.RULES_PDFS_NAME).read_text(encoding="utf-8"))
+    check(set(r18) == {"codebook", "sheet", "brief"} and r18["codebook"]["sha256"] == rec18["codebook"]["sha256"]
+          and r18["brief"]["sha256"] == hashlib.sha256(b"%PDF-1.4 brief").hexdigest()
+          and (d18c / "pdf" / "labelling_brief_v1.3.pdf").read_bytes() == b"%PDF-1.4 brief",
+          "record-pdfs --brief-pdf: новая запись и копия в pdf/, старые записи остаются")
+    try:
+        ag.main(["record-pdfs", "--brief-pdf", str(d18 / "brief2.pdf"), "--out-dir", str(d18c)])
+        check(False, "записанный PDF с другими байтами — отказ")
+    except SystemExit:
+        check(True, "записанный PDF с другими байтами — отказ")
+    args = ag.parse_args(["package", "--brief-pdf", "x.pdf"])
+    check(args.brief_pdf == Path("x.pdf") and not args.supersede and not hasattr(args, "codebook_pdf"),
+          "package: только --brief-pdf (и --supersede)")
 
     print("\n[A19] калибровочный PDF: ответ владельца и причина")
     check(ag.CALIB_EXPECTED == {1: ("economic", 0), 2: ("economic", 1), 3: ("economic", 0), 4: ("economic", 1),
@@ -567,6 +602,92 @@ def main(out_dir: Path | None = None) -> None:
     check(ag.calibration_mismatches(off) == [3], "другая метка владельца — случай назван (PDF не собирается)")
     check(ag.calibration_mismatches({c: v for c, v in owner.items() if c != 7}) == [7], "неразмеченный случай назван")
 
+    print("\n[A20] PDF «Разметка — коротко»: лист, приложения A, B, C")
+    brief = ag.BRIEF_PATH.read_text(encoding="utf-8")
+    check(ag.brief_example_answers(brief) == BRIEF_ANSWERS_LITERAL, "ответы 10 примеров листа = тексту владельца")
+    check(tuple(ag.BRIEF_EXAMPLE_CASES) == BRIEF_CASES_LITERAL
+          and [ag.CALIB_EXPECTED[c] for c in BRIEF_CASES_LITERAL] == BRIEF_ANSWERS_LITERAL,
+          "пример листа → случай калибровки; ответ примера = ответу случая")
+    check(ag.brief_mismatches(brief, owner) == [], "метки владельца = ответам примеров листа")
+    flipped = brief.replace("→ экономика, +1 (польза для детей)", "→ экономика, 0 (польза для детей)")
+    check(flipped != brief and ag.brief_mismatches(flipped, owner) == [4], "другой ответ примера 4 — назван (PDF не собирается)")
+    check(ag.brief_mismatches(brief, {**owner, 6: ("economic", 0)}) == [5], "другая метка владельца (случай 6) — назван пример 5")
+    check(ag.brief_mismatches("", owner) == list(range(1, 11)), "нет раздела примеров — названы все 10")
+    codebook20 = ag.codebook_at_commit()
+    sheet20 = ag.SHEET_PATH.read_text(encoding="utf-8")
+    check(brief.count(FRAUD_LINE_LITERAL) == 1 and FRAUD_LINE_LITERAL in codebook20,
+          "строка исключения в листе — дословно из §3.10 кодбука v1.3")
+    docs20 = [{**d, "text": f"текст случая {d['case']} <i>x</i>"} for d in docs19]
+    page20 = ag.brief_html(brief, docs20, codebook20, sheet20)
+    at = [page20.find(f"Приложение {x}</p>") for x in "ABC"]
+    check(all(page20.count(f"Приложение {x}</p>") == 1 for x in "ABC") and 0 < at[0] < at[1] < at[2]
+          and 0 <= page20.find("<h1>Разметка — коротко</h1>") < at[0] and "<title>Разметка — коротко</title>" in page20,
+          "лист, затем приложения A, B, C — по одному разу")
+    pos = [page20.find(f"<h2>Пример {n}</h2>") for n in range(1, 11)]
+    seg = [page20[a:b] for a, b in zip(pos, pos[1:] + [at[1]])]
+    check(at[0] < pos[0] and all(f"текст случая {c} " in s and f"<b>Причина:</b> причина {c}<" in s
+                                 for c, s in zip(BRIEF_CASES_LITERAL, seg)),
+          "приложение A: примеры в порядке листа, у каждого — свой текст и причина")
+    check("<i>x</i>" not in page20 and "&lt;i&gt;x&lt;/i&gt;" in page20, "тексты примеров экранированы")
+    part_b, part_c = page20[at[1]:at[2]], page20[at[2]:]
+    check("Журнал изменений" in part_b and "Типичные неоднозначные случаи" in part_b and part_b.count("<h2>") == codebook20.count("\n## ")
+          and "<h1>Лист уточнений к кодбуку v1.3</h1>" in part_c and part_c.count("<h2>") == sheet20.count("\n## "),
+          "приложение B — кодбук целиком, приложение C — лист уточнений целиком")
+    for bad, name in ((("текст <b>x</b>", docs20), "сырой HTML в листе"), ((brief, docs20[:-1]), "не 10 случаев")):
+        try:
+            ag.brief_html(bad[0], bad[1], codebook20, sheet20)
+            check(False, f"{name} — отказ")
+        except SystemExit:
+            check(True, f"{name} — отказ")
+
+    print("\n[A21] замена пакета до разметки")
+    def prereg_with_package(d: Path) -> None:
+        (d / ag.PREREG_NAME).write_text(json.dumps({"rules": {"n": 300}, "package": {"page": "p", "pdfs": {"x.pdf": "1"}}}),
+                                        encoding="utf-8")
+        old = d / ag.SEALED_DIRNAME / ag.PACKAGE_DIRNAME
+        old.mkdir(parents=True)
+        (old / "x.pdf").write_bytes(b"old")
+    d21 = case_dir("a21")
+    prereg_with_package(d21)
+    ag.supersede_package(d21)
+    pr21 = json.loads((d21 / ag.PREREG_NAME).read_text(encoding="utf-8"))
+    moved = d21 / ag.SEALED_DIRNAME / "package_superseded_1"
+    check("package" not in pr21 and pr21["rules"] == {"n": 300}
+          and pr21["superseded_packages"] == [{"page": "p", "pdfs": {"x.pdf": "1"}, "folder": "sealed/package_superseded_1"}]
+          and (moved / "x.pdf").read_bytes() == b"old" and not (d21 / ag.SEALED_DIRNAME / ag.PACKAGE_DIRNAME).exists(),
+          "старая папка и старая запись сохранены отдельно, остальная запись не тронута")
+    started = {}
+    for name in ("owner_label", "frozen", "returns"):
+        d = case_dir(f"a21_{name}")
+        prereg_with_package(d)
+        if name == "owner_label":
+            (d / ag.LABELLING_DIRNAME).mkdir()
+            pd.DataFrame({"doc_id": ["AG-001", "AG-002"], "label_relevance": [None, "economic"]}).to_parquet(
+                d / ag.LABELLING_DIRNAME / ag.LABELLING_NAME)
+        elif name == "frozen":
+            (d / ag.FROZEN_RECORD_NAME).write_text("{}", encoding="utf-8")
+        else:
+            (d / ag.RETURNS_DIRNAME).mkdir()
+        try:
+            ag.supersede_package(d)
+            started[name] = False
+        except SystemExit:
+            started[name] = "package" in json.loads((d / ag.PREREG_NAME).read_text(encoding="utf-8"))
+    check(all(started.values()), f"метка владельца, снимок или импорт уже есть — отказ, запись не тронута ({started})")
+    d21e = case_dir("a21_empty")
+    prereg_with_package(d21e)
+    (d21e / ag.LABELLING_DIRNAME).mkdir()
+    pd.DataFrame({"doc_id": ["AG-001"], "label_relevance": [None]}).to_parquet(d21e / ag.LABELLING_DIRNAME / ag.LABELLING_NAME)
+    ag.supersede_package(d21e)
+    check("package" not in json.loads((d21e / ag.PREREG_NAME).read_text(encoding="utf-8")),
+          "файл владельца без меток — замена разрешена")
+    pkg21 = case_dir("a21_folder")
+    for name in (ag.PAGE_NAME, "labelling_brief_v1.3.pdf", "annotation_guidelines_v1.3.pdf"):
+        (pkg21 / name).write_bytes(b"x")
+    check(ag.stale_package_files(pkg21, {"brief": Path("b.pdf")}) == ["annotation_guidelines_v1.3.pdf"]
+          and ag.stale_package_files(pkg21 / "none", {"brief": Path("b.pdf")}) == [],
+          "старый PDF в папке пакета найден; папки нет — чужих файлов нет")
+
     print("\n[N1] мутанты модуля")
     m = mutant(MODULE, "    excluded_calib = calib_ids & set(base[\"doc_id\"])\n",
                "    excluded_calib = set()\n", "ag_no_calib")
@@ -584,6 +705,25 @@ def main(out_dir: Path | None = None) -> None:
     m = mutant(MODULE, "    defined = complete or n >= min_n\n", "    defined = True\n", "ag_no_min")
     caught = m is not None and m.prefix_population(order, m.done_by_deadline(gap), m.done_by_deadline(full))["defined"]
     check(caught, "порог префикса снят — A6 ловит")
+    m = mutant(MODULE, "    problems += [f\"PDF «{n}» не входит в пакет\" for n in pdfs if n not in PACKAGE_PDFS]\n",
+               "", "ag_extra_pdf")
+    caught = m is not None and m.package_pdf_problems(rec18b, {"brief": d18 / "brief.pdf", "codebook": d18 / "a.pdf"}) == []
+    check(caught, "лишний PDF в пакете не проверяется — A18 ловит")
+    m = mutant(MODULE, "            if i >= len(shown) or i >= len(expected) or shown[i] != expected[i]]\n",
+               "            if False]\n", "ag_no_brief_check")
+    caught = m is not None and m.brief_mismatches(flipped, owner) == []
+    check(caught, "ответы примеров листа не сверяются — A20 ловит")
+    m = mutant(MODULE, "        started.append(f\"{LABELLING_NAME}: есть метки\")\n", "        pass\n", "ag_no_started")
+    d_m = case_dir("mut_started_case")
+    prereg_with_package(d_m)
+    (d_m / ag.LABELLING_DIRNAME).mkdir()
+    pd.DataFrame({"doc_id": ["AG-001"], "label_relevance": ["economic"]}).to_parquet(d_m / ag.LABELLING_DIRNAME / ag.LABELLING_NAME)
+    caught = m is not None and m.supersede_package(d_m) is not None
+    check(caught, "метка владельца не проверяется при замене пакета — A21 ловит")
+    m = mutant(MODULE, "    return sorted(p.name for p in folder.iterdir() if p.name not in allowed) if folder.is_dir() else []\n",
+               "    return []\n", "ag_no_stale")
+    caught = m is not None and m.stale_package_files(pkg21, {"brief": Path("b.pdf")}) == []
+    check(caught, "старые файлы в папке пакета не проверяются — A21 ловит")
 
     print("\n[N2] мутанты охраны")
     m = mutant(TL_MODULE, "    bad = labels[\"doc_id_v3\"].astype(str).isin(agreement)\n",
