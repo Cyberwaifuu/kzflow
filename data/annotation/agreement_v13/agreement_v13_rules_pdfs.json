@@ -1,0 +1,17 @@
+{
+  "codebook": {
+    "file": "annotation_guidelines_v1.3.pdf",
+    "sha256": "bf1387684c10183701954fe3ad523099bd38ba193a25d6cc7641cf06fa88b6c9",
+    "bytes": 428310
+  },
+  "sheet": {
+    "file": "clarifications_v1.3.pdf",
+    "sha256": "acd6a270c49b31d1a3d5c301daa7ba5e6eb3b16dfc0c6228e887b59358ac5990",
+    "bytes": 89211
+  },
+  "instructions": {
+    "file": "instructions_v1.3.pdf",
+    "sha256": "3724053199923c4c3758a678a76d32e61c83fbed96862925f5085000b9bb75ad",
+    "bytes": 55183
+  }
+}

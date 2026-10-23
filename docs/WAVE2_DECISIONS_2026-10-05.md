@@ -2087,3 +2087,41 @@ Recorded before the draw. They replace the «proposed» and «open» items above
 7. the full suite, before the primary annotator starts labelling.
 - The share check (`relevance_share_check.py check`, from master after the merge) is read-only and does not block the draw: p is used only for the strata, and 1/π weights are valid for any p. A failed share check blocks only the series.
 - **Test fix:** `tests/test_relevance_training_switch.py`, the mutant «dry run пишет метрику», reads data not in git. Without the data it is now `[NOT RUN]` (clean clone) or FAIL (full run), like its scenario S6.
+
+### Rule PDFs sent, the 5b decision, calibration labels (2026-10-23, night)
+
+**The sheet and the instruction are approved as shown** (`docs/AGREEMENT_V13_CLARIFICATIONS.md`, SHA-256 `46e96d2e...`; `docs/AGREEMENT_V13_INSTRUCTIONS.md`, `bba77979...`).
+
+**5b - the decision: no new clarification.**
+- Charity labels follow tree step 1 as written:
+  - money named, with or without a sum -> an economic object;
+  - no money named -> no economic object.
+- National-company social projects stay as in v1.3 §0.
+- Culture labels are mixed. **Limitation:** the counts of «The answers before sealing», point 5b. Existing labels are unchanged.
+
+**Rule PDFs, rendered 2026-10-23 before the draw and sent to the second annotator.**
+- Sources:
+  - the codebook v1.3 from `50e9b59` (`agreement_v13.py html --what codebook`, HTML SHA-256 `15d53508...`);
+  - the sheet (`--what sheet`, `4d2d4613...`);
+  - the instruction (`--what instructions`, `22b5fecb...`).
+- Printed with headless Chrome 154.0.8037.92: `chrome --headless=new --disable-gpu --no-pdf-header-footer --print-to-pdf=<pdf> file:///<html>`.
+- `agreement_v13.py record-pdfs` copied them into `data/annotation/agreement_v13/pdf/` (binary in `.gitattributes`) and wrote `agreement_v13_rules_pdfs.json`. `package` accepts only these bytes.
+
+  | file | pages | SHA-256 |
+  |---|---:|---|
+  | `annotation_guidelines_v1.3.pdf` | 17 | `bf1387684c10183701954fe3ad523099bd38ba193a25d6cc7641cf06fa88b6c9` |
+  | `clarifications_v1.3.pdf` | 2 | `acd6a270c49b31d1a3d5c301daa7ba5e6eb3b16dfc0c6228e887b59358ac5990` |
+  | `instructions_v1.3.pdf` | 1 | `3724053199923c4c3758a678a76d32e61c83fbed96862925f5085000b9bb75ad` |
+
+- If the sheet or the instruction has to change after this: stop and tell the author.
+
+**Calibration labels** (the author, 2026-10-23, 20:03-20:11, reduced form, positions C-01 ... C-10):
+- all 10 are saved, and each equals the answer of its case (`calibration_mismatches` = none);
+- C-10 was saved twice, 3 s apart, with the same value;
+- notes are empty except case 2, where the author wrote the reason;
+- the one-line reasons for the calibration PDF are drafted and shown to the author before the PDF is built.
+
+**The accidental UI start** on `data/annotation/agreement_v13/labelling/agreement_v13_for_labeling.parquet` in the main tree, before any draw, created no file.
+- That file did not exist, and the UI stops at «Файл для разметки не найден… Ничего не создано» before any write.
+- Checked read-only: there is no `data/annotation/agreement_v13/` and no 2026-10-23 session log in the main tree; `git status` shows no new file from the UI.
+- Nothing to remove.
