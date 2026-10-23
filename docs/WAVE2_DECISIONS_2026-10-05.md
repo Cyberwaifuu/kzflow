@@ -1505,6 +1505,10 @@ Collected during the v1.3 recheck; the codebook (v1.3) is not changed until the 
      - `f1d4d5a0-59f2-468f-be90-d8395d55a4d4`, the President on the Golden Horde: a thesis summary with only the etymology of «tenge» and a call to study the Horde's economy -> confidence 3.
    - The two President documents are different texts, not §3.11 duplicates, so their confidence may differ.
    - Current figures in the same text (e.g. a person's present fortune or company) do not change this unless they are the subject.
+6. **§0, the exclusion frame: fraud, pyramids, smuggling** (2026-10-23, while checking «Разметка — коротко»).
+   - §0 reads «Мошенничество, пирамиды, контрабанда между частными лицами.»: which items the qualifier covers is open.
+   - §3.10 reads «мошенничество между частными лицами, пирамиды, контрабанда»: the qualifier covers fraud only.
+   - Make the §0 line match §3.10. The agreement check v1.3 already uses the §3.10 reading (brief, question 4).
 
 ## #18 Kazakh clarification: documents queued (2026-10-20)
 
@@ -2212,3 +2216,63 @@ Recorded before the draw. They replace the «proposed» and «open» items above
   - In headless Chrome the page shows 300 positions with no script error.
 - **What is sent:** the five files above. The folder also holds `agreement_v13_package_manifest.json`, which is internal and is not sent.
 - **Fields shown** are the same for both annotators: position id, date, length and text. A channel's own signature line inside a post text (e.g. «📱 @KZgovernment») is part of the text; there is no channel field.
+
+### One package PDF «Разметка — коротко» (2026-10-23, before any labelling)
+
+- **The decision (2026-10-23).**
+  - Both annotators get one PDF, «Разметка — коротко». In the package it replaces the codebook, clarification sheet, instruction and calibration PDFs.
+  - Made before any labelling: the second annotator has received nothing; the author's file has no saved label (`supersede_package` checks it); the primary annotator starts labelling on 2026-10-24.
+- **Content** (`agreement_v13.py brief-html`, code `a793482`):
+  - the brief, `docs/AGREEMENT_V13_BRIEF.md`: the author's text with the edits below;
+  - appendix A: the 10 calibration documents in the brief's order (example 1 … 10 = case 2, 5, 3, 4, 6, 1, 9, 10, 7, 8): full text, the author's saved labels, the approved one-line reasons («уточнение N» = item N of appendix C);
+  - appendix B: the codebook v1.3 from `50e9b59`, in full, rendered as for the codebook PDF;
+  - appendix C: the clarification sheet as is.
+  - Printed with headless Chrome 154.0.8037.92, the same command as the rule PDFs.
+- **Rule check before building.** The first text was checked line by line against the codebook v1.3 and the sheet; the check stopped and was shown to the author.
+  - Nine lines differed. The author accepted all nine replacements:
+    1. technology, education, science and infrastructure without money, exports and jobs; utility and energy infrastructure is economic (§0);
+    2. a transport event without money, not only passengers' money (§3.10);
+    3. the missing exclusions: pyramids and smuggling; court costs; explaining an existing fine; an official's appointment outside an economic story; an outage in emergency news (§0);
+    4. agriculture: agronomy and weather as an event -> `off_topic` (§0, §3.10);
+    5. praise and criticism equally strong -> 0 (§3.1);
+    6. evaluations in others' speech, direct or reported, including private persons (§3.3);
+    7. other texts: any evaluation by the author (§2.1); the author added «эмодзи в заголовке поста — оформление, не оценка» (§2.1, v1.3);
+    8. social projects of national companies without a money condition (§0);
+    9. a digest with one item with content -> economic (§0, §3.10).
+  - Also accepted:
+    - appendix C and the line «где кодбук шире, решает C»;
+    - the procedure fixes: a label saved or re-saved after the deadline does not count; the button «Сохранить прогресс в файл»; «не пропуская»;
+    - the reports line is text-based («Отчёты госорганов и нацкомпаний (это видно по тексту)»), and the line «Канала, автора, слоя и родительского поста у комментариев не видно» is added.
+  - The fraud line in question 4 is the §3.10 wording verbatim, «мошенничество между частными лицами, пирамиды, контрабанда» (choice; the §0 line is edit 6 of «Edits for the next codebook version»).
+  - The final text was shown to the author and approved.
+- **Example answers:** all 10 equal the author's saved calibration labels. `brief-html` checks it again and stops on any difference.
+- **The page.** The first sentence of the help text now reads «Порядок работы, срок и правила — в PDF «Разметка — коротко» рядом с этим файлом.»; the rest is unchanged. The page hash changes; the items block does not.
+
+  | file | SHA-256 |
+  |---|---|
+  | `labelling_brief_v1.3.pdf` (27 pages, 561,193 bytes; HTML `b8a0d0ed...`) | `53eb749cbfab64c91a6e1878ca9b7c4bd30cbbf6a52bb968583a8d7a02d07030` |
+  | `AG_labelling_tool.html` (file) | `804b7bc91284def8b884c644e7e50faf9ba44f93a2dc65fa7f368ed48080b760` |
+  | page self-hash `page_sha256` (field zeroed) | `45397089ff9c0a0a7646e049707d621cd8c8716349f46a5bdb0d414534913f19` |
+  | items block, 300 items (unchanged) | `b211fb6c...` |
+
+- **Records.**
+  - `agreement_v13_rules_pdfs.json` gets `brief`; the codebook, sheet and instruction records are kept unchanged. The PDF copy is `data/annotation/agreement_v13/pdf/labelling_brief_v1.3.pdf`.
+  - `agreement_v13_preregistration.json`: the package of 21:25 moved to `superseded_packages[0]`; its folder is `sealed/package_superseded_1/`, files kept, not in git. The new `package` record has the hashes above and was built at `a793482`.
+- **Checks.**
+  - The page self-hash holds; the page file and the PDF equal the record; the manifest equals the record; no sealed field in the git files.
+  - In headless Chrome 154 the page shows «Размечено: 0 / 300, позиция 1 из 300», the new help text and no page error.
+  - The tests of the affected modules (`test_agreement_v13.py`, `test_annotation_ui_reduced.py`): pytest PASS 149, FAIL 0, NOT RUN 0; script mode 129 + 20, the same counts.
+- **What is sent:** `AG_labelling_tool.html` and `labelling_brief_v1.3.pdf` from `sealed/package/`. The manifest is internal. The four earlier PDFs stay in git as records and are not sent.
+- **Limitation: pyramid and smuggling documents in the labelled sets** (read-only count; labels are final and unchanged).
+  - Markers: Python `re`, case-insensitive, stems «контрабанд» (covers «контрабанда» in Russian and Kazakh) and «пирамид» (covers «финансовая пирамида», «қаржы пирамидасы»). Forms found: «пирамида» 6, «пирамидасына» 1; no «контрабанд…». Kazakh paraphrases of smuggling (e.g. «заңсыз әкелу») are not covered.
+
+    | set | documents with a marker | economic | `off_topic` |
+    |---|---:|---:|---:|
+    | gold (500) | 0 | 0 | 0 |
+    | rejection sample (120) | 0 | 0 | 0 |
+    | wave 2 (1,482) | 7 | 6 | 1 |
+
+  - The 6 economic ones, all wave-2 comments, topic `other`:
+    - 5 defend the housing scheme «Асар Баспана» («пирамида емес»): `tgcomment_@zakonkz:3623061`, `tgcomment_@zakonkz:3622787`, `tgcomment_@atamekenbusiness:572021`, `tgcomment_@zakonkz:3623911`, `tgcomment_@atamekenbusiness:572079`;
+    - 1 is about financial literacy (bank loans put into a financial pyramid): `tgcomment_@atamekenbusiness_qaz:289879`.
+  - Under the §3.10 reading used by the agreement check, pyramids are an `off_topic` subject unless budget or state money is named. The 6 labels are kept and reported as a limitation.

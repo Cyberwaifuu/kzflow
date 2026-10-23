@@ -13,5 +13,10 @@
     "file": "instructions_v1.3.pdf",
     "sha256": "3724053199923c4c3758a678a76d32e61c83fbed96862925f5085000b9bb75ad",
     "bytes": 55183
+  },
+  "brief": {
+    "file": "labelling_brief_v1.3.pdf",
+    "sha256": "53eb749cbfab64c91a6e1878ca9b7c4bd30cbbf6a52bb968583a8d7a02d07030",
+    "bytes": 561193
   }
 }
