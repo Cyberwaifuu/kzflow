@@ -2559,6 +2559,13 @@ Descriptive facts only, with no causal explanation. Sources: the two records abo
    - Its per-layer mean p on the fixed v5 sample differs from the fold-model average by +0.012 / -0.006 / -0.006 (government / blogger / mass; SE ~ 0.002). The fold models were not saved.
    - The share check failed in the mass layer: the mean p was 0.0016 below the reference interval.
    - The main series use raw p; the per-layer logit-intercept adjustment (α) is the robustness variant.
+6. **Descriptive fact: weight of documents below the relevance threshold** (2026-10-29). Over the 283,093 v5 documents of the window, documents with p below the threshold (0.1861) contribute this share of Σp:
+
+   | layer | raw p | with α |
+   |---|---:|---:|
+   | government | 0.131 | 0.126 |
+   | blogger | 0.075 | 0.063 |
+   | mass | 0.301 | 0.342 |
 
 ## Sentiment selection only on complete OOF; timeline to the chain test (2026-10-29, before the first sentiment run)
 
@@ -2852,3 +2859,117 @@ Weight shares, read-only from the scored v5. All 283,093 documents of the window
   - For `lazarsfeld1944` the recorded authors (Lazarsfeld, Berelson, Gaudet) differ from what the same parser re-derives.
 - Both fail on one defect: the parser does not handle «[and]» in an Open Library `by_statement`.
 - **Both must pass before the article is submitted.** No fix now.
+
+## Deconvolution in production and the α key; what the chain-test size result covers (2026-10-29)
+
+Done before any sentiment result exists.
+
+**1. The main input to the chain test**, verbatim (`docs/SENTIMENT_MODEL_DESIGN_2026-10-11.md`, «Chain simulation: design», committed in `8677fe7`):
+> *1. Equations.* The S_blog and S_mass rows of a VAR(7), estimated by OLS equation by equation. Both use the same regressors: a constant and lags 1-7 of S_gov, S_blog and S_mass. HC3; deconvolution series; 267 rows at T = 274.
+
+> - **Measurement as in the blogger grid:** v5 documents (day, layer, p, keyword_pass); `doc_series_mood` with mood ρ = 0.8 (SD and episodes of the dilution grid); m = 1; calibration q = p or the v0 pattern. Plain and deconvolution series from the same documents; the decisions use the deconvolution series, and the plain series is reported.
+
+**2. The estimator in the chain simulation** (`95f6f91`).
+- **Where:** `tests/test_sentiment_estimate.py`, `doc_series_mood`, unchanged since `95f6f91`. `tests/_chain_mc.py` -> `replicate` passes its output `deconv` to `chain_tests`.
+- **How**, per layer-day (key = layer*T + day, `np.bincount`):
+  - a = Σp² / Σp;
+  - b = (Σp - Σp²) / Σ(1 - p);
+  - R_p = Σp*S / Σp;
+  - R_{1-p} = Σ(1 - p)*S / Σ(1 - p);
+  - deconvolution = ((1 - b)*R_p - (1 - a)*R_{1-p}) / (a - b).
+- **a and b are computed from p under the assumption that p is calibrated** (P(on-topic | p) = p). The simulation does not use the true values here: `a_true` is computed and reported, not used.
+
+| input | class | real-data source |
+|---|---|---|
+| p per document | (1) observable | `p_on_topic` of the scored v5: key `relevance_v1` (main) or `relevance_v1_alpha` (α) |
+| S per document | (1) observable | the sentiment score P(+1) - P(-1), needed for every v5 document |
+| layer, day | (1) observable | v5 `actor_type`, `local_day` |
+| a, b, R_p, R_{1-p} | computed from (1) | the same formulas |
+| the calibration of p, which a and b assume | (2) estimable from labelled documents | out-of-sample only for the five fold models (their OOF predictions on W: calibration in the large and slope). For the final scoring model only in-sample: the W documents are its training units |
+| q (true on-topic probability), on-topic status, μ_layer, σ_layer, the signal, the mood | (3) DGP only | used to generate the documents, not by the estimator |
+
+- **No input of the estimator is of type (3).** So nothing stops the work.
+- The simulation used no true DGP value where real data must use an estimate. Its size result does include the estimation of a and b from p, but under the calibration that the DGP builds in (next point).
+
+**3. Calibration in the chain-grid DGP.**
+- On-topic status is drawn as Bernoulli(q): `on = rng.random(n) < q`.
+- q = p in the «calibrated» cells, so p is calibrated by construction there. In the «v0 pattern» cells, q = 0.675*p for keyword-rejected documents and q = p elsewhere.
+- **The size result (P2 <= 0.046) holds for these two calibration scenarios only.**
+- On real data calibration is not established:
+  - the mass-layer share check failed;
+  - the scoring model differs from the W-validated fold models (`6649ac8`).
+- **The α variant checks only one form of miscalibration:** a per-layer shift of the mean (calibration in the large). It does not check the calibration slope (over- or under-confidence), to which a - b is also sensitive.
+- **Calibration slope, already computed:** record E of «Decisions of 2026-10-22» (`c2c1bfe`), quoted:
+  > - definition: b in logit P(on-topic) = a + b*logit(p) on the same out-of-fold W predictions, design-weighted logistic regression;
+  > - same bootstrap, B = 1000, seed 42;
+  > - code `b30d1e0`; file `logs/relevance_v1/w_check_slope.json`, SHA-256 `e3d31036...`.
+
+  | | slope [95 % CI] |
+  |---|---|
+  | all | 1.069 [0.957, 1.197] |
+  | government | 1.093 [0.847, 1.578] |
+  | blogger | 1.042 [0.874, 1.266] |
+  | mass | 1.124 [0.967, 1.320] |
+
+  - These are slopes of the fold models' OOF predictions on W, not of the final scoring model. They are a post-hoc description; no decision depends on them.
+  - **Finding:** the summary file exists in a separate worktree (SHA-256 `e3d31036...`, equal to the record), but not in the main tree's `logs/relevance_v1/`. It was not copied.
+
+**4. The simulation's estimator against the specification** (§7 (b): a = Σp²/Σp, b = Σp(1 - p)/Σ(1 - p), the same formula):
+
+| difference | class |
+|---|---|
+| b computed as (Σp - Σp²)/Σ(1 - p), not as Σp(1 - p)/Σ(1 - p) | notational; numerically irrelevant (the same quantity up to rounding). Production uses the simulation's form |
+| empty layer-days: the grid's inputs have none and no guard; production gives NaN for an empty period, `build_all` carries S_gov, and a flag marks degenerate periods | numerically irrelevant: v5 has no empty layer-day under v0, v1 or α (checked) |
+| production also reports a, b and a - b | numerically irrelevant (extra columns) |
+| **p of relevance v0 in the grid** (`all_documents_v5_scored.parquet`, key `relevance_v0`), p of v1 in production | **substantive.** The size result P2 <= 0.046 is for the v0 distribution of p. The note of 2026-10-13 (§7) requires (b)'s conclusions to be recomputed with the final relevance classifier before (b) is chosen. Minimum a - b per layer-day under v1: 0.123 / 0.158 / 0.135, against 0.168 / 0.198 / 0.178 under v0 (medians 0.474 / 0.451 / 0.366 against 0.432 / 0.437 / 0.345). **Open for the author:** rerun the chain grid with v1 p (~ 3.2 h of compute plus an input-path change), or record this as a limitation |
+| S: Gaussian and unbounded in the grid, a bounded model score in production | substantive for how far the size result applies; not a difference of the estimator |
+
+- **No difference in the estimator itself is substantive, so no deviation from the recorded specification is recorded for it.**
+
+**5. Implementation** (`9b7062e`).
+- **Production deconvolution reimplements the simulation's estimator in the same operations and order** (`sentiment_series.deconvolution`, `deconvolution_series`); `build_all` builds it as the variant `deconvolution`.
+  - An import is impossible: the estimator is inside `doc_series_mood`, a test function that also generates the documents.
+  - The recorded size result holds only for this estimator.
+- **Test R9** (`tests/test_sentiment_series.py`):
+  - the reference function's source equals the `95f6f91` version, read from git;
+  - data: the chain DGP with fixed seeds (cell N2, shape L1, v0 pattern), 12,000 documents, 274 days;
+  - the production deconvolution and a - b equal the simulation's **bitwise** in all three layers.
+  - Read-only cross-check on real data: under v0 p, production gives minimum a - b of 0.168 / 0.198 / 0.178, the recorded 0.17 / 0.20 / 0.18.
+- **The α key** `relevance_v1_alpha` is in `META_KEYS`.
+  - `write_alpha_scores` writes α scores only under it: a new file with `doc_id`, `actor_type` and `p_on_topic` as float64. The source is unchanged.
+  - `relevance_meta` refuses a file holding more than one score key.
+  - `relevance_provenance` refuses α calibration under any other key, and any other scores under the α key.
+  - `build_all` takes the per-layer thresholds for α scores only.
+  - Test R10, with D1 for degenerate inputs.
+- **Failing first:** before the code, 8 checks failed:
+  - `deconvolution_series` missing (R9, D1);
+  - the α key missing from `META_KEYS`;
+  - `write_alpha_scores` missing;
+  - the anchors of the four mutants absent.
+- **After the code:**
+  - the file passes in both modes (PASS 83);
+  - four mutants are caught: «знаменатель b = Σp», «веса R_{1-p} = p», «смесь ключей не отклоняется», «α пишется под ключом v1»;
+  - the R5 check of the variant list was updated, because `deconvolution` was added.
+- **Full suite** `SP_FULL_RUN=1`, 2026-10-29 03:01-03:41: pytest PASS 3,138, FAIL 2, NOT RUN 0; script mode the same. The two failures are the known pair `test_paper_refs.py` D7 and V1.
+
+**6. The α variant is a sensitivity check mainly for the deconvolution series**, not only for the p-weighted series.
+- α changes a and b. That moves the deconvolution's calibration assumption, and its noise, which grows as 1/(a - b).
+- Minimum a - b per layer-day under α: 0.121 / 0.154 / 0.144 (v1: 0.123 / 0.158 / 0.135).
+
+**7. Updated timeline to the chain-test results.**
+- The deconvolution and the α key were coded and tested on 2026-10-29 (about 1.5 h, plus the 40-minute full suite), before any run. They do not move the finish.
+- **Code found missing on the critical path** (read-only, 2026-10-29):
+
+  | item | estimate |
+  |---|---|
+  | the chain test in production: `chain_tests` (P1, P2, D, IUT, Holm, delta method, CBB) exists only in `tests/test_sentiment_estimate.py`; port it with a reproduction test like R9 | 0.5-1 day |
+  | sentiment final training and v5 scoring: `sentiment_run.py` has only `cv`, `dry-run` and `select` | ~ 1 day |
+  | the series build command: sentiment scores + p (v1 or α) + v5 columns -> `build_all`, including writing the α file | 2-4 h |
+  | the `coordinated` column, required by `build_all`: its rule is «Status: proposal» (`docs/COORDINATION_SIGNALS_2026-09-29.md`); the parameters must be fixed in the specification before any regression, then coded, or the author drops the variant | author + ~ 0.5 day |
+  | the answer on rerunning the chain grid with v1 p (point 4) | ~ 3.2 h of compute if yes |
+
+- **Constraint:** `select` refuses OOF files from different commits. So no commit to `scripts/` may land between the five CV runs. The code above is written in a worktree and merged before the CV starts or after all five CV runs.
+- **New expected finish**, if runs start on 2026-10-30, the decisions above come by then, the code is written in parallel with the CV, and nothing is rerun:
+  - a linear model or BiLSTM selected: ~ 2026-11-02 (was ~ 11-01);
+  - a transformer selected: ~ 2026-11-03 to 11-04 (was ~ 11-02 to 11-03).
+- The shift of about one day comes from the sentiment final-training and scoring code, which the scoring step needs right after the CV.
