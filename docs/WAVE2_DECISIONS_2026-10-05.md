@@ -2538,7 +2538,7 @@ Descriptive facts only, with no causal explanation. Sources: the two records abo
 
 **Wording for the article.**
 1. **Relevance.**
-   - Percent agreement was 0.840 under codebook v1.3 (n = 300), against 0.830 in wave 2 (n = 100).
+   - Percent agreement, wave 2 -> this check (descriptive only): relevance 0.830 (n = 100) -> 0.840 (n = 300); sentiment, both economic, 0.625 (n = 16) -> 0.780 (n = 168); four classes 0.770 -> 0.717.
    - Gwet's AC1 was 0.703 [0.619, 0.782], against 0.730 [0.592, 0.850].
    - The gap between the annotators in the economic share was 13 points in wave 2 (31 % vs 18 %) and 1.3 points in this check (64.7 % vs 63.3 %).
    - The two samples differ in their economic share, so the comparison is descriptive.
@@ -2550,10 +2550,10 @@ Descriptive facts only, with no causal explanation. Sources: the two records abo
    - κ = 0.594 [0.472, 0.701] on the 168 documents both annotators labelled economic is the first informative estimate of sentiment agreement.
    - The wave-2 value 0.368 (n = 16, 95 % CI [-0.09, 0.75]) is not a basis for comparison.
 4. **The chain test.**
-   - Moderate label reliability adds measurement error to the series and lowers power.
-   - In the chain simulation (`chain.json`, `95f6f91`), the series without deconvolution rejected the path-2 null in up to 0.28 of replications (cell N2), and the deconvolution series in at most 0.046 across all path-2-null cells, including the stress cell (at most 0.045 there).
+   - Moderate label reliability is expected to add measurement error to the series and to lower power. This is an expectation, not a result of the chain simulation.
+   - In the chain simulation (`chain.json`, `95f6f91`), the path-2 test (P2) on the series without deconvolution rejected the true path-2 null in up to 0.28 of replications (cell N2). On the deconvolution series it rejected in at most 0.046 across all 32 path-2-null cells, including the stress cell (at most 0.045 there).
    - The simulated process puts two mechanisms into the series without deconvolution: an off-topic mood shared by off-topic documents, and noise in the government series, which is the control in the path-2 equation. The 0.28 is not attributed to label error alone.
-   - The simulated noise covered Gaussian document-level noise with variance equal to the per-layer label variance (m = 1), uncertain relevance through p, and the off-topic mood. It did not include sentiment misclassification or annotator disagreement, so the simulation does not quantify the effect of κ = 0.594.
+   - The simulated noise covered document-level Gaussian noise with variance m*σ² of the labels (m = 1), relevance uncertainty through p, and the off-topic mood. Sentiment misclassification and annotator disagreement were not simulated, so κ = 0.594 cannot be mapped onto the grid.
 
 ## Sentiment selection only on complete OOF; timeline to the chain test (2026-10-29, before the first sentiment run)
 
@@ -2721,3 +2721,49 @@ No sentiment CV, dry run or Mac benchmark has run yet (`logs/sentiment_v1/` does
   - (ii) and (iv) are not consistent with the W check;
   - (iii) is consistent but finishes later, and the document-level calibration of the fold average is unchecked.
 - **Series construction is unblocked** by this record for the share-check gate. The series still need the sentiment scores, and code that applies α under its own key.
+
+## Corrections to the records of 2026-10-29 (2026-10-29)
+
+1. **CI lower bounds** (wave-2 rule, item 6: «Report whether each CI lower bound clears 0.6»).
+   - Already stated in `20d913a` («Agreement check v1.3: freeze, import and statistics», point 4): «Neither CI lower bound clears 0.6. The decision follows the point estimate.»
+   - The bounds: relevance 0.559, sentiment 0.472. No change.
+2. **Chain wording** («Article wording...», item 4), edited in place:
+   - «lowers power» is now stated as an expectation, not a simulation result;
+   - the statistic is named: the path-2 test (P2) over the 32 path-2-null cells;
+   - what the simulated noise covered, and that κ = 0.594 cannot be mapped onto the grid.
+3. **Chain sizes reconciled against `chain.json`** (`86e44caf...`, run at `95f6f91`). The numbers are different statistics, and none is wrong.
+
+   | number | recorded in | statistic (deconvolution series) | cell |
+   |---|---|---|---|
+   | 0.046 | §11 chain-grid results, R1 maximum | P1 (path-1 test) where path 1 = 0 | N1f, L5, calibrated |
+   | 0.047 | §11, R2 maximum | D (direct-effect test) where G = 0 | M, L5, v0 pattern |
+   | 0.055 | §11, stress maximum (F = 0.60) | P1 in N1f6 | N1f6, L5, calibrated |
+   | 0.046 | `4d7f650` | P2 (path-2 test), maximum over the 32 path-2-null cells (N0, N2, N2f, N2f6) | N0, U, calibrated |
+   | 0.045 | `4d7f650` | P2 in the stress cell N2f6 | N2f6, L5, v0 pattern |
+
+   - P2 in N2 and N2f only (the R1 component) is at most 0.045 (N2, L5, v0 pattern).
+   - The chain test itself rejects in at most 0.034, both in the 40 non-stress null cells and in the 16 stress null cells.
+   - The two values of 0.046 coincide. The `4d7f650` numbers are correct for P2; the wording now names P2.
+4. **Agreement comparison in the article wording:** all three percent agreements for both checks, descriptive only (item 1).
+5. **Sentiment 3x3, descriptive.**
+   - No opposite-sign disagreement.
+   - All 37 disagreements are adjacent:
+     - 0/-1: 19 (primary annotator 0 / second -1: 14; author -1 / second 0: 5);
+     - 0/+1: 18 (author +1 / second 0: 10; primary annotator 0 / second +1: 8).
+   - On 0/-1 the second annotator is more negative (14 against 5).
+   - Added to the header of the review queue's MD file. Its SHA-256 is now `2c5b5183fb62f968e550cd97cb450f40aef773148610bebbb7c5657490ef15d1` (was `8c77391e...`). The CSV is unchanged (`62b519b1...`).
+6. **B4 change rate: confirmed.** 5 of the 93 B4 documents changed relevance; none changed only the topic.
+   - 88 of the 93 were queued under priority 4 (the sweep), 4 under priority 3 and 1 under priority 2.
+   - 4 of the 5 changes are priority-4 documents: the queue-table row «classifier sweep, band B4».
+   - The fifth is a B4 document queued under priority 3 (§3.8), and the table counts it there (7 to economic). The stopping rule counts it: «B4 documents reviewed under a higher priority count too».
+   - Checked against the frozen snapshot and the v1.3 training-label copy `49ee0874...`.
+7. **The device check** (gap in «Sentiment selection only on complete OOF...»): implemented in `af19882`, before any sentiment run.
+   - The fold part records the device. Resuming on another device, or from a part without a recorded device, refuses.
+   - The OOF file records `fold_devices`. `select` refuses a candidate whose folds were computed on more than one device or without a recorded device.
+   - Tests in `tests/test_sentiment_run.py`: U4, U5 and U8, which failed on the old code first.
+     - Mutants «продолжение не сверяет устройство» and «select не сверяет устройства фолдов»: both caught.
+     - The file: PASS 39 in both modes.
+   - **Full suite** with `SP_FULL_RUN=1`, 2026-10-29 01:02-01:50:
+     - pytest: PASS 3,100, FAIL 2, NOT RUN 0;
+     - script mode: PASS 3,100, FAIL 2, NOT RUN 0.
+     - The two failures are the known pair of the paper build: `test_paper_refs.py` D7 and V1 (`lazarsfeld1944`).
