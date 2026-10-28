@@ -2554,3 +2554,76 @@ Descriptive facts only, with no causal explanation. Sources: the two records abo
    - In the chain simulation (`chain.json`, `95f6f91`), the series without deconvolution rejected the path-2 null in up to 0.28 of replications (cell N2), and the deconvolution series in at most 0.046 across all path-2-null cells, including the stress cell (at most 0.045 there).
    - The simulated process puts two mechanisms into the series without deconvolution: an off-topic mood shared by off-topic documents, and noise in the government series, which is the control in the path-2 equation. The 0.28 is not attributed to label error alone.
    - The simulated noise covered Gaussian document-level noise with variance equal to the per-layer label variance (m = 1), uncertain relevance through p, and the off-topic mood. It did not include sentiment misclassification or annotator disagreement, so the simulation does not quantify the effect of κ = 0.594.
+
+## Sentiment selection only on complete OOF; timeline to the chain test (2026-10-29, before the first sentiment run)
+
+No sentiment CV, dry run or Mac benchmark has run yet (`logs/sentiment_v1/` does not exist).
+
+**Rule.**
+- Selection (`sentiment_run.py select`) runs only on complete OOF for all five candidates: `tfidf_lr`, `e5_lr`, `bilstm`, `mbert_ft`, `xlmr_ft`.
+  - No cutoff and no candidate dropped for time.
+  - A candidate that fails technically is fixed and rerun, not excluded.
+- A fix may change only technical settings that leave the recorded model unchanged:
+  - memory handling;
+  - the same effective batch through gradient accumulation;
+  - the device: only within the same machine, recorded, and the same for all folds of a candidate.
+- A fix may not change the architecture, the input length, the number of epochs, the learning rate or any other recorded setting.
+- **If a fix needs a code change, all five candidates are rerun at the new commit.** Every candidate is then computed by the same code, and the provenance check is never bypassed.
+- If no such fix works: stop and report.
+
+**The provenance check `select` applies to the OOF files**, verbatim (`scripts/sentiment_run.py`, `select_command`, last changed in `8ee6652`):
+
+```python
+    machines = {json.dumps(r["environment_machine"], sort_keys=True) for r in recs.values()}
+    commits = {(r["run_identity"] or {}).get("git_commit") for r in recs.values()}
+    problems = [what for bad, what in (
+        (len(machines) != 1, f"OOF с разных машин: {sorted(machines)}"),
+        (len(commits) != 1 or not all((r["run_identity"] or {}).get("code_clean") for r in recs.values()),
+         f"OOF разных коммитов или незакоммиченного кода: {sorted(map(str, commits))}"),
+```
+
+- The same check also refuses a smoke OOF and different documents, folds, label manifests or document order. It reads `oof_<model>.json` for every model of `SIMPLICITY`, so a missing candidate stops it.
+- `environment_machine` = OS, machine and processor (`MACHINE_KEYS`).
+- Fold parts are reused only when the commit (clean code), the machine and the settings are the same (`FoldParts.get`).
+
+**Gap against the rule (read-only finding; not fixed).**
+- The device is not checked.
+  - It is not in the fold-part key or in `select`.
+  - The OOF file records the environment of the last invocation only.
+  - So a candidate resumed on another device of the same machine would mix devices across its folds without a refusal.
+- Micro-batch 4, accumulation 4 and the learning rate are module constants (`sentiment_finetune.py`). Changing them is a code change, so all five candidates are rerun.
+- Proposed, for the decision: add the device to the fold-part key and to each fold's record, and make `select` refuse a candidate whose folds differ in device. Done before the first run, this causes no rerun.
+
+**Timeline to the chain-test results** (read-only estimate).
+- These are projections, not measurements.
+- Sources:
+  - `SENTIMENT_MODEL_DESIGN` §6, measured per-unit fine-tuning times of 2026-10-12, projected for ~ 582 units;
+  - the Windows benchmarks: `3533373` round median 225.6 s, FT train 141.6 s; `fd191b9` (the Mac reference) 286.6 s, FT train 183.1 s, x1.29;
+  - the actual training set, counted read-only with `sentiment_run.build_data`: 722 on-topic documents, 765 units (gold 247, wave 2 455, rejection sample 20), x1.31 against §6.
+- Scaled values are linear in units. The second value of a pair is at the `fd191b9` speed.
+
+| step | Windows | Mac |
+|---|---|---|
+| Mac benchmark | reference exists (`fd191b9`, 1,537 s wall) | ~ 0.5 h (>= 20 min of rounds plus loading); **not run** |
+| machine choice, e5 store (record G) | option (b), store of the 43 kz halves: **estimate missing** (minutes expected) | option (a), full store: 8,845 s ~ 2.5 h on Windows (2026-10-12); **Mac missing** |
+| dry run, 100 documents | LR + BiLSTM: minutes; with both transformers at 1 epoch ~ 0.75 h (projection) | **missing** |
+| CV, all five candidates | §6: 14.7 h at 582 units -> **~ 19 h / 25 h** at 765 units (`mbert_ft` 10.4 h, `xlmr_ft` 8.1 h, `bilstm` <= 0.6 h, LR minutes) | **missing** |
+| selection | minutes | minutes |
+| final training | `mbert_ft` 2.6 / 3.4 h; `xlmr_ft` 2.0 / 2.6 h; `bilstm` <= 0.6 h; LR minutes | **missing** |
+| scoring v5 (283,093) | `mbert_ft` 35.6 / 45.9 h; `xlmr_ft` 30.4 / 39.2 h; `bilstm` 0.23 h; `tfidf_lr` 0.08 h; `e5_lr` minutes | **missing** |
+| daily series and deconvolution | **estimate missing** (no recorded run; minutes expected) | **missing** |
+| chain test, real data | **no recorded real-data run**; the grid's smoke needed ~ 0.2 s per replication with the CBB (B = 199), so seconds | same |
+
+- Mac values follow from the Mac benchmark: Windows hours x the Mac/Windows ratio of FT train (training), FT inference (scoring) and LaBSE (e5 store).
+- **Critical path on Windows, running without pause, no reruns:**
+  - a linear model or BiLSTM selected: ~ 21-27 h;
+  - `xlmr_ft` selected: ~ 52-67 h;
+  - `mbert_ft` selected: ~ 58-75 h.
+- **Gates that are not compute:**
+  1. the Mac benchmark and the machine choice;
+  2. the device-check proposal above;
+  3. **the failed relevance share check (record of 2026-10-23): no series is built until the author decides.** It blocks the daily series and so the chain test;
+  4. after the dry run the primary annotator starts each long run.
+- **Expected finish** (runs from 2026-10-30, the gates cleared in time, no reruns): chain-test results ~ 2026-11-01 if a linear model or BiLSTM is selected, ~ 2026-11-02 to 11-03 if a transformer is selected.
+  - A code fix after the CV has started adds a rerun of all five, ~ 1 day.
+  - The author's target, early November, is for planning only.
