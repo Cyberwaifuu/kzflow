@@ -2627,3 +2627,97 @@ No sentiment CV, dry run or Mac benchmark has run yet (`logs/sentiment_v1/` does
 - **Expected finish** (runs from 2026-10-30, the gates cleared in time, no reruns): chain-test results ~ 2026-11-01 if a linear model or BiLSTM is selected, ~ 2026-11-02 to 11-03 if a transformer is selected.
   - A code fix after the CV has started adds a rerun of all five, ~ 1 day.
   - The author's target, early November, is for planning only.
+
+## Relevance v1 share check: the decision (post-hoc, 2026-10-29)
+
+**Post-hoc.** The decision is made after the share check was seen (record of 2026-10-23). It is recorded before any daily series is built and before any sentiment result exists.
+
+**The pre-registered consequence, verbatim.**
+- Record B of «Decisions of 2026-10-22», committed in `c2c1bfe`:
+  > - **Consequence of a failure:** stop and report. No series is built until the author decides.
+- The same rule in the code, `relevance_share_check.CONSEQUENCE` (`449968c`): «failure: stop, report, no series built until the author decides».
+- The failure record «Relevance v1 share check: failed in the mass layer (2026-10-23)», `6575223`:
+  > - **Consequence (record B):** stop and report; no series is built until the author decides.
+- **The consequence leaves the choice to the author.** Literal compliance therefore does not discriminate between the options; the choice rests on the next criteria.
+
+**Read-only analysis requested on 2026-10-23.**
+- Inputs:
+  - the scored file's `relevance_v1` metadata (Platt map, thresholds);
+  - the CV parts of `m2|kw=self+parent|par=ru` at `488a7ce`: each fold model's scores on the fixed v5 sample, its Platt map and threshold;
+  - `w_check.json`, `share_check.json` and `share_reference.json` in `logs/relevance_v1/`.
+- The fixed v5 sample is `relevance_cv.build_sample`: 1,800 documents, 600 per layer, keyword-pass x layer cells, weights N_h / n_h. Its population is v5 minus the 2,102 labelled documents. The share-check frame is v5 minus the 620 v0 training documents and 59 near-copies; step 4 below carries this difference.
+- Scripts and outputs are in a separate folder, not in git. The 2026-10-23 numbers were reproduced.
+
+*Gap decomposition* (from the W reference share to the share-check mean p of the final model; design-weighted means on the samples, plain means on the frame):
+
+| step | government | blogger | mass |
+|---|---:|---:|---:|
+| reference share (W labels) | 0.2696 | 0.3514 | 0.1869 |
+| 1. W calibration: fold models' OOF mean p on W - reference (= W CITL) | +0.0116 | +0.0327 | -0.0060 |
+| 2. sample step: fold models, W documents -> fixed v5 sample (mean of the five) | -0.0210 | +0.0275 | -0.0049 |
+| 3a. threshold step: the final model's validation-split Platt map, fitted with its threshold, against the fold models' maps, on the same final-network scores | +0.0130 | +0.0156 | +0.0120 |
+| 3b. model step: the final network against the fold networks, under the fold maps | -0.0011 | -0.0218 | -0.0182 |
+| 4. sample step: final model, fixed v5 sample -> share-check frame | +0.0043 | -0.0166 | -0.0122 |
+| **total = share-check mean p - reference** | **+0.0067** | **+0.0374** | **-0.0293** |
+
+*Final model against the five fold models on the fixed v5 sample* (mean p, design-weighted):
+
+| | government | blogger | mass |
+|---|---|---|---|
+| final model | 0.2720 | 0.4054 | 0.1698 |
+| fold models 0-4 | 0.2337, 0.2293, 0.3024, 0.2632, 0.2723 | 0.3880, 0.3796, 0.4390, 0.4194, 0.4320 | 0.2036, 0.1646, 0.1685, 0.1591, 0.1845 |
+| average of the five = mean p of their averaged p | 0.2602 | 0.4116 | 0.1761 |
+| final - average (SE, stratified by cell) | +0.0119 (0.0023) | -0.0062 (0.0022) | -0.0062 (0.0016) |
+
+*Were the five fold models saved?*
+- **No.** The CV parts hold each fold's scores on the fixed v5 sample, its threshold, Platt map and epoch history, not the network weights. `models/relevance_v1/` holds only the final model.
+- **Cost of retraining them:**
+  - the five fold networks trained 5,873 s ~ 1.6 h in total at `488a7ce` (13-17 epochs per fold, Windows);
+  - five scorings of v5 at 759 s each (the final model's run) ~ 1.05 h;
+  - so ~ 2.7 h of compute;
+  - plus a new command with tests (no code path saves fold models or scores v5 with them) and a reproduction check against the stored parts (validation loss and fixed-sample scores).
+
+**Options.**
+- **Hard constraints:**
+  - the decision is recorded before any daily series is built or any sentiment result is seen;
+  - the main and the robustness variant are both computed and reported;
+  - the `relevance_v1` scores are never overwritten; new scores go under a separate metadata key;
+  - the agreement-v13 sample, its strata and weights are not changed.
+- **All four options meet the hard constraints.**
+- **Criteria, in order:**
+  1. literal compliance with the quoted consequence: it does not discriminate (above);
+  2. consistency with the independent W check, i.e. the calibration in the large per layer of the fold models' OOF predictions;
+  3. earliest finish.
+- The share-check result of each option is reported below; it is not a selection criterion.
+- **Implied CITL** (a read-only approximation): the W CITL plus the option's mean p minus the fold models' average on the fixed v5 sample. It assumes that the option's shift against the fold models on that sample carries over to the W documents.
+- **W CITL 95 % CI:** government [-0.0233, 0.0451], blogger [-0.0083, 0.0773], mass [-0.0280, 0.0146].
+
+| option | main / robustness | hard-threshold series | consistency with W | finish | share check of the main p |
+|---|---|---|---|---|---|
+| **(i)** | raw p of the final model (`relevance_v1`) / per-layer logit-intercept adjustment | p >= 0.1861 (`threshold_p_on_topic`); for the adjusted p the mapped thresholds select the same documents | **yes.** No recalibration, as W raised no calibration flag. W evaluated the procedure whose output on all units is the final model. Implied CITL +0.023 / +0.027 / -0.012: inside all three W CIs | **earliest**: the adjustment is one monotone map, minutes | fails in mass (0.1576 < 0.1592), as recorded |
+| (ii) | adjusted p / raw p | adjusted p >= 0.1759 (government), 0.1451 (blogger), 0.2412 (mass): the same documents as raw p >= 0.1861 | **no.** It recalibrates although W raised no calibration flag; the pre-registered recalibration (2026-10-21, item 2 (i)) applies only to a raised flag. Implied CITL +0.017 / -0.012 / +0.017: outside the blogger and mass W CIs | as (i) | passes by construction (each layer's frame mean = reference share) |
+| (iii) | average of the five fold models / the final model | fold-average p >= 0.1879, the mean of the five fold thresholds on the p scale (each set at recall >= 0.90 on its validation split); final model p >= 0.1861 | **yes.** W measured these models' OOF calibration; implied CITL = the W CITL. **But the document-level calibration of the average was not checked**: on W the average cannot be evaluated out of fold, because four of the five models trained on each W document | later: ~ 2.7 h compute plus code, tests and a reproduction check | not computed (needs v5 scoring with the fold models); on the fixed v5 sample 0.2602 / 0.4116 / 0.1761, which is not the frame check |
+| (iv) | recalibrated or retrained relevance v1 / raw p v1 | recalibration: mapped thresholds, the same documents as (i); retraining: the new model's validation-split threshold | **no.** Recalibration: as (ii). Retraining after W breaks W's independence: «The model is not retrained after seeing W, so W stays an independent check» (2026-10-21, item 2 (ii)) | recalibration as (i); retraining latest (CV, final training, W check, scoring) | unknown |
+
+**Chosen: (i).**
+- It complies literally (the consequence leaves the choice to the author), so no deviation is recorded. It is post-hoc.
+- (i) and (iii) are both consistent with W; (i) finishes earlier.
+- **Main:** the raw `p_on_topic` of relevance v1, key `relevance_v1`, unchanged.
+- **Robustness:** p′ = σ(logit p + α_layer). α is fixed now, before any series, as the value at which the plain frame mean of p′ equals the reference share:
+
+  | layer | α | mapped hard threshold |
+  |---|---:|---:|
+  | government | -0.0691 | 0.1759 |
+  | blogger | -0.2978 | 0.1451 |
+  | mass | +0.3297 | 0.2412 |
+
+  - The adjusted scores go under a separate metadata key, never into `relevance_v1`.
+- **Hard-threshold robustness series:** p >= 0.1861 on raw p. The mapped thresholds select the same documents, so this series is the same under main and adjustment.
+- **Limitations recorded:**
+  - the final model's mass-layer mean p is 0.0016 below the lower bound of the W reference CI;
+  - the final model differs from the W-validated fold models on the fixed v5 sample by +0.012 / -0.006 / -0.006 (2.8-5 SE);
+  - the gap decomposition above is descriptive.
+- **Rejected:**
+  - (ii) and (iv) are not consistent with the W check;
+  - (iii) is consistent but finishes later, and the document-level calibration of the fold average is unchecked.
+- **Series construction is unblocked** by this record for the share-check gate. The series still need the sentiment scores, and code that applies α under its own key.
