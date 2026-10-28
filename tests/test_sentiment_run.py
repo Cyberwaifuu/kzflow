@@ -115,7 +115,7 @@ def u2_parts(sr) -> None:
     settings = {"model": "tfidf_lr"}
 
     def run(ident=IDENT, machine=MACHINE, st=settings):
-        parts = sr.FoldParts(d, "tfidf_lr", ident, machine, st)
+        parts = sr.FoldParts(d, "tfidf_lr", ident, machine, st, "cpu")
         return sc.run_lr(units, docs, folds, lambda u: u["text"].tolist(), Spy, parts=parts)
     first = run()
     n_first = len(fits)
@@ -148,15 +148,19 @@ def u3_neural_timing(sr) -> None:
           "U3 run_neural: время вывода из train_predict и число единиц внешнего фолда в сведениях фолда")
 
 
-def fake_oof(sr, d: Path, name: str, docs: pd.DataFrame, folds, *, machine=MACHINE, ident=IDENT, seed=0) -> Path:
+def fake_oof(sr, d: Path, name: str, docs: pd.DataFrame, folds, *, machine=MACHINE, ident=IDENT, seed=0,
+             fold_devices: dict | None = None) -> Path:
+    """fold_devices: фолд -> устройство переиспользованной части (в сведениях фолда); остальные посчитаны сейчас."""
     import sentiment_cv as sc
     rng = np.random.default_rng(seed)
     y = sc.label_index(docs["y"])
     p = np.full((len(docs), 3), 0.1)
     p[np.arange(len(docs)), y] = 0.8
     p = 0.7 * p + 0.3 * rng.dirichlet(np.ones(3), len(docs))
-    out = sc.CVOut(p, p, {f: 1.0 for f in range(5)}, 1.0, {f: {"seconds": 1.0, "infer_s": 0.5, "test_units": 10, "reused": False}
-                                                          for f in range(5)})
+    info = {f: {"seconds": 1.0, "infer_s": 0.5, "test_units": 10, "reused": False} for f in range(5)}
+    for f, dev in (fold_devices or {}).items():
+        info[f] = {**info[f], "reused": True, "device": dev}
+    out = sc.CVOut(p, p, {f: 1.0 for f in range(5)}, 1.0, info)
     env = {**machine, "python": "3.14", "torch": "x", "transformers": "x", "sklearn": "x", "numpy": "x", "device": "cpu",
            "torch_threads": 4, "cpu_count": 4}
     return sr.write_oof(d / f"oof_{name}.json", name, out, docs, folds, identity=ident, environment=env,
@@ -178,6 +182,11 @@ def u4_oof(sr) -> None:
     check(abs(rec["v5_hours_estimate"] - 5 * 0.5 / 50 * 1000 / 3600) < 1e-12, f"U4 часы скоринга v5 = Σвывод/Σединиц × v5 / 3600 ({rec['v5_hours_estimate']})")
     env_now = sr.environment("cpu")
     check(need <= set(env_now) and env_now["device"] == "cpu", "U4 environment() собирает те же поля")
+    check(rec.get("fold_devices") == {str(f): "cpu" for f in range(5)},
+          f"U4 устройство каждого фолда записано: посчитанные сейчас — устройство прогона ({rec.get('fold_devices')})")
+    rec = json.loads(fake_oof(sr, d, "bilstm", docs, folds, fold_devices={3: "mps"}).read_text(encoding="utf-8"))
+    check(rec.get("fold_devices") == {"0": "cpu", "1": "cpu", "2": "cpu", "3": "mps", "4": "cpu"},
+          f"U4 переиспользованный фолд — устройство из его части ({rec.get('fold_devices')})")
 
 
 def u5_select(sr) -> None:
@@ -192,7 +201,7 @@ def u5_select(sr) -> None:
         for i, name in enumerate(ss.SIMPLICITY):
             kw = variants.get(name, {})
             fake_oof(sr, d, name, kw.get("docs", docs), folds, machine=kw.get("machine", MACHINE),
-                     ident=kw.get("ident", IDENT), seed=i)
+                     ident=kw.get("ident", IDENT), seed=i, fold_devices=kw.get("fold_devices"))
         return d
     good = build({})
     res = raises(lambda: sr.select_command(good, table, out=good / "selection.json"))
@@ -201,11 +210,22 @@ def u5_select(sr) -> None:
           f"U5 OOF одной машины и коммита → выбор записан ({res})")
     bad = [("другая машина", {"bilstm": {"machine": {**MACHINE, "os": "Darwin"}}}),
            ("другой коммит", {"e5_lr": {"ident": {**IDENT, "git_commit": "e" * 40}}}),
-           ("другие документы", {"xlmr_ft": {"docs": docs.iloc[::-1].reset_index(drop=True)}})]
+           ("другие документы", {"xlmr_ft": {"docs": docs.iloc[::-1].reset_index(drop=True)}}),
+           ("фолды кандидата на двух устройствах", {"mbert_ft": {"fold_devices": {2: "mps"}}})]
     for what, variants in bad:
         d = build(variants)
         err = raises(lambda d=d: sr.select_command(d, table, out=d / "selection.json"))
         check(isinstance(err, ValueError) and not (d / "selection.json").exists(), f"U5 {what} → отказ ({err})")
+    d = build({"xlmr_ft": {"fold_devices": {f: "mps" for f in range(5)}}})
+    err = raises(lambda: sr.select_command(d, table, out=d / "selection.json"))
+    check(err is None, f"U5 все фолды кандидата на одном устройстве (другом, чем у остальных) → выбор ({err})")
+    d = build({})
+    path = d / "oof_tfidf_lr.json"
+    rec = json.loads(path.read_text(encoding="utf-8"))
+    rec.pop("fold_devices", None)
+    path.write_text(json.dumps(rec), encoding="utf-8")
+    err = raises(lambda: sr.select_command(d, table, out=d / "selection.json"))
+    check(isinstance(err, ValueError) and not (d / "selection.json").exists(), f"U5 устройства фолдов не записаны → отказ ({err})")
     d = build({})
     (d / "oof_mbert_ft.json").unlink()
     err = raises(lambda: sr.select_command(d, table, out=d / "selection.json"))
@@ -249,10 +269,40 @@ def u7_e5_store(sr) -> None:
         check(isinstance(err, ValueError), f"U7 {what} → отказ ({err})")
 
 
+def u8_device(sr) -> None:
+    sc, units, docs, folds = lr_setup(sr)
+    d = Path(tempfile.mkdtemp(prefix="srun_dev_"))
+
+    def run(device):
+        parts = sr.FoldParts(d, "tfidf_lr", IDENT, MACHINE, {"model": "tfidf_lr"}, device)
+        return sc.run_lr(units, docs, folds, lambda u: u["text"].tolist(), sc.make_tfidf_lr, parts=parts)
+    run("cpu")
+    recs = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(d.glob("tfidf_lr_fold*.json"))]
+    check(len(recs) == 5 and all(r.get("device") == "cpu" for r in recs), "U8 часть фолда записывает устройство")
+    again = run("cpu")
+    check(all(v["reused"] and v.get("device") == "cpu" for v in again.folds.values()),
+          "U8 то же устройство → части переиспользованы, устройство части в сведениях фолда")
+    before = {p.name: p.read_bytes() for p in d.glob("*.json")}
+    err = raises(lambda: run("mps"))
+    after = {p.name: p.read_bytes() for p in d.glob("*.json")}
+    check(isinstance(err, ValueError) and before == after, f"U8 продолжение на другом устройстве → отказ, части не тронуты ({err})")
+    part = d / "tfidf_lr_fold2.json"
+    rec = json.loads(part.read_text(encoding="utf-8"))
+    rec.pop("device", None)
+    part.write_text(json.dumps(rec), encoding="utf-8")
+    err = raises(lambda: run("cpu"))
+    check(isinstance(err, ValueError), f"U8 часть без записи устройства → отказ ({err})")
+
+
 MUTANTS = [("часть другой машины переиспользуется", "                and saved.get(\"machine\") == self.machine",
             "", u2_parts),
            ("select не сверяет машину", "    machines = {json.dumps(r[\"environment_machine\"], sort_keys=True) for r in recs.values()}",
-            "    machines = {\"one\"}", u5_select)]
+            "    machines = {\"one\"}", u5_select),
+           ("продолжение не сверяет устройство", "        if saved.get(\"device\") != self.device:",
+            "        if False:", u8_device),
+           ("select не сверяет устройства фолдов",
+            "    devices = {m: sorted({str(v) for v in (r.get(\"fold_devices\") or {}).values()}) for m, r in recs.items()}",
+            "    devices = {m: [\"one\"] for m in recs}", u5_select)]
 
 
 def n1_mutants() -> None:
@@ -281,7 +331,7 @@ def main(out_dir: Path | None = None) -> None:
     sr = load("sentiment_run")
     for name, fn in (("U1 on-topic единицы", u1_units), ("U2 части фолдов", u2_parts), ("U3 время вывода", u3_neural_timing),
                      ("U4 OOF-файл", u4_oof), ("U5 select", u5_select), ("U6 счётчики", u6_counters),
-                     ("U7 хранилище e5", u7_e5_store)):
+                     ("U7 хранилище e5", u7_e5_store), ("U8 устройство в ключе частей", u8_device)):
         print(f"\n[{name}]")
         fn(sr)
     print("\n[N1 мутанты]")

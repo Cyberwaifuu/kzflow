@@ -102,8 +102,9 @@ class FoldParts:
     на этой машине и с теми же настройками; иначе фолд считается заново. Те же условия, другие документы
     """
 
-    def __init__(self, root: Path, model: str, identity: dict, machine: dict, settings: dict):
+    def __init__(self, root: Path, model: str, identity: dict, machine: dict, settings: dict, device: str):
         self.root, self.model, self.identity, self.machine, self.settings = Path(root), model, identity, machine, settings
+        self.device = device
 
     def path(self, f: int) -> Path:
         return self.root / f"{self.model}_fold{f}.json"
@@ -119,17 +120,20 @@ class FoldParts:
         if not same:
             logger.warning("{}: другой коммит, машина или настройки, фолд считается заново", p.name)
             return None
+        if saved.get("device") != self.device:
+            raise ValueError(f"{p.name}: фолд посчитан на устройстве {saved.get('device')!r}, сейчас {self.device!r} — "
+                             "продолжение отклонено; запустите на том же устройстве или удалите части кандидата")
         if saved.get("test_doc_ids") != list(ids):
             raise ValueError(f"{p.name}: другие документы фолда — удалите части и запустите заново")
-        return saved
+        return {**saved, "info": {**saved.get("info", {}), "device": saved["device"]}}
 
     def put(self, f: int, ids: list[str], rec: dict) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
         p = self.path(f)
         tmp = p.with_name(p.name + ".tmp")
         tmp.write_text(json.dumps({"run_identity": self.identity, "machine": self.machine, "settings": self.settings,
-                                   "model": self.model, "fold": f, "test_doc_ids": list(ids), **rec},
-                                  ensure_ascii=False), encoding="utf-8")
+                                   "device": self.device, "model": self.model, "fold": f, "test_doc_ids": list(ids),
+                                   **rec}, ensure_ascii=False), encoding="utf-8")
         os.replace(tmp, p)
 
 
@@ -182,10 +186,12 @@ def model_settings(model: str, smoke: dict | None) -> dict:
 # 4. OOF-файл и отбор
 def write_oof(path: Path, model: str, out: sc.CVOut, docs: pd.DataFrame, folds, *, identity: dict, environment: dict,
               settings: dict, labels_sha: str, v5_units: int) -> Path:
-    """OOF одного кандидата: окружение, коммит, документы, фолды, p, p_dec; часы скоринга v5 по времени вывода."""
+    """OOF одного кандидата: окружение, коммит, документы, фолды, p, p_dec; часы скоринга v5 по времени вывода;"""
     infer = [v["infer_s"] for v in out.folds.values() if v.get("infer_s") is not None]
     n_units = sum(v["test_units"] for v in out.folds.values() if v.get("infer_s") is not None)
+    fold_devices = {str(f): v.get("device", environment["device"]) for f, v in sorted(out.folds.items())}
     rec = {"run_identity": identity, "environment": environment, "environment_machine": machine_of(environment),
+           "fold_devices": fold_devices,
            "model": model, "settings": settings, "labels_manifest_sha256": labels_sha,
            "doc_ids": docs["doc_id_v3"].astype(str).tolist(), "folds": [int(f) for f in np.asarray(folds)],
            "p": np.asarray(out.p).tolist(), "p_dec": np.asarray(out.p_dec).tolist(),
@@ -205,8 +211,11 @@ def select_command(oof_dir: Path, table: pd.DataFrame, *, out: Path) -> dict:
     recs = {m: json.loads((Path(oof_dir) / f"oof_{m}.json").read_text(encoding="utf-8")) for m in MODELS}
     machines = {json.dumps(r["environment_machine"], sort_keys=True) for r in recs.values()}
     commits = {(r["run_identity"] or {}).get("git_commit") for r in recs.values()}
+    devices = {m: sorted({str(v) for v in (r.get("fold_devices") or {}).values()}) for m, r in recs.items()}
     problems = [what for bad, what in (
         (len(machines) != 1, f"OOF с разных машин: {sorted(machines)}"),
+        (any(len(v) != 1 for v in devices.values()),
+         f"фолды кандидата на разных устройствах или без записи устройства: { {m: v for m, v in devices.items() if len(v) != 1} }"),
         (len(commits) != 1 or not all((r["run_identity"] or {}).get("code_clean") for r in recs.values()),
          f"OOF разных коммитов или незакоммиченного кода: {sorted(map(str, commits))}"),
         (any(r["settings"].get("smoke") for r in recs.values()), "среди OOF есть смоук"),
@@ -246,7 +255,7 @@ def cv_command(model: str, *, device: str, threads: int | None, e5_store: Path, 
     env = environment(device, threads)
     units, docs, folds, _, info = data if data is not None else build_data()
     settings = model_settings(model, smoke)
-    parts = FoldParts(parts_dir, model, identity, machine_of(env), settings)
+    parts = FoldParts(parts_dir, model, identity, machine_of(env), settings, device)
     t0 = time.time()
     out = run_candidate(model, units, docs, folds, parts, device=device, settings=settings, e5_store=e5_store,
                         machine=machine_of(env))
