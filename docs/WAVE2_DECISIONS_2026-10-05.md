@@ -2481,3 +2481,76 @@ Wave-2 counts (frozen first pass; rows: author; columns: second annotator):
   - The 300 agreement documents are not relabelled; their labels stay for agreement statistics only.
   - No new agreement estimate is part of this option. A later one under v1.4 uses new documents and needs its own recorded design.
 - **Time:** the review and the v1.4 draft are author work, in parallel with the compute runs; finished by 2026-11-14.
+
+## Article wording: agreement, the v1.3 recheck and the chain test (descriptive facts, 2026-10-29)
+
+Descriptive facts only, with no causal explanation. Sources: the two records above; the read-only checks below.
+
+**Read-only checks behind the wording.**
+
+*1. v1.3 recheck: relevance changes by queue.*
+- Wave 2: frozen snapshot `37ddfe65...` -> v1.3 training-label copy `49ee0874...` («Wave-2 v1.3 recheck queue closed»). The 1,482 sample items, without the drift positions, as in the article table.
+- Gold: `c25bb1e5...` (`8edec17`) -> `921addc9...` (`c31a342`).
+- A document in several sources counts once, under its highest priority (the queue rule). No document outside the queues changed relevance.
+
+| set | queue source (priority) | documents | `off_topic` -> economic | economic -> `off_topic` |
+|---|---|---:|---:|---:|
+| wave 2 | v1.3 affected list (1) | 55 | 22 | 0 |
+| wave 2 | earlier 29-item queue (2) | 22 | 0 | 1 |
+| wave 2 | §3.8 deferred foreign documents with a Kazakhstan marker (3) | 39 | 7 | 0 |
+| wave 2 | classifier sweep, band B4 (4) | 88 | 4 | 0 |
+| wave 2 | classifier sweep, band B3 (4) | 137 | 11 | 0 |
+| wave 2 | fee rule and named-good price (5), topic completeness (6), fast saves (7), jobs marker (8) | 2 + 21 + 5 + 2 | 0 | 0 |
+| **wave 2** | **all** | **371** | **44** | **1** |
+| gold | likely changed by v1.3 (1) | 12 | 10 | 0 |
+| gold | to check under v1.3 (2) | 38 | 23 | 2 |
+| gold | §3.8 marker (3) | 17 | 4 | 0 |
+| gold | topic completeness (4) | 16 | 0 | 1 |
+| gold | fast saves (5) | 12 | 0 | 1 |
+| gold | official candidates (a), jobs marker (6) | 41 + 2 | 0 | 0 |
+| **gold** | **all** | **138** | **37** | **4** |
+
+- **The classifier sweep does not account for most of the changes.** It gives 15 of the 44 wave-2 changes to economic, or 19 counting the sweep documents queued under a higher priority (B4 5, B3 14). The largest single source is the v1.3 affected list, with 22. Gold had no sweep.
+- **How the sweep bands were selected** (record «Sweep list for the same single recheck», 2026-10-19, before any relabelling):
+  - wave-2 sample items labelled `off_topic` whose v0 `p_on_topic` falls in the top bands B3-B4 of the wave-2 sampling report;
+  - the band edge is p >= 0.238666, the v0 threshold; documents already in the affected list are excluded; 236 documents (B3 143, B4 93);
+  - stopping rule set before B4: B3 is relabelled in full only if at least 5 % of B4 change. B4 changed 5 of 93 (5.4 %), so B3 was relabelled in full.
+
+*2. Measurement noise in the chain grid* (`tests/_chain_mc.py` and `tests/test_sentiment_estimate.py` at `95f6f91`; `logs/estimation_mc/chain.json`, SHA-256 `86e44caf...`, run at `95f6f91`, clean).
+- Each simulated document carries:
+  - on-topic: its layer mean plus that layer-day's process value, plus Gaussian noise with variance m*σ²_layer;
+  - off-topic: the common mood of that day plus the same noise.
+- m = 1. σ²_layer = the variances of the on-topic sentiment labels: government 0.291, blogger 0.110, mass 0.336, from the 233 labelled on-topic documents of the input (`inputs.labelled`). The layer means are 0.442, -0.073 and -0.612.
+- A document is on-topic with probability q = p (calibrated) or with the v0 pattern (q = (0.133 / 0.197)*p ~ 0.675*p for keyword-rejected documents).
+- Off-topic mood: AR(1), ρ = 0.8, SD 0.2, plus episodes of ±0.4 that start with daily probability 1/30 and last 3-7 days.
+- **Not in the grid:** sentiment misclassification between -1, 0 and +1, and disagreement between annotators. No grid parameter corresponds to κ.
+- **So the grid's noise cannot be compared directly with κ = 0.594.** No new simulation was run.
+
+*3. Path-2 size in the chain grid* (`chain.json`): the 32 cells with path 2 = 0 (N0, N2, N2f and the stress cell N2f6, x 4 shapes x 2 calibrations), R = 1,000 each.
+
+| configuration | plain series, P2 rejection rate | deconvolution series, P2 rejection rate |
+|---|---|---|
+| N0 | 0.216-0.282 | 0.036-0.046 |
+| N2 | 0.135-0.282 | 0.033-0.045 |
+| N2f | 0.118-0.262 | 0.036-0.043 |
+| N2f6 (stress, F = 0.60) | 0.091-0.235 | 0.031-0.045 |
+| **maximum** | **0.282** (N2, shape U, v0 pattern; N0, L5, v0 pattern gives the same to 3 decimals) | **0.046** (N0, U, calibrated); stress cell 0.045 (N2f6, L5, v0 pattern) |
+
+**Wording for the article.**
+1. **Relevance.**
+   - Percent agreement was 0.840 under codebook v1.3 (n = 300), against 0.830 in wave 2 (n = 100).
+   - Gwet's AC1 was 0.703 [0.619, 0.782], against 0.730 [0.592, 0.850].
+   - The gap between the annotators in the economic share was 13 points in wave 2 (31 % vs 18 %) and 1.3 points in this check (64.7 % vs 63.3 %).
+   - The two samples differ in their economic share, so the comparison is descriptive.
+2. **The codebook revision.**
+   - Codebook v1.3 was written after the disagreement review with the same second annotator.
+   - In the v1.3 recheck of the author's own labels, relevance changed from `off_topic` to economic in 44 wave-2 documents and from economic to `off_topic` in 1. In the gold set the counts were 37 and 4.
+   - The recheck queues were selected purposively (rule triggers, an earlier queue, a foreign-economy marker, a classifier sweep of high-p `off_topic` documents, topic completeness, fast saves). The change counts describe the queues, not the whole sets.
+3. **Sentiment.**
+   - κ = 0.594 [0.472, 0.701] on the 168 documents both annotators labelled economic is the first informative estimate of sentiment agreement.
+   - The wave-2 value 0.368 (n = 16, 95 % CI [-0.09, 0.75]) is not a basis for comparison.
+4. **The chain test.**
+   - Moderate label reliability adds measurement error to the series and lowers power.
+   - In the chain simulation (`chain.json`, `95f6f91`), the series without deconvolution rejected the path-2 null in up to 0.28 of replications (cell N2), and the deconvolution series in at most 0.046 across all path-2-null cells, including the stress cell (at most 0.045 there).
+   - The simulated process puts two mechanisms into the series without deconvolution: an off-topic mood shared by off-topic documents, and noise in the government series, which is the control in the path-2 equation. The 0.28 is not attributed to label error alone.
+   - The simulated noise covered Gaussian document-level noise with variance equal to the per-layer label variance (m = 1), uncertain relevance through p, and the off-topic mood. It did not include sentiment misclassification or annotator disagreement, so the simulation does not quantify the effect of κ = 0.594.
