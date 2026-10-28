@@ -2554,6 +2554,11 @@ Descriptive facts only, with no causal explanation. Sources: the two records abo
    - In the chain simulation (`chain.json`, `95f6f91`), the path-2 test (P2) on the series without deconvolution rejected the true path-2 null in up to 0.28 of replications (cell N2). On the deconvolution series it rejected in at most 0.046 across all 32 path-2-null cells, including the stress cell (at most 0.045 there).
    - The simulated process puts two mechanisms into the series without deconvolution: an off-topic mood shared by off-topic documents, and noise in the government series, which is the control in the path-2 equation. The 0.28 is not attributed to label error alone.
    - The simulated noise covered document-level Gaussian noise with variance m*σ² of the labels (m = 1), relevance uncertainty through p, and the off-topic mood. Sentiment misclassification and annotator disagreement were not simulated, so κ = 0.594 cannot be mapped onto the grid.
+5. **Limitation: the relevance weights** (2026-10-29).
+   - The W check validated the out-of-fold predictions of the five fold models. The scoring model is the single final model.
+   - Its per-layer mean p on the fixed v5 sample differs from the fold-model average by +0.012 / -0.006 / -0.006 (government / blogger / mass; SE ~ 0.002). The fold models were not saved.
+   - The share check failed in the mass layer: the mean p was 0.0016 below the reference interval.
+   - The main series use raw p; the per-layer logit-intercept adjustment (α) is the robustness variant.
 
 ## Sentiment selection only on complete OOF; timeline to the chain test (2026-10-29, before the first sentiment run)
 
@@ -2696,7 +2701,7 @@ No sentiment CV, dry run or Mac benchmark has run yet (`logs/sentiment_v1/` does
 |---|---|---|---|---|---|
 | **(i)** | raw p of the final model (`relevance_v1`) / per-layer logit-intercept adjustment | p >= 0.1861 (`threshold_p_on_topic`); for the adjusted p the mapped thresholds select the same documents | **yes.** No recalibration, as W raised no calibration flag. W evaluated the procedure whose output on all units is the final model. Implied CITL +0.023 / +0.027 / -0.012: inside all three W CIs | **earliest**: the adjustment is one monotone map, minutes | fails in mass (0.1576 < 0.1592), as recorded |
 | (ii) | adjusted p / raw p | adjusted p >= 0.1759 (government), 0.1451 (blogger), 0.2412 (mass): the same documents as raw p >= 0.1861 | **no.** It recalibrates although W raised no calibration flag; the pre-registered recalibration (2026-10-21, item 2 (i)) applies only to a raised flag. Implied CITL +0.017 / -0.012 / +0.017: outside the blogger and mass W CIs | as (i) | passes by construction (each layer's frame mean = reference share) |
-| (iii) | average of the five fold models / the final model | fold-average p >= 0.1879, the mean of the five fold thresholds on the p scale (each set at recall >= 0.90 on its validation split); final model p >= 0.1861 | **yes.** W measured these models' OOF calibration; implied CITL = the W CITL. **But the document-level calibration of the average was not checked**: on W the average cannot be evaluated out of fold, because four of the five models trained on each W document | later: ~ 2.7 h compute plus code, tests and a reproduction check | not computed (needs v5 scoring with the fold models); on the fixed v5 sample 0.2602 / 0.4116 / 0.1761, which is not the frame check |
+| (iii) | average of the five fold models / the final model | fold-average p >= 0.1879, the mean of the five fold thresholds on the p scale (each set at recall >= 0.90 on its validation split); final model p >= 0.1861 | **yes.** W measured these models' OOF calibration; implied CITL = the W CITL. **But the document-level calibration of the average was not checked**: on W the average cannot be evaluated out of fold, because four of the five models trained on each W document. **Retrained fold models are the validated ones only if they reproduce the stored parts**: likely on the recorded machine, but unproven (record of 2026-10-29, «...what the α variant can show...», point 3) | later: ~ 2.7 h compute plus code, tests and a reproduction check | not computed (needs v5 scoring with the fold models); on the fixed v5 sample 0.2602 / 0.4116 / 0.1761, which is not the frame check |
 | (iv) | recalibrated or retrained relevance v1 / raw p v1 | recalibration: mapped thresholds, the same documents as (i); retraining: the new model's validation-split threshold | **no.** Recalibration: as (ii). Retraining after W breaks W's independence: «The model is not retrained after seeing W, so W stays an independent check» (2026-10-21, item 2 (ii)) | recalibration as (i); retraining latest (CV, final training, W check, scoring) | unknown |
 
 **Chosen: (i).**
@@ -2719,7 +2724,7 @@ No sentiment CV, dry run or Mac benchmark has run yet (`logs/sentiment_v1/` does
   - the gap decomposition above is descriptive.
 - **Rejected:**
   - (ii) and (iv) are not consistent with the W check;
-  - (iii) is consistent but finishes later, and the document-level calibration of the fold average is unchecked.
+  - (iii) is consistent but finishes later; the document-level calibration of the fold average is unchecked; and retrained fold models would equal the validated ones only if they reproduce the stored parts, which is unproven.
 - **Series construction is unblocked** by this record for the share-check gate. The series still need the sentiment scores, and code that applies α under its own key.
 
 ## Corrections to the records of 2026-10-29 (2026-10-29)
@@ -2767,3 +2772,83 @@ No sentiment CV, dry run or Mac benchmark has run yet (`logs/sentiment_v1/` does
      - pytest: PASS 3,100, FAIL 2, NOT RUN 0;
      - script mode: PASS 3,100, FAIL 2, NOT RUN 0.
      - The two failures are the known pair of the paper build: `test_paper_refs.py` D7 and V1 (`lazarsfeld1944`).
+
+## Share-check decision: how the author decided; what the α variant can show; option (iii) reproduction; paper-reference tests (2026-10-29)
+
+Recorded before any daily series is built and before any sentiment result exists.
+
+**1. How the author decided.**
+- The author made the share-check decision by delegating it to a pre-specified comparison.
+- The general instruction to choose by comparison was given on 2026-10-28 (the author's dating; the first commit made under it, `20d913a`, is at 2026-10-29 00:15 +05:00).
+- The criteria for this decision were set in the author's instruction of 2026-10-29, before the comparison was run:
+  - the hard constraints;
+  - then literal compliance with the quoted consequence;
+  - then consistency with the W check;
+  - then earliest finish;
+  - the share-check result of an option is not a criterion.
+- The comparison was then run and recorded in `6649ac8`. This is how «no series is built until the author decides» was fulfilled.
+
+**2. What the α variant can change** (read-only, from `scripts/sentiment_series.py` and, where the code does not exist yet, from `docs/SENTIMENT_MODEL_DESIGN_2026-10-11.md`). Every place where the level of p enters:
+
+| place | source | can α change it? |
+|---|---|---|
+| p-weighted series S = Σp*S / Σp per layer-period: main and the variants `ru_only`, `gov_three_bodies`, `weekly`, `no_coordinated`, `host:<group>` | `weights_of`, `layer_series` | **yes** (below) |
+| Σp per period (`<series>_sum_w`) | `layer_series` | yes; a descriptive column, not a regressor |
+| empty periods (Σp = 0) and the S_gov carry-forward | `layer_series`, `carry_forward` | no: p′ = 0 exactly when p = 0 |
+| document counts (`<series>_n_docs`) | `layer_series` | no: they do not depend on p |
+| range check p ∈ [0, 1] | `check_docs` | no |
+| hard-threshold series, weight 1{p >= 0.1861} | `weights_of(threshold)`, `build_all` | **no** (below) |
+| deconvolution ((1 - b)*R_p - (1 - a)*R_{1-p}) / (a - b), a = Σp² / Σp, b = Σp(1 - p) / Σ(1 - p): the series the chain-test decisions use | specification §7 (b) and §11; not in `sentiment_series.py` yet | **yes**, through R_p, R_{1-p}, a and b. Deconvolution assumes calibrated p; under α it assumes that p′ is calibrated. The gap a - b changes too, and with it the noise, which grows as 1/(a - b) |
+| off-topic control p < 0.05 ((d), (d′)); high-precision threshold p >= 0.7 ((c)) | specification §7: variants compared, not selected | membership changes if the cut stays at 0.05 or 0.7 on p′; it does not change if the cut is mapped like the hard threshold |
+| Kish effective count (Σp)² / Σp² | specification §5-§6, noise diagnostics | yes; diagnostic only |
+| provenance check of the scores | `relevance_meta`, `META_KEYS` | not a level effect. The code reads only the keys `relevance_v1`, `relevance_final` and `relevance_v0`, so the α series needs a code change for its own key before it can be built |
+
+- **The hard-threshold series is unchanged by α.** The mapped thresholds σ(logit 0.1861 + α_layer) select the same documents (checked on all v5 documents of the window: identical sets in every layer). So α adds no check there. The hard-threshold series itself remains a separate check of thresholding against p-weighting.
+- **In the p-weighted series α is not a common factor.**
+  - p′/p ~ e^α for low p and tends to 1 for high p, so normalising by Σp′ does not cancel it.
+  - It scales the weight of low-p documents by about e^α and leaves high-p documents almost unchanged. It thus shifts weight between likely off-topic and likely on-topic documents.
+  - Each layer has its own α, and each layer's series changes only by its own α.
+
+Weight shares, read-only from the scored v5. All 283,093 documents of the window, no sentiment needed. Below the threshold: p < 0.1861 for raw p, p′ below the mapped threshold for p′ (the same documents).
+
+| layer | documents | below the threshold | share of Σp from documents below: raw p -> p′ | per-day median (IQR): raw p -> p′ | p′/p at p = 0.01 / 0.1861 / 0.5 / 0.9 (e^α) |
+|---|---:|---:|---|---|---|
+| government | 26,977 | 16,506 (61.2 %) | 0.131 -> 0.126 | 0.151 (0.093-0.225) -> 0.146 (0.089-0.218) | 0.93 / 0.95 / 0.97 / 0.99 (0.93) |
+| blogger | 44,374 | 18,716 (42.2 %) | 0.075 -> 0.063 | 0.072 (0.060-0.119) -> 0.061 (0.050-0.102) | 0.74 / 0.78 / 0.85 / 0.97 (0.74) |
+| mass | 211,742 | 167,583 (79.1 %) | 0.301 -> 0.342 | 0.310 (0.269-0.382) -> 0.350 (0.308-0.426) | 1.39 / 1.30 / 1.16 / 1.03 (1.39) |
+
+- Mean p over the window's documents, raw -> p′: government 0.2775 -> 0.2708, blogger 0.3898 -> 0.3523, mass 0.1579 -> 0.1873.
+
+**What the α variant can and cannot show.**
+- **It can show** how sensitive the p-weighted and the deconvolution series are to one per-layer calibration-in-the-large shift: the shift that makes each layer's frame mean equal its W reference share.
+  - In the mass layer, the share of Σp from below-threshold documents rises from 30.1 % to 34.2 %.
+  - In the blogger layer, it falls from 7.5 % to 6.3 %.
+  - In the government layer, it barely moves (13.1 % -> 12.6 %).
+- **It cannot show:**
+  - anything about thresholding, because the hard-threshold series is identical under α;
+  - whether p is calibrated, because α is fitted to the point estimate of the W reference share, which has its own CI;
+  - miscalibration inside a layer (the slope, the keyword-rejected region) or ranking errors, because α keeps the order of documents;
+  - errors of the sentiment model.
+- **Agreement between the main and the α series is reported only as insensitivity to this per-layer intercept shift**, not as a validation of p or of the series.
+
+**3. Option (iii): would retraining reproduce the validated fold models?**
+- The M2 training is seeded and runs on CPU: `torch.manual_seed(42)` and a numpy generator seeded 42 (`relevance_bilstm.SEED`), 4 torch threads. The inputs are pinned (v5, labels, tokenizer revision).
+- **Recorded evidence.** The final training at `fd191b9` reproduced the first-epoch validation loss of CV fold 0 with |Δ| = 0.0 (tolerance 1e-4) on the same Windows machine (`logs/relevance_v1/final_model.json`, `checks.cv_fold_reproduction`).
+- **Not verified:** the full training of a fold (all epochs, early stopping, threshold, Platt map, fixed-sample scores). `torch.use_deterministic_algorithms` is not set.
+- **So reproduction on the recorded machine is likely but unproven.**
+  - A retrained fold model counts as the validated one only if its epoch history, threshold, Platt map and fixed-sample scores equal the stored part. Otherwise it is a new model that W did not check.
+  - On another machine (the Mac), exact reproduction is not expected.
+- Added to the reasons for (iii) in the comparison of `6649ac8`.
+
+**4. Article wording: the limitation of the relevance weights** is item 5 of «Article wording: agreement, the v1.3 recheck and the chain test».
+
+**5. Paper-reference tests D7 and V1** (`tests/test_paper_refs.py`; code of the paper build).
+- **D7** (group D, record parsing):
+  - Input: `paper_refs.derive("openlibrary", ...)` on an Open Library edition whose `by_statement` is «by Paul F. Lazarsfeld, Bernard Berelson [and] Hazel Gaudet.» (OL15419008M, *The People's Choice*, 1944).
+  - Expected: three authors without brackets (Lazarsfeld, Berelson, Gaudet).
+  - Got: «Bernard Berelson» / «[» and «] Hazel» / «Gaudet».
+- **V1** (group V, the live table `paper/references.json`):
+  - Every confirmed field of every entry must equal the value re-derived from its saved record.
+  - For `lazarsfeld1944` the recorded authors (Lazarsfeld, Berelson, Gaudet) differ from what the same parser re-derives.
+- Both fail on one defect: the parser does not handle «[and]» in an Open Library `by_statement`.
+- **Both must pass before the article is submitted.** No fix now.
