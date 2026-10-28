@@ -2307,3 +2307,116 @@ The modes differ by 8 checks: the stopped file did not reach them. No failure co
      - Mutants: «guard removed» (fails earlier with another error, caught by the refusal check) and «guard writes into the model before refusing» (caught by the byte check).
 3. Not part of this release.
 - The full suite was not rerun after the fixes; the two changed test files were run in both modes.
+
+## Agreement check v1.3: freeze, import and statistics (2026-10-28)
+
+Run as pre-registered («Agreement check under v1.3: pre-registration» and «The answers before sealing»). No label was changed.
+
+**1. Freeze** (`agreement_v13.py freeze`; its record committed in `35b0971`, before the import).
+- Frozen at 2026-10-28 18:22:05 UTC (23:22:05 +05:00). No UI or test process was running.
+- `agreement_v13_frozen_labels.json`: labels `6dc13d319e94aaf8e58dd2d31ffa905cb72ea5d3a86822f1556c390aed48c62e`, events log `81696c5d27c1ea95b48060b9aaa7d07f93b16f9f5e873c98cf5226cfd82c60b1`.
+  - The copies in `labelling/frozen/` (not in git) have these hashes. So do the working file and its log, also after `compute`.
+- The author: **300 of 300 saved**; 326 save events; no empty field; no labelled item without a save event and no save event without a label.
+- **The author's last save: 2026-10-28 23:14:21 +05:00.** Every item's last save is before the deadline.
+
+**2. Import** (`agreement_v13.py import`, 2026-10-28, after the freeze commit).
+- Checks against the package record (`agreement_v13_preregistration.json` -> `package`):
+
+  | check | recorded | page | export |
+  |---|---|---|---|
+  | page file SHA-256 | `804b7bc9...` | equal | - |
+  | page self-hash `page_sha256` | `45397089...` | equal (embedded = recomputed) | equal |
+  | items block | `b211fb6c...` | equal | equal |
+  | tool version, package id | `agreement-tool 1.0`, `agreement-v13-AG` | - | equal |
+
+- **The export is kept unchanged.** A byte copy is stored where the import reads it, `data/annotation/agreement_v13/coder2_returns/` (git-ignored: the file name contains a person's name).
+  - SHA-256 `6346f000083caa6fb2c60bef2119920f0db0bd67c06ae978b8e0871996d778af`: the received file, the copy, and the copy after the import.
+- The export: format v2, kind `agreement`, `complete` true, 300 items; started 2026-10-24 22:00:14 +05:00, exported 2026-10-24 23:11:17 +05:00 (the second annotator's browser clock).
+- The second annotator: **300 of 300 saved**; 306 save events (4 items re-saved); no empty field.
+- **The second annotator's last save: 2026-10-24 23:11:06 +05:00.**
+- **The session, as facts.** All 300 items were labelled in one session on 2026-10-24, 22:00-23:11 (71 min).
+  - The median interval between consecutive first saves is 12.0 s (10th percentile 4.6 s); no interval is under 2 s.
+  - No speed rule was pre-registered for this check, and none is applied.
+- Output `coder2_returns/agreement_v13_coder2.parquet` (git-ignored), SHA-256 `2fe76f27b8441b681e6a08b120672f4f04cda85a1672c5235f0e451f35ce5e74`.
+
+**3. Deadline and prefix.**
+- Rule: an item counts if its last save is before 2026-10-29 00:00 +05:00. Kappa uses the longest common prefix of the package order, if it holds all 300 or at least 200.
+- Author 300, second annotator 300 -> common prefix 300, complete. The 200 minimum did not come into play.
+- Population: 300 (government 100, blogger 100, mass 100).
+- `compute` ran at 2026-10-28 23:24 +05:00, before the deadline. Both sets were closed by then (the freeze; the export of 2026-10-24), so the time of the run does not change the population.
+
+**4. Statistics** (`agreement_v13.py compute` at `35b0971`, clean code).
+- Summary `logs/agreement_v13/agreement_kappa.json` (not in git), SHA-256 `a2748f5978a4e7c182be1a88764956e89e5879ab2f2df0b24a18c2ea1d092ebb`. Values are given to 3 decimals; the file holds full precision.
+
+**Primary statistics (pre-registered):**
+- **Relevance κ 0.653 [0.559, 0.740], n = 300: meets the pre-registered 0.6.**
+- **Sentiment κ 0.594 [0.472, 0.701], n = 168 (documents both annotators labelled economic): below 0.6 by the point estimate.**
+- Neither CI lower bound clears 0.6. The decision follows the point estimate.
+- CI: 95 % percentile bootstrap; documents resampled with replacement, subsets recomputed, undefined resamples counted and excluded; B = 2000, seed 20261025; 0 undefined.
+- **The design-weighted and the linear-weighted values are secondary. They are not used to claim that the threshold is met.**
+
+| statistic | n | estimate | 95 % CI | % agreement |
+|---|---:|---:|---|---:|
+| **relevance κ (primary)** | 300 | **0.653** | [0.559, 0.740] | 0.840 |
+| **sentiment κ, both economic (primary)** | 168 | **0.594** | [0.472, 0.701] | 0.780 |
+| relevance Gwet AC1 | 300 | 0.703 | [0.619, 0.782] | 0.840 |
+| sentiment κ, linear weights (secondary) | 168 | 0.640 | [0.527, 0.735] | 0.780 |
+| four classes {-1, 0, +1, `off_topic`}, κ | 300 | 0.587 | [0.514, 0.658] | 0.717 |
+
+Secondary description: design-weighted (1/π) κ. 95 % percentile bootstrap within the 12 strata (layer x band), B = 2000, seed 20261027; 0 undefined.
+
+| statistic | n | Σ weights | κ (1/π) | 95 % CI |
+|---|---:|---:|---:|---|
+| relevance | 300 | 278,657 | 0.806 | [0.734, 0.869] |
+| sentiment, both economic | 168 | 41,155 | 0.671 | [0.543, 0.786] |
+| four classes | 300 | 278,657 | 0.723 | [0.656, 0.785] |
+
+Prevalence (shares of each statistic's n):
+
+| | primary annotator | second annotator |
+|---|---|---|
+| economic (of 300) | 0.633 | 0.647 |
+| sentiment -1 / 0 / +1 (of 168) | 0.214 / 0.637 / 0.149 | 0.268 / 0.595 / 0.137 |
+
+Counts (rows: author; columns: second annotator):
+
+| relevance, n = 300 | economic | `off_topic` |
+|---|---:|---:|
+| economic | 168 | 22 |
+| `off_topic` | 26 | 84 |
+
+| sentiment, both economic, n = 168 | -1 | 0 | +1 |
+|---|---:|---:|---:|
+| -1 | 31 | 5 | 0 |
+| 0 | 14 | 85 | 8 |
+| +1 | 0 | 10 | 15 |
+
+**5. Comparison with wave 2: descriptive only.**
+- The samples differ in their economic share, and v1.3 was written after the disagreement review with the same second annotator.
+- Wave 2: κ under v1.2.3, primary population n = 100, frozen first pass. Values from `data/annotation/wave2/kappa_drift_totals.json` (SHA-256 `82e2ee85...`). The counts and percent agreement were recomputed read-only from the frozen snapshot and the K2 import (`wave2_kappa.build_kappa_frame`); the recomputed κ equal the recorded ones.
+
+| | v1.3 (n = 300) | wave 2, v1.2.3 (n = 100) |
+|---|---|---|
+| economic share: primary annotator / second annotator | 0.633 / 0.647 | 0.18 / 0.31 |
+| relevance % agreement | 0.840 | 0.830 |
+| relevance AC1 | 0.703 [0.619, 0.782] | 0.730 [0.592, 0.850] |
+| relevance κ | 0.653 [0.559, 0.740] | 0.551 [0.356, 0.727] |
+| sentiment % agreement, both economic | 0.780 (n = 168) | 0.625 (n = 16) |
+| sentiment κ, both economic | 0.594 [0.472, 0.701] (n = 168) | 0.368 [-0.091, 0.748] (n = 16) |
+| four-class % agreement | 0.717 | 0.770 |
+| four-class κ | 0.587 [0.514, 0.658] | 0.441 [0.266, 0.602] |
+
+Wave-2 counts (frozen first pass; rows: author; columns: second annotator):
+
+| relevance, n = 100 | economic | `off_topic` |
+|---|---:|---:|
+| economic | 16 | 2 |
+| `off_topic` | 15 | 67 |
+
+| sentiment, both economic, n = 16 | -1 | 0 | +1 |
+|---|---:|---:|---:|
+| -1 | 3 | 0 | 0 |
+| 0 | 2 | 6 | 2 |
+| +1 | 0 | 2 | 1 |
+
+**6. Consequence.** Relevance is accepted. Sentiment is below 0.6, so the pre-registered rule for κ < 0.6 applies. The option chosen is recorded in the next section.
