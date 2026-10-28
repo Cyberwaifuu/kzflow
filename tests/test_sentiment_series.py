@@ -1,8 +1,13 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import hashlib
+import importlib.util
+import inspect
 import json
+import math
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -14,11 +19,15 @@ import pyarrow.parquet as pq
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _SCRIPTS = str(PROJECT_ROOT / "scripts")
-if _SCRIPTS not in sys.path:
-    sys.path.insert(0, _SCRIPTS)
+for _p in (_SCRIPTS, str(PROJECT_ROOT / "tests")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 OUT_DIR: Path | None = None
 FAILURES: list[str] = []
+QUIET = False
+SR_OVERRIDE = None          # модуль-мутант для группы N1
+CHAIN_COMMIT = "95f6f91"    # прогон сетки цепочки (chain.json)
 FINAL = {"stage": "final", "calibration": "per_region_platt", "usage": "weights for daily series"}
 DAYS = ["2025-12-01", "2025-12-02", "2025-12-03", "2025-12-05", "2025-12-08"]
 
@@ -26,7 +35,8 @@ DAYS = ["2025-12-01", "2025-12-02", "2025-12-03", "2025-12-05", "2025-12-08"]
 def check(condition: bool, label: str) -> None:
     if not condition:
         FAILURES.append(label)
-    print(f"  [{'PASS' if condition else 'FAIL'}] {label}")
+    if not QUIET:
+        print(f"  [{'PASS' if condition else 'FAIL'}] {label}")
 
 
 def raises(fn, *args, **kwargs) -> str | None:
@@ -46,6 +56,8 @@ def case_dir(name: str) -> Path:
 
 
 def _sr():
+    if SR_OVERRIDE is not None:
+        return SR_OVERRIDE
     import sentiment_series as sr
     return sr
 
@@ -165,7 +177,7 @@ def r5_variants() -> None:
                  for lay in sr.LAYERS for day in DAYS if not (lay == "government" and day in ("2025-12-03",)))
         check(ok, f"{name} = ряд на подмножестве теста")
     check(set(built) == {"main", "hard_threshold", "ru_only", "weekly", "gov_three_bodies", "no_coordinated",
-                         "host:blogger", "host:news"}, f"все варианты построены {sorted(built)}")
+                         "host:blogger", "host:news", "deconvolution"}, f"все варианты построены {sorted(built)}")
     check(sr.host_map_from_posts(docs, {"@media_b"}) == {"@blog_a": "blogger", "@media_b": "news"},
           "хост → слой его постов; новостной канал без постов → news")
     check(sr.host_map_from_posts(docs, set()) == {"@blog_a": "blogger"}
@@ -227,6 +239,174 @@ def r8_sanity() -> None:
           and v["S_gov_missing_after_carry"] == 1, f"строки, периоды, перенесено и пусто после переноса {v}")
 
 
+def _function_source(text: str, name: str) -> str:
+    """Текст функции верхнего уровня: от «def name(» до следующего «def »/«class » с нулевым отступом."""
+    lines = text.splitlines()
+    start = next(i for i, ln in enumerate(lines) if ln.startswith(f"def {name}("))
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith(("def ", "class "))), len(lines))
+    return "\n".join(lines[start:end]).rstrip()
+
+
+def chain_dataset(n: int = 12000, seed: int = 9000):
+    """Документы и ряды сетки цепочки (ячейка N2, форма L1, образец v0) с фиксированным сидом; S - теми же вызовами."""
+    import test_sentiment_estimate as t
+    sr = _sr()
+    T = len(sr.period_index("D"))
+    rng = np.random.default_rng(20261029)
+    day, layer = rng.integers(0, T, n), rng.integers(0, 3, n)
+    p, kp = rng.uniform(0.01, 0.99, n), rng.random(n) < 0.4
+    w = t.lag_shape("L1")
+    tr = t.dgp_chain(seed, T, 0.35 * w, 0.0 * t.lag_shape("G"), 0.25 * w, 0.0 * w)
+    signal = np.vstack([tr["S_gov"], tr["S_blog"], tr["S_mass"]])
+    mood, _ = t.mood_series(T, 0.8, np.random.default_rng([seed, 5]))
+    q = np.where(kp, p, (0.133 / 0.197) * p)
+    mu, sigma = np.array([0.442, -0.073, -0.612]), np.sqrt([0.291, 0.110, 0.336])
+    ds = t.doc_series_mood(day, layer, p, q, signal, mu, sigma, mood, np.random.default_rng([seed, 2]), 1.0)
+    r = np.random.default_rng([seed, 2])
+    on = r.random(n) < q
+    S = np.where(on, mu[layer] + signal[layer, day], mood[day]) + np.sqrt(1.0) * sigma[layer] * r.standard_normal(n)
+    days = (pd.Timestamp(sr.START) + pd.to_timedelta(day, unit="D")).strftime("%Y-%m-%d")
+    docs = pd.DataFrame({"doc_id": [f"c{i}" for i in range(n)], "actor_type": np.array(t.LAYER_ORDER)[layer],
+                         "local_day": days, "p_on_topic": p, "S": S})
+    return docs, ds, t
+
+
+def r9_deconvolution() -> None:
+    print(f"\n[R9] Деконволюция = оценщик сетки цепочки ({CHAIN_COMMIT})")
+    sr = _sr()
+    import test_sentiment_estimate as t
+    blob = subprocess.run(["git", "-C", str(PROJECT_ROOT), "show", f"{CHAIN_COMMIT}:tests/test_sentiment_estimate.py"],
+                          capture_output=True, check=True).stdout.decode("utf-8")
+    check(inspect.getsource(t.doc_series_mood).rstrip() == _function_source(blob, "doc_series_mood"),
+          f"эталон doc_series_mood = версии {CHAIN_COMMIT} (исходник из git)")
+    docs, ds, t = chain_dataset()
+    plain = sr.layer_series(docs, docs["p_on_topic"].to_numpy())
+    try:
+        f = sr.deconvolution_series(docs)
+    except Exception as exc:  # noqa: BLE001 - до кода функции нет: группа проваливается
+        check(False, f"deconvolution_series вызывается ({type(exc).__name__}: {exc})")
+        return
+    for i, lay in enumerate(t.LAYER_ORDER):
+        name = sr.SERIES_NAMES[lay]
+        check(np.allclose(plain[name].to_numpy(), ds["plain"][i], rtol=0, atol=1e-12, equal_nan=True),
+              f"{name}: S восстановлен — ряд plain = сетке (|Δ| ≤ 1e-12)")
+        check(np.array_equal(f[name].to_numpy(), ds["deconv"][i], equal_nan=True),
+              f"{name}: деконволюция = сетке точно (побитово)")
+        check(np.array_equal(f[f"{name}_a_minus_b"].to_numpy(), ds["ab_gap"][i], equal_nan=True),
+              f"{name}: a − b = сетке точно")
+        check(np.isfinite(ds["deconv"][i]).all() and not f[f"{name}_degenerate"].any(),
+              f"{name}: в данных теста нет пустых и вырожденных периодов (сравнение не по NaN)")
+    built = sr.build_all(docs.assign(language="ru", channel_or_portal="@x", coordinated=False).assign(
+        S=lambda d: d["S"].clip(-1, 1)), FINAL, threshold=0.5, host_map={"@x": "b"})
+    clipped = docs.assign(S=docs["S"].clip(-1, 1))
+    check("deconvolution" in built and np.array_equal(built["deconvolution"]["S_mass"].to_numpy(),
+                                                      sr.deconvolution_series(clipped)["S_mass"].to_numpy(), equal_nan=True),
+          "build_all строит вариант deconvolution на всех документах")
+
+
+ALPHA = {"government": -0.0691, "blogger": -0.2978, "mass": 0.3297}
+
+
+def _v1_source(d: Path, n: int = 300, seed: int = 3) -> Path:
+    import relevance_score as rs
+    rng = np.random.default_rng(seed)
+    t = pa.table({"doc_id": [f"v{i}" for i in range(n)], "actor_type": [("government", "blogger", "mass")[i % 3] for i in range(n)],
+                  "p_on_topic": pa.array(rng.uniform(0.001, 0.999, n).astype(np.float32), pa.float32())})
+    md = {"stage": rs.STAGE, "calibration": rs.CALIBRATION_FLAG, "usage": rs.USAGE, "threshold_p_on_topic": 0.1861023650264916}
+    path = d / "v1.parquet"
+    pq.write_table(t.replace_schema_metadata({rs.METADATA_KEY: json.dumps(md).encode()}), path)
+    return path
+
+
+def r10_alpha_key() -> None:
+    print("\n[R10] Ключ α: relevance_v1_alpha")
+    sr = _sr()
+    key = getattr(sr, "ALPHA_KEY", None)
+    check(key == b"relevance_v1_alpha" and key in getattr(sr, "META_KEYS", ()), f"ключ α в META_KEYS ({key})")
+    if not hasattr(sr, "write_alpha_scores"):
+        check(False, "write_alpha_scores есть")
+        return
+    d = case_dir("r10")
+    src = _v1_source(d)
+    before = hashlib.sha256(src.read_bytes()).hexdigest()
+    out = d / "alpha.parquet"
+    err = raises(sr.write_alpha_scores, src, out, ALPHA)
+    check(err is None and out.is_file(), f"оценки α записаны ({err})")
+    if err is not None:
+        return
+    keys = {k for k in (pq.read_schema(out).metadata or {}) if k != b"pandas"}
+    check(keys == {b"relevance_v1_alpha"}, f"в файле α только ключ α ({keys})")
+    check(hashlib.sha256(src.read_bytes()).hexdigest() == before, "исходный файл v1 не изменён")
+    meta = sr.relevance_meta(out)
+    check(raises(sr.relevance_provenance, meta) is None and meta.get("alpha") == ALPHA, "происхождение α принято, α записаны")
+    s = pq.read_table(src).to_pandas().set_index("doc_id")
+    a = pq.read_table(out).to_pandas().set_index("doc_id")
+    want = {i: 1 / (1 + math.exp(-(math.log(float(r.p_on_topic) / (1 - float(r.p_on_topic))) + ALPHA[r.actor_type])))
+            for i, r in s.iterrows()}
+    check(list(a.index) == list(s.index) and max(abs(a.at[i, "p_on_topic"] - v) for i, v in want.items()) < 1e-12,
+          "p′ = σ(logit p + α_слоя) для каждой строки (цикл в тесте)")
+    t0 = 0.1861023650264916
+    want_t = {lay: 1 / (1 + math.exp(-(math.log(t0 / (1 - t0)) + al))) for lay, al in ALPHA.items()}
+    got_t = meta.get("threshold_p_on_topic_by_layer", {})
+    check(set(got_t) == set(ALPHA) and all(abs(got_t[k] - v) < 1e-12 for k, v in want_t.items()),
+          f"пороги по слоям = σ(logit t + α) ({got_t})")
+    same_set = all((a.at[i, "p_on_topic"] >= got_t[s.at[i, "actor_type"]]) == (float(s.at[i, "p_on_topic"]) >= t0) for i in s.index)
+    check(same_set, "жёсткий порог: те же документы под α и без него")
+    mixed = d / "mixed.parquet"
+    tab = pq.read_table(src)
+    pq.write_table(tab.replace_schema_metadata({**tab.schema.metadata, b"relevance_v1_alpha": json.dumps(meta).encode()}), mixed)
+    check(raises(sr.relevance_meta, mixed) is not None, "смесь ключей v1 и α в одном файле → отказ")
+    for what, args in (("запись поверх источника", (src, src, ALPHA)), ("файл уже есть", (src, out, ALPHA)),
+                       ("α не для всех слоёв", (src, d / "x1.parquet", {"mass": 0.3})),
+                       ("источник со смесью ключей", (mixed, d / "x2.parquet", ALPHA)),
+                       ("источник — файл α", (out, d / "x3.parquet", ALPHA))):
+        check(raises(sr.write_alpha_scores, *args) is not None, f"{what} → отказ")
+    check(hashlib.sha256(src.read_bytes()).hexdigest() == before, "исходный файл v1 не изменён после отказов")
+    docs = synth()
+    adocs = docs.assign(p_on_topic=[1 / (1 + math.exp(-(math.log(p / (1 - p)) + ALPHA[lay]))) for p, lay in
+                                    zip(docs["p_on_topic"].clip(1e-6, 1 - 1e-6), docs["actor_type"])])
+    raw = sr.build_all(docs.assign(p_on_topic=docs["p_on_topic"].clip(1e-6, 1 - 1e-6)), FINAL, threshold=t0,
+                       news={"@media_b"})
+    built = sr.build_all(adocs, meta, threshold=got_t, news={"@media_b"})
+    check(built["hard_threshold"].equals(raw["hard_threshold"]), "build_all: α с порогами по слоям → тот же ряд жёсткого порога")
+    check(raises(sr.build_all, adocs, meta, threshold=t0, news={"@media_b"}) is not None, "build_all: α и один порог → отказ")
+    check(raises(sr.build_all, docs, FINAL, threshold=got_t, news={"@media_b"}) is not None,
+          "build_all: не-α и пороги по слоям → отказ")
+
+
+MUTANTS = [("знаменатель b = Σp", "    b = (sp - sp2) / s1", "    b = (sp - sp2) / sp", r9_deconvolution),
+           ("веса R_{1−p} = p", "    r_1 = np.bincount(key, (1 - p) * s, size) / s1",
+            "    r_1 = np.bincount(key, p * s, size) / sp", r9_deconvolution),
+           ("смесь ключей не отклоняется", "    if len(found) > 1:", "    if False:", r10_alpha_key),
+           ("α пишется под ключом v1", "{ALPHA_KEY: json.dumps(meta).encode()}", "{b\"relevance_v1\": json.dumps(meta).encode()}",
+            r10_alpha_key)]
+
+
+def n1_mutants() -> None:
+    global FAILURES, QUIET, SR_OVERRIDE
+    print("\n[N1] Мутанты")
+    src = (PROJECT_ROOT / "scripts" / "sentiment_series.py").read_text(encoding="utf-8")
+    for i, (name, anchor, repl, group) in enumerate(MUTANTS):
+        if src.count(anchor) != 1:
+            check(False, f"мутант «{name}»: якорь встречается {src.count(anchor)} раз, нужен 1")
+            continue
+        path = Path(tempfile.mkdtemp(prefix="sseries_mut_")) / f"sseries_mut{i}.py"
+        path.write_text(src.replace(anchor, repl), encoding="utf-8")
+        spec = importlib.util.spec_from_file_location(path.stem, path)
+        mod = importlib.util.module_from_spec(spec)
+        saved, FAILURES, QUIET = FAILURES, [], True
+        try:
+            spec.loader.exec_module(mod)
+            SR_OVERRIDE = mod
+            group()
+            caught = bool(FAILURES)
+        except Exception:  # noqa: BLE001 - упавший мутант тоже пойман
+            caught = True
+        finally:
+            FAILURES, QUIET, SR_OVERRIDE = saved, False, None
+        check(caught, f"мутант «{name}» пойман")
+
+
 def d1_degenerate() -> None:
     print("\n[D1] Вырожденные входы")
     sr = _sr()
@@ -237,6 +417,15 @@ def d1_degenerate() -> None:
     f = sr.series(one)
     day = one["local_day"].iloc[0]
     check(same(at(f, "S_gov", day), one["S"].iloc[0]), "один документ → его S в его день")
+    if hasattr(sr, "deconvolution_series"):
+        e = sr.deconvolution_series(empty)
+        check(len(e) == 274 and e[["S_gov", "S_blog", "S_mass"]].isna().all().all() and not e["S_gov_degenerate"].any(),
+              "деконволюция: пустой вход → полный календарь, всё пусто, вырожденных нет")
+        g = sr.deconvolution_series(one)
+        check(bool(at(g, "S_gov_degenerate", day)) and abs(at(g, "S_gov_a_minus_b", day)) < 1e-9,
+              "деконволюция: один документ → a − b ≈ 0, период помечен вырожденным")
+    else:
+        check(False, "deconvolution_series есть (вырожденные входы)")
 
 
 def main(out_dir: Path | None = None) -> None:
@@ -263,7 +452,10 @@ def main(out_dir: Path | None = None) -> None:
             r6_weekly()
             r7_refusals()
             r8_sanity()
+            r9_deconvolution()
+            r10_alpha_key()
             d1_degenerate()
+            n1_mutants()
         print("\n" + "=" * 78)
         if FAILURES:
             for f in FAILURES:

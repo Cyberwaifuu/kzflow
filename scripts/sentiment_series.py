@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import pyarrow as pa
 import pyarrow.parquet as pq
 
 import config as cfg
@@ -21,25 +24,34 @@ RU_ONLY_LANGS: tuple[str, ...] = ("ru", "parallel")
 NEWS_HOST: str = "news"
 REQUIRED: tuple[str, ...] = ("doc_id", "actor_type", "local_day", "language", "channel_or_portal", "p_on_topic", "S")
 V0_CALIBRATION: str = "v0_single_map_platt"
-META_KEYS: tuple[bytes, ...] = (b"relevance_v1", b"relevance_final", b"relevance_v0")
+V1_KEY: bytes = b"relevance_v1"
+ALPHA_KEY: bytes = b"relevance_v1_alpha"
+ALPHA_CALIBRATION: str = "v1_layer_logit_intercept"
+META_KEYS: tuple[bytes, ...] = (V1_KEY, ALPHA_KEY, b"relevance_final", b"relevance_v0")
+GAP_MIN: float = 1e-9       # a - b не больше - период деконволюции помечается вырожденным
 
 
 # 1. Происхождение p_on_topic
 def relevance_meta(path: Path) -> dict:
-    """Метаданные оценок релевантности из parquet; ключ v0 помечается stage = "v0"."""
+    """
+    Метаданные оценок релевантности из parquet и их ключ (metadata_key); ключ v0 помечается
+    stage = "v0"; больше одного ключа оценок в файле - ValueError (смесь не принимается).
+    """
     md = pq.read_schema(path).metadata or {}
-    for key in META_KEYS:
-        if key in md:
-            meta = json.loads(md[key])
-            return {**meta, "stage": "v0"} if key == b"relevance_v0" else meta
-    return {}
+    found = [k for k in META_KEYS if k in md]
+    if len(found) > 1:
+        raise ValueError(f"{Path(path).name}: несколько ключей оценок {[k.decode() for k in found]} — смесь не принимается")
+    if not found:
+        return {}
+    meta = {**json.loads(md[found[0]]), "metadata_key": found[0].decode()}
+    return {**meta, "stage": "v0"} if found[0] == b"relevance_v0" else meta
+
+
+def is_alpha(meta: dict | None) -> bool:
+    return (meta or {}).get("calibration") == ALPHA_CALIBRATION
 
 
 def relevance_provenance(meta: dict | None) -> None:
-    """
-    Отказ, если оценки - не финального классификатора: нет метаданных, калибровка
-    v0, использование «ranking only» или stage ≠ "final". / v0 бағалары - тыйым.
-    """
     meta = meta or {}
     if not meta:
         raise ValueError("нет метаданных оценок релевантности: происхождение p_on_topic не доказано")
@@ -47,6 +59,57 @@ def relevance_provenance(meta: dict | None) -> None:
         raise ValueError("p_on_topic v0: только для ранжирования, не веса рядов (решение 2026-10-02)")
     if meta.get("stage") != "final":
         raise ValueError(f"оценки стадии {meta.get('stage')!r}, нужна 'final'")
+    if is_alpha(meta) != (meta.get("metadata_key") == ALPHA_KEY.decode()):
+        raise ValueError("оценки α: только под ключом relevance_v1_alpha, и под ним: только оценки α")
+    if is_alpha(meta):
+        for field in ("alpha", "threshold_p_on_topic_by_layer"):
+            v = meta.get(field) or {}
+            if set(v) != set(LAYERS) or not all(np.isfinite(float(x)) for x in v.values()):
+                raise ValueError(f"оценки α: {field} не для всех слоёв {LAYERS}")
+
+
+def alpha_map(p, alpha):
+    """p′ = σ(logit p + α); монотонно, поэтому порог t переходит в σ(logit t + α) с тем же отбором."""
+    p = np.asarray(p, dtype=float)
+    return 1.0 / (1.0 + np.exp(-(np.log(p / (1.0 - p)) + alpha)))
+
+
+def write_alpha_scores(src: Path, out: Path, alpha: dict[str, float]) -> dict:
+    """
+    Оценки варианта α из файла v1 -> новый файл только под ALPHA_KEY (doc_id, actor_type, p_on_topic
+    float64), источник не меняется. Отказ: out = src или уже есть; α не для всех слоёв; в источнике
+    """
+    src, out = Path(src), Path(out)
+    if out.resolve() == src.resolve() or out.exists():
+        raise ValueError(f"{out.name}: запись поверх источника или существующего файла запрещена")
+    if set(alpha) != set(LAYERS) or not all(np.isfinite(float(v)) for v in alpha.values()):
+        raise ValueError(f"α нужны для всех слоёв {LAYERS}: {alpha}")
+    meta_src = relevance_meta(src)
+    if meta_src.get("metadata_key") != V1_KEY.decode():
+        raise ValueError(f"{src.name}: источник α — только оценки под ключом {V1_KEY.decode()}")
+    relevance_provenance(meta_src)
+    tab = pq.read_table(src, columns=["doc_id", "actor_type", "p_on_topic"])
+    layer = tab.column("actor_type").to_pandas()
+    p = tab.column("p_on_topic").to_numpy().astype(float)
+    a = layer.map({k: float(v) for k, v in alpha.items()}).to_numpy(dtype=float)
+    if np.isnan(a).any() or not ((p > 0) & (p < 1)).all():
+        raise ValueError("слой вне LAYERS или p вне (0, 1): logit не определён")
+    t = float(meta_src["threshold_p_on_topic"])
+    meta = {"stage": "final", "calibration": ALPHA_CALIBRATION, "source_key": V1_KEY.decode(),
+            "usage": "robustness variant of the series weights: per-layer logit-intercept shift (WAVE2_DECISIONS, 6649ac8)",
+            "source_file": src.name, "source_sha256": hashlib.sha256(src.read_bytes()).hexdigest(),
+            "alpha": {k: float(alpha[k]) for k in LAYERS}, "threshold_p_on_topic": t,
+            "threshold_p_on_topic_by_layer": {k: float(alpha_map(t, float(alpha[k]))) for k in LAYERS}}
+    table = pa.table({"doc_id": tab.column("doc_id"), "actor_type": tab.column("actor_type"),
+                      "p_on_topic": pa.array(alpha_map(p, a), pa.float64())})
+    table = table.replace_schema_metadata({ALPHA_KEY: json.dumps(meta).encode()})
+    tmp = out.with_name(out.name + ".tmp")
+    pq.write_table(table, tmp)
+    if not pq.read_schema(tmp).remove_metadata().equals(table.schema.remove_metadata()):
+        tmp.unlink()
+        raise ValueError("схема записанного файла α ≠ ожидаемой")
+    os.replace(tmp, out)
+    return meta
 
 
 # 2. Ряды
@@ -110,13 +173,58 @@ def carry_forward(frame: pd.DataFrame, layers: tuple[str, ...] = CARRY_LAYERS) -
     return out
 
 
-def weights_of(docs: pd.DataFrame, threshold: float | None) -> np.ndarray:
-    """Вес документа: p_on_topic или (жёсткий порог) 1 при p >= threshold. / Салмақ."""
+def weights_of(docs: pd.DataFrame, threshold: float | dict | None) -> np.ndarray:
+    """Вес документа: p_on_topic или (жёсткий порог, общий или по слоям) 1 при p >= порога. / Салмақ."""
     p = docs["p_on_topic"].to_numpy(dtype=float)
-    return p if threshold is None else (p >= threshold).astype(float)
+    if threshold is None:
+        return p
+    t = docs["actor_type"].map(threshold).to_numpy(dtype=float) if isinstance(threshold, dict) else threshold
+    return (p >= t).astype(float)
 
 
-def series(docs: pd.DataFrame, *, threshold: float | None = None, freq: str = "D") -> pd.DataFrame:
+def deconvolution(key: np.ndarray, p: np.ndarray, s: np.ndarray, size: int) -> dict[str, np.ndarray]:
+    """
+    Оценщик сетки цепочки (doc_series_mood, 95f6f91) - те же операции в том же порядке: по ключу
+    слоя-периода ((1 - b)*R_p - (1 - a)*R_{1-p}) / (a - b), a = Σp²/Σp, b = Σp(1 - p)/Σ(1 - p);
+    """
+    with np.errstate(invalid="ignore", divide="ignore"):
+        sp, sp2 = np.bincount(key, p, size), np.bincount(key, p * p, size)
+        s1 = np.bincount(key, 1 - p, size)
+        a = sp2 / sp
+        b = (sp - sp2) / s1
+        r_p = np.bincount(key, p * s, size) / sp
+        r_1 = np.bincount(key, (1 - p) * s, size) / s1
+        deconv = ((1 - b) * r_p - (1 - a) * r_1) / (a - b)
+    return {"deconv": deconv, "a": a, "b": b, "sum_p": sp}
+
+
+def deconvolution_series(docs: pd.DataFrame, *, freq: str = "D", start: str = START, end: str = END) -> pd.DataFrame:
+    """
+    По слоям: деконволюция (S), n_docs, sum_w = Σp, a, b, a - b и флаг вырожденности (есть документы, а
+    значение не конечно или a - b <= GAP_MIN) за каждый период окна. Без переноса. / Деконволюция.
+    """
+    idx = period_index(freq, start, end)
+    day = pd.PeriodIndex(pd.to_datetime(docs["local_day"], format="%Y-%m-%d"), freq="D")
+    if len(day) and (day.min() < pd.Period(start, "D") or day.max() > pd.Period(end, "D")):
+        raise ValueError("документы вне окна анализа")
+    n_per = len(idx)
+    lay = docs["actor_type"].map({k: i for i, k in enumerate(LAYERS)}).to_numpy()
+    key = (lay * n_per + idx.get_indexer(day.asfreq(freq))).astype(np.int64)
+    r = deconvolution(key, docs["p_on_topic"].to_numpy(dtype=float), docs["S"].to_numpy(dtype=float), 3 * n_per)
+    n = np.bincount(key, minlength=3 * n_per)
+    gap = r["a"] - r["b"]
+    out = pd.DataFrame(index=idx)
+    for i, k in enumerate(LAYERS):
+        sl, name = slice(i * n_per, (i + 1) * n_per), SERIES_NAMES[k]
+        out[name] = r["deconv"][sl]
+        out[f"{name}_n_docs"] = n[sl].astype(int)
+        out[f"{name}_sum_w"] = r["sum_p"][sl]
+        out[f"{name}_a"], out[f"{name}_b"], out[f"{name}_a_minus_b"] = r["a"][sl], r["b"][sl], gap[sl]
+        out[f"{name}_degenerate"] = (n[sl] > 0) & (~np.isfinite(r["deconv"][sl]) | ~(gap[sl] > GAP_MIN))
+    return out
+
+
+def series(docs: pd.DataFrame, *, threshold: float | dict | None = None, freq: str = "D") -> pd.DataFrame:
     """Три ряда (+ счётчики) с переносом S_gov. / Үш қатар."""
     return carry_forward(layer_series(docs, weights_of(docs, threshold), freq=freq))
 
@@ -146,19 +254,24 @@ def host_map_from_posts(docs: pd.DataFrame, news: set[str]) -> dict[str, str]:
     return out
 
 
-def build_all(docs: pd.DataFrame, meta: dict, *, threshold: float, host_map: dict[str, str] | None = None,
+def build_all(docs: pd.DataFrame, meta: dict, *, threshold: float | dict, host_map: dict[str, str] | None = None,
               news: set[str] | None = None, coordinated_col: str = "coordinated",
               gov_bodies: tuple[str, ...] = GOV_BODIES) -> dict[str, pd.DataFrame]:
     """Основные ряды и все варианты робастности. meta - метаданные оценок релевантности"""
     relevance_provenance(meta)
     check_docs(docs)
-    if not 0 <= threshold <= 1:
+    if is_alpha(meta) and threshold != meta["threshold_p_on_topic_by_layer"]:
+        raise ValueError("оценки α: жёсткий порог, пороги по слоям из их метаданных (те же документы, что без α)")
+    if not is_alpha(meta) and isinstance(threshold, dict):
+        raise ValueError("пороги по слоям: только для оценок α")
+    if not all(0 <= t <= 1 for t in (threshold.values() if isinstance(threshold, dict) else [threshold])):
         raise ValueError(f"порог {threshold} вне [0, 1]")
     if coordinated_col not in docs.columns:
         raise ValueError(f"нет колонки {coordinated_col} — вариант no_coordinated не строится молча")
     main = series(docs)
     out = {"main": main, "hard_threshold": series(docs, threshold=threshold),
-           "ru_only": series(docs[docs["language"].isin(RU_ONLY_LANGS)]), "weekly": series(docs, freq="W-SUN")}
+           "ru_only": series(docs[docs["language"].isin(RU_ONLY_LANGS)]), "weekly": series(docs, freq="W-SUN"),
+           "deconvolution": carry_forward(deconvolution_series(docs))}
     gov3 = docs[(docs["actor_type"] != "government") | docs["channel_or_portal"].isin(gov_bodies)]
     out["gov_three_bodies"] = series(gov3)
     coord = docs[coordinated_col].fillna(False).astype(bool)
