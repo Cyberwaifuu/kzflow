@@ -2420,3 +2420,64 @@ Wave-2 counts (frozen first pass; rows: author; columns: second annotator):
 | +1 | 0 | 2 | 1 |
 
 **6. Consequence.** Relevance is accepted. Sentiment is below 0.6, so the pre-registered rule for κ < 0.6 applies. The option chosen is recorded in the next section.
+
+## Agreement check v1.3: the consequence for sentiment κ < 0.6 (criteria, 2026-10-29)
+
+**The pre-registered rule, verbatim.**
+- Wave-2 kappa pre-registration, `docs/WAVE2_DECISIONS_2026-10-05.md` at `9ea514f`, «Kappa computation (pre-registered by the author on 2026-10-17, before any second-coder label exists)», item 6:
+  > 6. **Interpretation**, pre-registered, applied to the **point estimates** of the primary κ for relevance (1) and sentiment (2):
+  >    - >= 0.8 good;
+  >    - 0.6-0.8 acceptable;
+  >    - < 0.6: review the disagreements and revise the codebook as a new recorded version.
+  >
+  >    Report whether each CI lower bound clears 0.6, but the decision follows the point estimate. Kappa documents are never relabelled toward the second coder's labels. If the codebook is revised after a low κ, any new agreement estimate uses new documents, not the same 100.
+- Agreement-v13 sealing commit `2f2bd91`:
+  - `data/annotation/agreement_v13/agreement_v13_preregistration.json`, field `rules.decision`:
+    > point estimates of the primary statistics: kappa >= 0.6 accepted; < 0.6 review the disagreements and revise the codebook as a new recorded version
+  - `docs/WAVE2_DECISIONS_2026-10-05.md` at the same commit, «Agreement check under v1.3: pre-registration», item 7:
+    > - Decision on point estimates: κ >= 0.6 accepted; < 0.6: review the disagreements and revise the codebook as a new recorded version.
+- **Relabelling.** Neither text requires relabelling existing labels. The wave-2 text forbids relabelling kappa documents toward the second annotator's labels. It also requires new documents for any new agreement estimate made after a revision.
+
+**Criteria.**
+- Hard constraints:
+  - (b) the final training labels are not changed: model selection, the W check and relevance v1 used them;
+  - (d) no outcome switching: the secondary kappas are not used.
+- Among the options that meet both:
+  1. (a) literal compliance with the pre-registered text;
+  2. then (c): the option does not delay the sentiment pipeline (CV, selection, final training, scoring, daily series) or the chain test, and it is finished by 2026-11-14 (end of the practice);
+  3. if still tied, the option that finishes earliest.
+
+**Options.**
+
+| # | option | (b) | (d) | (a) literal | (c) | result |
+|---|---|---|---|---|---|---|
+| 1 | Review the sentiment disagreements; record a new codebook version (v1.4) for labelling after it; no label changed; no new estimate on these 300 | yes | yes | yes | yes: no input to the pipeline; the author's review time is off the compute path | **chosen** |
+| 2 | As 1, and relabel the existing training labels under v1.4 | **no** | yes | yes | no | rejected by (b) |
+| 3 | As 1, and a new agreement check on new documents under v1.4 | yes | yes | yes (more than required) | at risk: v1.4, a new draw and package, and both annotators' labelling must fit before 2026-11-14 | rejected: always finishes after 1, so 1 wins on (c) and on time |
+| 4 | As 1, and pause the sentiment pipeline until v1.4 exists | yes | yes | yes | **no**: delays the pipeline | rejected by (c) |
+| 5 | Claim the threshold with a secondary statistic (linear-weighted 0.640, design-weighted 0.671) | yes | **no** | no | yes | rejected by (d) |
+| 6 | Accept sentiment because the CI contains 0.6 or the gap is 0.006 | yes | yes | **no**: «the decision follows the point estimate» | yes | rejected by (a) |
+| 7 | Record a limitation only; no review, no new version | yes | yes | **no** | yes | rejected by (a) |
+| 8 | Review; new version only if the review finds a rule cause | yes | yes | **no**: the rule revises unconditionally | yes | rejected by (a) |
+| 9 | Adjudicate the 300 and add consensus labels to training | **no** | yes | no | no | rejected by (b); also breaks the use restriction of pre-registration point 3 |
+
+**Chosen: option 1. It complies literally, so no deviation is recorded.**
+- **Review.**
+  - The 37 sentiment disagreements (both annotators economic, different sentiment): primary annotator 0 / second -1: 14; author +1 / second 0: 10; primary annotator 0 / second +1: 8; author -1 / second 0: 5.
+  - The queue is prepared read-only in `data/annotation/agreement_v13/coder2_returns/` (git-ignored, beside the import):
+
+    | file | SHA-256 |
+    |---|---|
+    | `agreement_v13_sentiment_disagreement_review_2026-10-29.csv` (UTF-8 with BOM) | `62b519b1c065c876585f66044e7fafcdef7e07e6fcf41c67ae41f5576e911525` |
+    | `agreement_v13_sentiment_disagreement_review_2026-10-29.md` | `8c77391ee01d9114bb8e4987d66dd2062f6cb7f2a595f2fdcd99a4fa1bdde414` |
+
+  - Columns: item, disagreement, date, length, text, both labels, both notes, an empty `cause_owner`. Layer, stratum, p and weight are not in the queue (pre-registration point 8).
+  - Causes per item, as in the wave-2 review. Limitation as there: the causes are assigned by the author, who wrote the codebook, not by an independent adjudicator.
+- **New version v1.4:** v1.3 plus the open list «Edits for the next codebook version» and the clarifications from the review. It is recorded with its commit when the primary annotator opens it. The codebook is not edited in this step.
+- **Scope.**
+  - v1.4 applies to labelling done after it.
+  - The final training labels of the manifest (gold `de70b29c...`, rejection sample `f718ef34...`, wave 2 `b4809ed9...`) are not changed, and the sentiment pipeline uses them as they are.
+  - The article names the instrument of the training labels (v1.3 with the recorded clarifications) and of this agreement estimate (v1.3).
+  - The 300 agreement documents are not relabelled; their labels stay for agreement statistics only.
+  - No new agreement estimate is part of this option. A later one under v1.4 uses new documents and needs its own recorded design.
+- **Time:** the review and the v1.4 draft are author work, in parallel with the compute runs; finished by 2026-11-14.
