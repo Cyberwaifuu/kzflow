@@ -44,6 +44,20 @@ The rules are in `docs/WAVE2_DECISIONS_2026-10-05.md`, «Agreement check under v
 - The one package PDF «Разметка — коротко» (2026-10-23; replaces the four PDFs in the package): `agreement_v13.py brief-html --out <file.html>` (`docs/AGREEMENT_V13_BRIEF.md` + appendix A, the 10 calibration documents; B, the codebook v1.3; C, the clarification sheet), printed to PDF, then `agreement_v13.py record-pdfs --brief-pdf <PDF>`.
 - `venv\Scripts\python scripts\agreement_v13.py package --brief-pdf <PDF>` (committed code only; `--supersede` replaces a recorded package, only before any labelling); then `freeze`, `import --export <file>`, `compute`.
 
+## Sentiment: from the CV to the chain test
+
+The rules are in `docs/WAVE2_DECISIONS_2026-10-05.md`: «Sentiment selection only on complete OOF», «Remaining code and the sentiment CV: when it is merged» and «Remaining code: chain test, final training and scoring, series build, `coordinated` flag». The commands, in order:
+- The five CV runs, from one checkout pinned to one commit, with no commit in that checkout between the runs: `venv\Scripts\python scripts\sentiment_run.py cv --model <m> [--device auto]` for `tfidf_lr`, `e5_lr`, `bilstm`, `mbert_ft` and `xlmr_ft`; then `sentiment_run.py select`.
+- Final training of the selected model only: `venv\Scripts\python scripts\sentiment_final.py final --model <selected>` -> `models/sentiment_v1/final/<model>/`.
+- Scoring v5, resumable by parts (tens of hours for a transformer): `sentiment_final.py score --model <selected>` -> `data/filtered/all_documents_v5_sentiment_v1.parquet` and `..._summary.json`.
+- The `coordinated` flag (minutes; no sentiment input): `venv\Scripts\python scripts\coordination_flag.py` -> `data/filtered/coordinated_v5.parquet`.
+- The α relevance file: `venv\Scripts\python scripts\sentiment_series.py alpha` -> `data/filtered/all_documents_v5_scored_v1_alpha.parquet`.
+- The series:
+  - `sentiment_series.py build` -> `logs/series_v1/`;
+  - the α variant: `sentiment_series.py build --relevance data/filtered/all_documents_v5_scored_v1_alpha.parquet --out-dir logs/series_v1_alpha`.
+- The chain test: `venv\Scripts\python scripts\sentiment_chain.py --series-dir logs/series_v1 --out logs/chain_v1/chain_test.json`; for the α variant, `logs/series_v1_alpha`.
+- The chain grid on relevance v1 (2026-10-29): `venv\Scripts\python tests\_chain_v1_mc.py --set recorded` and `--set added` (from a clean worktree with the data hard-linked).
+
 ## Data not in git: where it is and how to rebuild it
 
 | registry name | where | rebuild |

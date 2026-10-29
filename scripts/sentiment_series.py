@@ -301,3 +301,130 @@ def sanity(docs: pd.DataFrame, built: dict[str, pd.DataFrame]) -> dict:
             **{f"{s}_missing_after_carry": int(f[s].isna().sum()) for s in SERIES_NAMES.values()},
             "S_gov_carried": int(f["S_gov_carried"].sum())}
     return out
+
+
+# 3. Команды: файл α и сборка рядов
+SENTIMENT_KEY: bytes = b"sentiment_final"
+ALPHA_FIXED: dict[str, float] = {"government": -0.0691, "blogger": -0.2978, "mass": 0.3297}   # 6649ac8
+FILTERED: Path = cfg.DATA_DIR / "filtered"
+V5_PATH: Path = FILTERED / "all_documents_v5.parquet"
+V1_SCORES: Path = FILTERED / "all_documents_v5_scored_v1.parquet"
+ALPHA_SCORES: Path = FILTERED / "all_documents_v5_scored_v1_alpha.parquet"
+SENTIMENT_SCORES: Path = FILTERED / "all_documents_v5_sentiment_v1.parquet"
+COORDINATED: Path = FILTERED / "coordinated_v5.parquet"
+SERIES_DIR: Path = cfg.LOGS_DIR / "series_v1"
+V5_COLS: tuple[str, ...] = ("doc_id", "actor_type", "local_day", "language", "channel_or_portal", "source")
+
+
+def file_sha256(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def sentiment_meta(path: Path) -> dict:
+    """Метаданные оценок тональности: только финальная модель (ключ sentiment_final, стадия final)."""
+    md = pq.read_schema(path).metadata or {}
+    if SENTIMENT_KEY not in md:
+        raise ValueError(f"{Path(path).name}: нет метаданных {SENTIMENT_KEY.decode()} — оценки не финальной модели")
+    meta = json.loads(md[SENTIMENT_KEY])
+    if meta.get("stage") != "final":
+        raise ValueError(f"{Path(path).name}: оценки стадии {meta.get('stage')!r}, нужна 'final'")
+    return meta
+
+
+def assemble_docs(v5: pd.DataFrame, rel: pd.DataFrame, scores: pd.DataFrame, flags: pd.DataFrame) -> pd.DataFrame:
+    """v5 + p_on_topic + S + coordinated по doc_id: документы оценок = v5; флаг - ровно у комментариев, посты - False."""
+    ids = v5["doc_id"]
+    if not ids.is_unique:
+        raise ValueError("дубли doc_id в v5")
+    for name, f in (("релевантность", rel), ("тональность", scores), ("флаг coordinated", flags)):
+        if not f["doc_id"].is_unique:
+            raise ValueError(f"{name}: дубли doc_id")
+    for name, f in (("релевантность", rel), ("тональность", scores)):
+        if len(f) != len(ids) or set(f["doc_id"]) != set(ids):
+            raise ValueError(f"{name}: документы ≠ v5")
+    comments = (v5["source"] == "telegram_comment").to_numpy()
+    fl = flags.set_index("doc_id")["coordinated"].astype(bool)
+    if set(fl.index) != set(ids[comments]):
+        raise ValueError("флаг coordinated: ровно у комментариев v5")
+    return v5.assign(p_on_topic=ids.map(rel.set_index("doc_id")["p_on_topic"]).astype(float),
+                     S=ids.map(scores.set_index("doc_id")["S"]).astype(float),
+                     coordinated=ids.map(fl).fillna(False).astype(bool))
+
+
+def alpha_command(*, src: Path = V1_SCORES, out: Path = ALPHA_SCORES) -> dict:
+    """Файл оценок варианта α (6649ac8) из файла v1 - под ключом relevance_v1_alpha."""
+    return write_alpha_scores(src, out, ALPHA_FIXED)
+
+
+def build_command(*, relevance: Path = V1_SCORES, scores: Path = SENTIMENT_SCORES, coordinated: Path = COORDINATED,
+                  out_dir: Path = SERIES_DIR, v5_path: Path = V5_PATH) -> dict:
+    """Все ряды (основные и варианты робастности) из файлов оценок; файл на вариант (period) и сводка."""
+    import relevance_v0 as rv
+    identity = rv.run_identity()
+    meta = relevance_meta(relevance)
+    relevance_provenance(meta)
+    smeta = sentiment_meta(scores)
+    v5 = pd.read_parquet(v5_path, columns=list(V5_COLS))
+    flags = pd.read_parquet(coordinated, columns=["doc_id", "coordinated"])
+    docs = assemble_docs(v5, pd.read_parquet(relevance, columns=["doc_id", "p_on_topic"]),
+                         pd.read_parquet(scores, columns=["doc_id", "S"]), flags)
+    threshold = meta["threshold_p_on_topic_by_layer"] if is_alpha(meta) else float(meta["threshold_p_on_topic"])
+    built = build_all(docs, meta, threshold=threshold)
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    files = {}
+    for name, frame in built.items():
+        fname = f"{name.replace(':', '_')}.parquet"
+        f = frame.reset_index(names="period").assign(period=lambda x: x["period"].astype(str))
+        tmp = out_dir / f"{fname}.tmp"
+        f.to_parquet(tmp)
+        os.replace(tmp, out_dir / fname)
+        files[name] = {"file": fname, "sha256": file_sha256(out_dir / fname)}
+    inputs = {"v5": {"file": Path(v5_path).name, "sha256": file_sha256(v5_path)},
+              "relevance": {"file": Path(relevance).name, "sha256": file_sha256(relevance),
+                            "metadata_key": meta["metadata_key"], "threshold": threshold},
+              "sentiment": {"file": Path(scores).name, "sha256": file_sha256(scores), "model": smeta.get("model"),
+                            "oof_commit": smeta.get("oof_commit")},
+              "coordinated": {"file": Path(coordinated).name, "sha256": file_sha256(coordinated),
+                              "flagged": int(docs["coordinated"].sum())}}
+    summary = {"run_identity": identity, "inputs": inputs, "variants": files, "sanity": sanity(docs, built)}
+    rv.write_summary(summary, out_dir / "series_summary.json")
+    return summary
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    p = argparse.ArgumentParser(description="Дневные ряды тональности: файл α и сборка рядов")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    a = sub.add_parser("alpha", help="файл оценок варианта α (6649ac8) из файла v1")
+    a.add_argument("--src", type=Path, default=V1_SCORES)
+    a.add_argument("--out", type=Path, default=ALPHA_SCORES)
+    b = sub.add_parser("build", help="все ряды из файлов оценок")
+    b.add_argument("--relevance", type=Path, default=V1_SCORES)
+    b.add_argument("--scores", type=Path, default=SENTIMENT_SCORES)
+    b.add_argument("--coordinated", type=Path, default=COORDINATED)
+    b.add_argument("--out-dir", type=Path, default=SERIES_DIR)
+    b.add_argument("--v5", type=Path, default=V5_PATH)
+    args = p.parse_args(argv)
+    if args.cmd == "alpha":
+        meta = alpha_command(src=args.src, out=args.out)
+        print(f"файл α: {args.out}; пороги по слоям {meta['threshold_p_on_topic_by_layer']}", flush=True)
+    else:
+        s = build_command(relevance=args.relevance, scores=args.scores, coordinated=args.coordinated, out_dir=args.out_dir,
+                          v5_path=args.v5)
+        print(f"ряды: {args.out_dir}; вариантов {len(s['variants'])}; документов {s['sanity']['rows_in']}", flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+    for _stream in (sys.stdout, sys.stderr):
+        try:
+            _stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):
+            pass
+    sys.exit(main())

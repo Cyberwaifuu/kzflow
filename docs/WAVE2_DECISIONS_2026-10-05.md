@@ -3218,3 +3218,103 @@ No sentiment CV, dry run or scoring has run (`logs/sentiment_v1/` does not exist
 - R1 and R2 use it («<= 0.075»). Its origin is the blogger-test selection rule (§11, «Selection rule, stated before the run and applied mechanically to the results», `d3b1a86`, 2026-10-14), verbatim:
   > 1. **Size criterion.** Keep the tests whose size is <= 0.075 in every null cell of the deconvolution series. The plain-series cells are reported but excluded from the rule, because their size failure comes from the mood, not from the test.
 - **For the added cells, 0.075 was set in `3053893`** (point 3), by carrying R7 over, together with the definition «holds size» (all 16 cells). R1-R2 do not cover the added cells.
+
+## Remaining code: chain test, final training and scoring, series build, `coordinated` flag (2026-10-29, before the first sentiment run)
+
+Written in the main tree on Windows, tests first. Merged before the first CV run, by option (1) of the previous record.
+
+**1. The chain test in production** (`scripts/sentiment_chain.py`).
+- `chain_tests` and its helpers are copied from the simulation in the same operations and order:
+  - `lagged`, HC3 `cov_ols`, `maxt_cv`, `_gmax`, `holm2`, `pw_block_length`, `cbb_index`.
+  - An import from `tests/` would be a dependency of production code on test code.
+- **Test** `tests/test_sentiment_chain.py`:
+  - K1: the reference functions in `tests/test_sentiment_estimate.py` equal their `95f6f91` versions, read from git.
+  - K2: on chain-DGP data with fixed seeds, every output of `chain_tests` equals the simulation's **bitwise**. Four cells (N2 L1 and P L5 with the CBB, M U, N1f G) x the deconvolution and plain series.
+  - K3: each helper equals the simulation's bitwise.
+- **Real-data run.**
+  - The decisions use `deconvolution.parquet`, with the CBB; `main.parquet` is reported, without it. The command is `sentiment_chain.py --series-dir ... --out ...`.
+  - **Seeds, fixed now, before any series exists:**
+    - Z (N_Z = 5,000 draws for the gmax p-values): `default_rng(20261029)`;
+    - CBB (B = 199): `default_rng([20261029, 4])`.
+- Failing first: the test file ran before the module existed (FileNotFoundError). Then 24 checks pass, 6 of them mutants caught: IUT replaced by «either path»; HC3 without the leverage correction; Holm without adjustment; block length from one series; another Z seed; decisions on `main`.
+
+**2. Final training and v5 scoring** (`scripts/sentiment_final.py`; refactor of `scripts/sentiment_cv.py`).
+- **One code path for the fold and the final model.**
+  - `sentiment_cv.fit_lr` is the training part of an LR fold: inner CV, temperature, model on the whole part. `run_lr` calls it per fold.
+  - `neural_split` and `neural_temperature` are the validation split and the temperature of a neural fold. `run_neural` and `fit_neural` both call them.
+  - `make_bilstm_trainer` and `make_ft_trainer` train. `make_bilstm_tp` and `make_ft_tp` are now wrappers over them.
+  - `probabilities` gives class-weight removal and temperature.
+  - `lr_trained`, `bilstm_trained` and `ft_trained` build the predictor, both after training and after loading a saved model.
+- **The refactor does not change the CV:**
+  - test F0 runs `run_lr` (TF-IDF), `run_neural` (BiLSTM) and `run_neural` (BERT) with tiny models;
+  - OOF p, p_dec and the temperatures equal those of `sentiment_cv.py` at `19f4133` (before the refactor, read from git) **bitwise**.
+- **Reproduction of a fold** (test F1). For TF-IDF LR, BiLSTM and BERT, each with tiny models:
+  - final training on fold 0's training part, then saving, loading and scoring fold 0's units;
+  - result: equal to that fold's CV predictions **bitwise** (p and p_dec), and the temperature is equal.
+  - On the same machine; no tolerance was needed.
+- `final --model <m>`:
+  - only the model `selected` in `selection.json`;
+  - the documents and the label manifest must equal the OOF's;
+  - provenance as recorded: every `scripts/` module the CV imports (found by a subprocess, 16 files) unchanged since the OOF commit (`git diff`), clean code, the OOF's machine and device;
+  - writes `models/sentiment_v1/final/<m>/final.json` with the model files and their SHA-256.
+- `score --model <m>`:
+  - all 283,093 v5 documents, in parts of 5,000 units, resumable. A part is reused only with the same `final.json`, part, machine and device.
+  - S = P(+1) - P(-1) after class-weight removal and temperature. Parallel posts use the Russian half.
+  - Output: `data/filtered/all_documents_v5_sentiment_v1.parquet` (doc_id, actor_type, p_neg, p_neu, p_pos, S; key `sentiment_final`) and a summary with sanity counts.
+- Failing first (FileNotFoundError), then 36 checks pass, 6 of them mutants caught: scoring the Kazakh half; no temperature; the CV-code check removed; a part of another final model reused; S = p_pos; the selection not checked.
+- The existing CV tests still pass. Two mutant anchors of `tests/test_sentiment_cv.py` were moved to the new functions (the same mutations).
+
+**3. The series build command** (`scripts/sentiment_series.py alpha | build`).
+- `alpha` writes the α file (`6649ac8` values) under `relevance_v1_alpha`.
+- `build`:
+  - joins v5, p_on_topic (v1 or α), S (the `sentiment_final` file) and the flag by `doc_id`;
+  - refuses: scores that are not final, relevance of v0, document sets ≠ v5, a flag not exactly on the comments;
+  - writes every variant of `build_all` (one file each, with a `period` column) and `series_summary.json` (input SHA-256, the threshold, sanity counts).
+- Test `tests/test_series_build.py`:
+  - failing first (the command did not exist), then 19 checks pass, 4 of them mutants caught;
+  - it includes the chain test reading the built directory (267 rows).
+
+**4. The `coordinated` flag** (`scripts/coordination_flag.py`), as fixed in `6ad2923`.
+- Output: `data/filtered/coordinated_v5.parquet` (doc_id and the flag of every v5 comment) and a summary of aggregates only, with no account identifier.
+- Test `tests/test_coordination_flag.py`:
+  - failing first, then 29 checks pass, 6 of them mutants caught;
+  - it covers normalisation (Kazakh letters kept), the 30-character floor, Jaccard >= 0.8 (exactly 0.8 links), clusters as connected components (A~B~C with A≁C), the closed 24 h window with 3 accounts, the MinHash parameters and the bucket rule.
+- **Implementation detail found by a mutant:** a separate digit-removal step was redundant, because digits are outside the kept Unicode categories (L, M). It was removed; the behaviour is unchanged.
+
+**5. The calibration-slope summary** (record E, `c2c1bfe`) was copied from the sentiment worktree into the main tree's `logs/relevance_v1/w_check_slope.json`.
+- SHA-256 `e3d31036145c18dcd822738290492a16c3382f1d35a09b5902da22b5121858ac` before and after.
+- `logs/` is not in git.
+
+**6. Tests.**
+- Full suite `SP_FULL_RUN=1`, 2026-10-29 05:54-07:01, while the chain grid ran in its own worktree:
+  - pytest PASS 3,284, FAIL 2, NOT RUN 0;
+  - script mode the same (67 files).
+- The two failures are the known pair `test_paper_refs.py` D7 and V1.
+- Per changed file, in script mode:
+  - `test_sentiment_chain` 24;
+  - `test_sentiment_final` 36;
+  - `test_series_build` 19;
+  - `test_coordination_flag` 29;
+  - `test_sentiment_cv` 43;
+  - `test_sentiment_run` 39;
+  - `test_sentiment_series` 83;
+  - `test_chain_v1_mc` 38.
+  - All pass, with FAIL 0.
+
+**7. Updated timeline to the chain-test result.**
+- The missing code of the previous record is written and tested. It no longer moves the finish.
+- **Before the first CV run:**
+  - the Mac benchmark (~ 0.5 h) and the machine choice;
+  - the dry run;
+  - the CV checkout pinned to one commit that contains this code.
+- **Critical path after the CV starts:**
+  - CV of the five candidates: ~ 19-25 h on Windows;
+  - then `select`, `final` and `score`:
+    - a linear model or BiLSTM: under 1 h in all;
+    - `mbert_ft`: ~ 2.6-3.4 h of training and 36-46 h of scoring; `xlmr_ft`: ~ 2.0-2.6 h and 30-39 h;
+  - then the flag (minutes, can run before), the series (minutes) and the chain test (seconds).
+- **Expected finish** (CV from 2026-10-30, no reruns):
+  - a linear model or BiLSTM: ~ 2026-11-01 (was ~ 11-02);
+  - a transformer: ~ 2026-11-02 to 11-03 (was ~ 11-03 to 11-04).
+  - This is the estimate of the record of 2026-10-29 «Sentiment selection only on complete OOF», now that the code exists.
+- **Commands** are listed in `docs/REBUILD.md`, «Sentiment: from the CV to the chain test».

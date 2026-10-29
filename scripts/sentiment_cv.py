@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -124,6 +125,37 @@ class CVOut:
     folds: dict = field(default_factory=dict)  # фолд -> seconds, infer_s (вывод внешнего фолда), test_units, reused
 
 
+@dataclass
+class Trained:
+    """
+    Обученная модель (§3): prepare(единицы) -> вход, predict_prepared(вход) -> вероятности модели с весами классов
+    (подготовка входа - вне замера времени вывода); weights - веса классов обучающей части.
+    """
+    prepare: Callable
+    predict_prepared: Callable
+    weights: np.ndarray
+    model: object = None
+
+    def predict(self, units: pd.DataFrame) -> np.ndarray:
+        return self.predict_prepared(self.prepare(units))
+
+
+@dataclass
+class Fitted:
+    """Модель обучающей части и её температура (§4) - общая для внешнего фолда CV и финального обучения."""
+    trained: Trained
+    temperature: float
+
+
+def probabilities(fitted: Fitted, units: pd.DataFrame) -> tuple[np.ndarray, np.ndarray, float]:
+    """Единицы -> (p со снятыми весами классов и температурой, q модели, секунды вывода). / Ықтималдықтар."""
+    x = fitted.trained.prepare(units)
+    ti = time.time()
+    q = fitted.trained.predict_prepared(x)
+    infer_s = time.time() - ti
+    return apply_temperature(uncorrect(q, fitted.trained.weights), fitted.temperature), q, infer_s
+
+
 def _fold_rows(docs: pd.DataFrame, folds: np.ndarray, f) -> tuple[np.ndarray, list[str]]:
     rows = np.flatnonzero(folds == f)
     return rows, docs.loc[rows, "doc_id_v3"].astype(str).tolist()
@@ -179,39 +211,49 @@ def proba(model, X) -> np.ndarray:
     return out
 
 
+def fit_lr(u_tr: pd.DataFrame, d_tr: pd.DataFrame, inputs, make_model, *, inner_splits: int = INNER_SPLITS,
+           seed: int = FOLD_SEED) -> Fitted:
+    """
+    Обучающая часть LR (единицы u_tr, документы d_tr): внутренняя group-aware CV -> вероятности со снятыми весами
+    классов -> температура по документам (ru-половина); модель на всей части. Одна функция для фолда CV и
+    """
+    u_tr, d_tr = u_tr.reset_index(drop=True), d_tr.reset_index(drop=True)
+    y_tr = label_index(u_tr["y"])
+    iu = u_tr["doc_id_v3"].map(dict(zip(d_tr["doc_id_v3"], sentiment_folds(d_tr, inner_splits, seed)))).to_numpy()
+    p_inner = np.full((len(u_tr), 3), np.nan)
+    for j in range(inner_splits):
+        a, b = iu != j, iu == j
+        m = fit(make_model(), inputs(u_tr[a]), y_tr[a])
+        p_inner[b] = uncorrect(proba(m, inputs(u_tr[b])), class_weights(y_tr[a]))
+    t = fit_temperature(doc_level(u_tr, p_inner, d_tr["doc_id_v3"]), label_index(d_tr["y"]))
+    final = fit(make_model(), inputs(u_tr), y_tr)
+    return Fitted(lr_trained(final, inputs, class_weights(y_tr)), t)
+
+
+def lr_trained(model, inputs, w: np.ndarray) -> Trained:
+    """Обученная LR (или загруженная для скоринга) -> Trained: вероятности proba на inputs(единицы)."""
+    return Trained(lambda u: u, lambda u: proba(model, inputs(u)), w, model)
+
+
 def run_lr(units: pd.DataFrame, docs: pd.DataFrame, folds, inputs, make_model, *, inner_splits: int = INNER_SPLITS,
            seed: int = FOLD_SEED, parts=None) -> CVOut:
-    """Внешняя CV модели LR. В каждом фолде: внутренняя group-aware CV обучающей части -> вероятности со снятыми"""
+    """Внешняя CV модели LR: в каждом фолде fit_lr на обучающей части -> внешний фолд. inputs(units) -> X; единицы"""
     t0 = time.time()
     docs = docs.reset_index(drop=True)
     folds = np.asarray(folds)
     u = units.reset_index(drop=True)
     uf = u["doc_id_v3"].map(dict(zip(docs["doc_id_v3"], folds))).to_numpy()
-    yi = label_index(u["y"])
     p_out, q_out, temps, info = np.full((len(docs), 3), np.nan), np.full((len(docs), 3), np.nan), {}, {}
     for f in sorted(set(folds.tolist())):
         rows, ids = _fold_rows(docs, folds, f)
         if _reuse(parts, f, ids, rows, p_out, q_out, temps, info):
             continue
         tf = time.time()
-        tr = uf != f
-        u_tr, y_tr = u[tr].reset_index(drop=True), yi[tr]
-        d_tr = docs[folds != f].reset_index(drop=True)
-        iu = u_tr["doc_id_v3"].map(dict(zip(d_tr["doc_id_v3"], sentiment_folds(d_tr, inner_splits, seed)))).to_numpy()
-        p_inner = np.full((len(u_tr), 3), np.nan)
-        for j in range(inner_splits):
-            a, b = iu != j, iu == j
-            m = fit(make_model(), inputs(u_tr[a]), y_tr[a])
-            p_inner[b] = uncorrect(proba(m, inputs(u_tr[b])), class_weights(y_tr[a]))
-        t = fit_temperature(doc_level(u_tr, p_inner, d_tr["doc_id_v3"]), label_index(d_tr["y"]))
-        final = fit(make_model(), inputs(u_tr), yi[tr])
-        te = uf == f
-        u_te = u[te].reset_index(drop=True)
-        ti = time.time()
-        q_te = proba(final, inputs(u_te))
-        infer_s = time.time() - ti
-        p_te = apply_temperature(uncorrect(q_te, class_weights(yi[tr])), t)
+        fitted = fit_lr(u[uf != f], docs[folds != f], inputs, make_model, inner_splits=inner_splits, seed=seed)
+        u_te = u[uf == f].reset_index(drop=True)
+        p_te, q_te, infer_s = probabilities(fitted, u_te)
         p_out[rows], q_out[rows] = doc_level(u_te, p_te, ids), doc_level(u_te, q_te, ids)
+        t = fitted.temperature
         temps[int(f)] = t
         info[int(f)] = {"seconds": round(time.time() - tf, 3), "infer_s": round(infer_s, 4), "test_units": int(len(u_te)),
                         "reused": False}
@@ -232,6 +274,42 @@ def validation_docs(d_tr: pd.DataFrame, seed: int = FOLD_SEED) -> set[str]:
     return set(d_tr["doc_id_v3"].iloc[val].astype(str))
 
 
+def neural_split(u_tr: pd.DataFrame, d_tr: pd.DataFrame, seed: int = FOLD_SEED) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Обучающая часть нейросети -> (единицы обучения, валидационные единицы, валидационные документы) (§2)."""
+    d_tr = d_tr.reset_index(drop=True)
+    val_ids = validation_docs(d_tr, seed)
+    u_fit = u_tr[~u_tr["doc_id_v3"].isin(val_ids)]
+    u_val = u_tr[u_tr["doc_id_v3"].isin(val_ids)].reset_index(drop=True)
+    return u_fit.reset_index(drop=True), u_val, d_tr[d_tr["doc_id_v3"].isin(val_ids)]
+
+
+def neural_temperature(q_val: np.ndarray, w: np.ndarray, u_val: pd.DataFrame, d_val: pd.DataFrame) -> float:
+    """Температура по валидационным документам (ru-половина) после снятия весов классов (§4)."""
+    return fit_temperature(doc_level(u_val, uncorrect(q_val, w), d_val["doc_id_v3"]), label_index(d_val["y"]))
+
+
+def fit_neural(u_tr: pd.DataFrame, d_tr: pd.DataFrame, train, *, seed: int = FOLD_SEED) -> Fitted:
+    """
+    Финальное обучение нейросети на части (u_tr, d_tr): те же разбиение, обучение train (make_*_trainer) и
+    температура, что во внешнем фолде run_neural. / Нейрондық желіні оқыту.
+    """
+    u_fit, u_val, d_val = neural_split(u_tr, d_tr, seed)
+    tr = train(u_fit, u_val)
+    return Fitted(tr, neural_temperature(tr.predict(u_val), tr.weights, u_val, d_val))
+
+
+def as_train_predict(train):
+    """train(u_fit, u_val) -> Trained как train_predict для run_neural: q_val, q_te, веса, секунды вывода фолда."""
+    def tp(u_fit, u_val, u_te):
+        tr = train(u_fit, u_val)
+        x_te = tr.prepare(u_te)
+        q_val = tr.predict(u_val)
+        ti = time.time()
+        q_te = tr.predict_prepared(x_te)
+        return q_val, q_te, tr.weights, time.time() - ti
+    return tp
+
+
 def run_neural(units: pd.DataFrame, docs: pd.DataFrame, folds, train_predict, *, seed: int = FOLD_SEED,
                parts=None) -> CVOut:
     """Внешняя CV нейросети. В каждом фолде: валидационная часть обучающих документов; train_predict(u_fit,"""
@@ -246,16 +324,11 @@ def run_neural(units: pd.DataFrame, docs: pd.DataFrame, folds, train_predict, *,
         if _reuse(parts, f, ids, rows, p_out, q_out, temps, info):
             continue
         tf = time.time()
-        d_tr = docs[folds != f].reset_index(drop=True)
-        val_ids = validation_docs(d_tr, seed)
-        u_tr = u[uf != f]
-        u_fit = u_tr[~u_tr["doc_id_v3"].isin(val_ids)]
-        u_val = u_tr[u_tr["doc_id_v3"].isin(val_ids)].reset_index(drop=True)
+        u_fit, u_val, d_val = neural_split(u[uf != f], docs[folds != f], seed)
         u_te = u[uf == f].reset_index(drop=True)
-        out = train_predict(u_fit.reset_index(drop=True), u_val, u_te)
+        out = train_predict(u_fit, u_val, u_te)
         q_val, q_te, w = out[:3]
-        d_val = d_tr[d_tr["doc_id_v3"].isin(val_ids)]
-        t = fit_temperature(doc_level(u_val, uncorrect(q_val, w), d_val["doc_id_v3"]), label_index(d_val["y"]))
+        t = neural_temperature(q_val, w, u_val, d_val)
         p_te = apply_temperature(uncorrect(q_te, w), t)
         p_out[rows], q_out[rows] = doc_level(u_te, p_te, ids), doc_level(u_te, q_te, ids)
         temps[int(f)] = t
@@ -321,20 +394,29 @@ def fit_bilstm(embeddings, seqs, yi, val_seqs, val_yi, w, *, max_epochs: int = r
     return final, history
 
 
-def make_bilstm_tp(embeddings, seqs_of: dict, *, max_epochs: int = rb.MAX_EPOCHS, patience: int = rb.PATIENCE,
-                   seed: int = FOLD_SEED, hidden: int = rb.HIDDEN):
-    """train_predict для run_neural: BiLSTM на последовательностях токенов единиц (seqs_of[unit_id])."""
-    def tp(u_fit, u_val, u_te):
+def make_bilstm_trainer(embeddings, seqs_of: dict, *, max_epochs: int = rb.MAX_EPOCHS, patience: int = rb.PATIENCE,
+                        seed: int = FOLD_SEED, hidden: int = rb.HIDDEN):
+    """Обучение BiLSTM на последовательностях токенов единиц (seqs_of[unit_id]) -> Trained (фолд CV и финал)."""
+    def train(u_fit, u_val):
         y_fit, y_val = label_index(u_fit["y"]), label_index(u_val["y"])
         w = class_weights(y_fit)
         model, _ = fit_bilstm(embeddings, [seqs_of[i] for i in u_fit["unit_id"]], y_fit,
                               [seqs_of[i] for i in u_val["unit_id"]], y_val, w,
                               max_epochs=max_epochs, patience=patience, seed=seed, hidden=hidden)
-        q_val = _softmax(bilstm_logits(model, [seqs_of[i] for i in u_val["unit_id"]]))
-        ti = time.time()
-        q_te = _softmax(bilstm_logits(model, [seqs_of[i] for i in u_te["unit_id"]]))
-        return q_val, q_te, w, time.time() - ti
-    return tp
+        return bilstm_trained(model, seqs_of, w)
+    return train
+
+
+def bilstm_trained(model: BiLSTMSentiment, seqs_of: dict, w: np.ndarray) -> Trained:
+    """Обученная BiLSTM (или загруженная для скоринга) -> Trained: softmax логитов по seqs_of[unit_id]."""
+    return Trained(lambda u: u, lambda u: _softmax(bilstm_logits(model, [seqs_of[i] for i in u["unit_id"]])), w, model)
+
+
+def make_bilstm_tp(embeddings, seqs_of: dict, *, max_epochs: int = rb.MAX_EPOCHS, patience: int = rb.PATIENCE,
+                   seed: int = FOLD_SEED, hidden: int = rb.HIDDEN):
+    """train_predict для run_neural: BiLSTM на последовательностях токенов единиц (seqs_of[unit_id])."""
+    return as_train_predict(make_bilstm_trainer(embeddings, seqs_of, max_epochs=max_epochs, patience=patience,
+                                                seed=seed, hidden=hidden))
 
 
 # Дообучение трансформеров (§3): mbert_ft, xlmr_ft
@@ -351,19 +433,19 @@ def linear_schedule(opt, warmup: int, total: int):
     return transformers.get_linear_schedule_with_warmup(opt, warmup, total)
 
 
-def make_ft_tp(name: str, *, epochs: int = FT_EPOCHS, max_len: int = FT_MAX_LEN, device: str = "cpu",
-               seed: int = FOLD_SEED, load_model=None, load_tokenizer=None):
+def make_ft_trainer(name: str, *, epochs: int = FT_EPOCHS, max_len: int = FT_MAX_LEN, device: str = "cpu",
+                    seed: int = FOLD_SEED, load_model=None, load_tokenizer=None):
     import sentiment_finetune as sf
 
     load_model = load_model or sf.load_classifier
     load_tokenizer = load_tokenizer or sf.load_tokenizer
 
-    def tp(u_fit, u_val, u_te):
+    def train(u_fit, u_val):
         tok = load_tokenizer(name)
 
         def enc(df):
             return [tok(t, truncation=True, max_length=max_len)["input_ids"] for t in df["text"]]
-        ids_fit, ids_val, ids_te = enc(u_fit), enc(u_val), enc(u_te)
+        ids_fit = enc(u_fit)
         y_fit = label_index(u_fit["y"])
         w = class_weights(y_fit)
         torch.manual_seed(seed)
@@ -375,8 +457,21 @@ def make_ft_tp(name: str, *, epochs: int = FT_EPOCHS, max_len: int = FT_MAX_LEN,
         sched = linear_schedule(opt, int(FT_WARMUP * steps), steps)
         for e in range(epochs):
             sf.train_epoch(model, ids_fit, y_fit, tok.pad_token_id, opt, weights=w, scheduler=sched, seed=seed + e, device=device)
-        q_val = _softmax(sf.predict_logits(model, ids_val, tok.pad_token_id, device=device))
-        ti = time.time()
-        q_te = _softmax(sf.predict_logits(model, ids_te, tok.pad_token_id, device=device))
-        return q_val, q_te, w, time.time() - ti
-    return tp
+        return ft_trained(model, tok, w, max_len=max_len, device=device)
+    return train
+
+
+def ft_trained(model, tok, w: np.ndarray, *, max_len: int = FT_MAX_LEN, device: str = "cpu") -> Trained:
+    """Дообученный трансформер (или загруженный для скоринга) -> Trained: токенизация, softmax логитов на device."""
+    import sentiment_finetune as sf
+
+    def enc(df):
+        return [tok(t, truncation=True, max_length=max_len)["input_ids"] for t in df["text"]]
+    return Trained(enc, lambda ids: _softmax(sf.predict_logits(model, ids, tok.pad_token_id, device=device)), w, model)
+
+
+def make_ft_tp(name: str, *, epochs: int = FT_EPOCHS, max_len: int = FT_MAX_LEN, device: str = "cpu",
+               seed: int = FOLD_SEED, load_model=None, load_tokenizer=None):
+    """train_predict для run_neural: make_ft_trainer + вывод валидационной части и внешнего фолда."""
+    return as_train_predict(make_ft_trainer(name, epochs=epochs, max_len=max_len, device=device, seed=seed,
+                                            load_model=load_model, load_tokenizer=load_tokenizer))
