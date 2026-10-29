@@ -2973,3 +2973,100 @@ Done before any sentiment result exists.
   - a linear model or BiLSTM selected: ~ 2026-11-02 (was ~ 11-01);
   - a transformer selected: ~ 2026-11-03 to 11-04 (was ~ 11-02 to 11-03).
 - The shift of about one day comes from the sentiment final-training and scoring code, which the scoring step needs right after the CV.
+
+## Chain grid rerun on relevance v1 and added calibration cells: consequences fixed before the run (2026-10-29)
+
+Recorded before the rerun's code is written and before any smoke or full run. Nothing in this section is chosen after a result.
+
+**1. The records that govern the rerun**, verbatim.
+- `SENTIMENT_MODEL_DESIGN_2026-10-11.md` §11, «Deconvolution (b) and the final relevance classifier (record; author's note of 2026-10-13)»:
+  > The noise of (b) grows as 1/(a - b), and a and b depend only on p, i.e. on the separation of the relevance classifier. Its bias under miscalibration depends on that classifier's calibration (k above). Every conclusion about (b) in this section was computed with the v0 weights: the gap a - b, the size, the power, the bias and the v0 cells. Each must be recomputed with the final relevance classifier before (b) is chosen or rejected. The expectations set before the run stay as written; the missed a - b expectation stays a dated addendum.
+- The same file, «Chain simulation: design» (`8677fe7`), *6. Decision rule*:
+  > - **R1, chain size.**
+  >   - Criterion: the chain's rejection rate <= 0.075 in every chain-null cell (N0, N1, N2, N1f, N2f x 4 shapes x both calibrations: 40 cells).
+  >   - Also the component sizes <= 0.075 where the other path is nonzero: P2 in N2 and N2f, P1 in N1 and N1f. There the chain's size approaches the component's as the other path's power grows; Berger's bound is reached only in that limit.
+  >   - Pass -> the chain test stands as specified.
+  >   - Fail -> the test is not changed (no re-selection after seeing the results). The maximum size, its cell and its component are reported as a limitation wherever the chain result is stated.
+  > - **R2, direct test.** Size <= 0.075 in the M cells (both calibrations) -> it enters the Holm family as specified; otherwise it is a limitation, as in R1.
+  >
+  > [...]
+  >
+  > - **R6, re-application.** If the specification later selects another series construction, R1 and R2 are re-applied on that series before finalizing (as rule 5 of the blogger test).
+  > - **R7, thresholds.** 0.075 with an MCSE of about 0.007 at R = 1,000. A size of exactly 0.075 passes (<=, with a 10⁻¹² tolerance), as in E17.
+- The path-2 size as reported (`4d7f650`, reconciled in `c338e2e`): the maximum P2 rate over the 32 path-2-null cells (N0, N2, N2f, N2f6 x 4 shapes x 2 calibrations), 0.046 on v0 p.
+
+**2. Consequence for the rerun of the recorded cells.**
+- **A consequence is recorded** for the chain test: R1-R2 above. The rerun is the recorded grid with one input changed, so R1-R2 apply to it mechanically and unchanged. A failure leaves the test unchanged; the maximum size, its cell and its component are reported as a limitation wherever the chain result is stated.
+- **Not recorded:** what a failure on v1 p means for «before (b) is chosen or rejected» in the note of 2026-10-13. Options:
+
+  | option | chosen before the rerun (hard) | literal compliance | validity of the reported path-2 result | finish |
+  |---|---|---|---|---|
+  | (i) (b) kept; a failure has the R1-R2 consequence only | yes (this record) | **yes:** R1, «the test is not changed (no re-selection after seeing the results)» | the maximum size is stated wherever the chain result is | no extra work |
+  | (ii) (b) kept; on a failure the chain result is stated as not size-controlled on v1 p | yes | no: it replaces R1's recorded consequence | higher | no extra work |
+  | (iii) (b) rejected on a failure; another construction chosen, R1-R2 re-applied (R6) | yes | no: a re-selection after seeing the results, which R1 excludes. No other construction has chain-grid cells, and the plain series already fails R1 on v0 p (P2 up to 0.28) | unknown until a new grid runs | a new grid and its code |
+
+- **Chosen: (i).** It is the only literal option, so validity and finish are not reached.
+- The rerun supplies the v1 recomputation of size, power, product bias and the v0-pattern cells that the note of 2026-10-13 requires. The gap a - b on v1 is in the previous record (its point 4).
+- A size failure on v1 does not by itself reject (b).
+
+**3. Added cells.** They are additions to the recorded grid and do not enter R1-R2, as the stress cells do not.
+- **Where:** the 16 path-2-null configuration x shape cells of the recorded grid, N0, N2, N2f and N2f6 x L1, L5, U, G. This is the set over which the path-2 size was reported (`4d7f650`).
+- **As in the recorded grid:** `dgp_chain`, the mood (ρ = 0.8), m = 1, N_Z = 5,000, `doc_series_mood`, `chain_tests` on the deconvolution series, seeds 9000-9999, R = 1,000 per cell.
+- **Without the CBB**, as in Part B. The test decisions do not depend on it: the CBB has its own random stream (`_chain_length_mc`, C3), and the product is descriptive (R4).
+- **p** is `p_on_topic` of relevance v1 (`all_documents_v5_scored_v1.parquet`, SHA-256 `447a71c0...`, record of 2026-10-23).
+- α_layer is the shift fixed in `6649ac8`: government −0.0691, blogger −0.2978, mass +0.3297.
+- β_layer are the bounds of the 95 % CI of the calibration slope (record E, `c2c1bfe`), with three decimals as recorded.
+- q applies to every document of the layer.
+
+  | scenario | estimator's p | truth q = P(on-topic) |
+  |---|---|---|
+  | (a) mean shift | raw p | σ(logit p + α_layer) |
+  | (b) slope, lower bound | raw p | σ(β_layer * logit p), β = 0.847 / 0.874 / 0.967 (government / blogger / mass) |
+  | (b) slope, upper bound | raw p | σ(β_layer * logit p), β = 1.578 / 1.266 / 1.320 |
+  | (c) α estimator, raw truth | p′ = σ(logit p + α_layer) | p |
+  | (d) α estimator, α truth | p′ | p′ |
+
+- 5 scenarios x 16 cells = 80 cells, 80,000 replications.
+- **Size of a scenario:** the P2 rejection rate in each of its 16 cells. The scenario **holds size** if P2 <= 0.075 in all 16 (R7, the same tolerance).
+- The chain rate in the same cells and P1 in N0 are reported next to it. All rates are reported, whatever they are.
+
+**4. Consequences for the added cells.** Options for a scenario that does not hold size:
+
+| option | for | literal compliance | validity of the reported path-2 result |
+|---|---|---|---|
+| (0) reported only, like the stress cells | (a), (b) | yes: changes neither the test nor its inputs | the result is stated without qualification, although its size is not controlled under a measured calibration |
+| (1) a limitation of the path-2 result only | (a), (b) | yes | the result is stated as a level-0.05 test, with a caveat |
+| (2) the path-2 result is stated as not size-controlled under that calibration | (a), (b) | yes | **highest:** it states exactly what the cells show |
+| (3) p′ (α) as the relevance input of the main deconvolution series; admissible only if (c) and (d) both hold size | (a) | **no:** the main input is raw p v1 and α is the robustness variant (`6649ac8`, option (i)) | would restore size under (a) if (c) and (d) hold |
+
+- Hard constraint, chosen before the run: met by every option, through this record.
+- **Chosen for (a): option (2).**
+  - Options (0)-(2) are equally literal: the added cells are outside R1-R2, and none of the three changes the test or its inputs.
+  - Option (3) is not literal.
+  - Among (0)-(2), (2) gives the most valid statement. The finish is the same for all (no extra compute).
+- **Chosen for (b): option (2)**, by the same comparison. The statement names the bound («if the calibration slope is at the lower (upper) bound of its 95 % CI»), because the bounds are not point estimates.
+- **The statement:** wherever the path-2 result is stated, it is stated as not size-controlled under that calibration, with the maximum P2 rate, its cell and the scenario.
+  - The chain result requires the path-2 rejection. Where the chain rate in such a cell also exceeds 0.075, the chain result carries the same statement.
+- (c) and (d) have no consequence of their own: they are the condition of option (3), which is not chosen. They are reported.
+- A scenario that holds size is reported, and nothing else follows.
+- **Asymmetry, recorded:** a failure in a recorded cell keeps R1's wording (a limitation), while a failure in an added cell is stated as «not size-controlled». This follows from the order of the criteria: literal compliance comes before validity.
+
+**5. Code and inputs** (written after this record, tests first).
+- A new script `tests/_chain_v1_mc.py`. `tests/_chain_mc.py` and `tests/test_sentiment_estimate.py` are not changed: the grid code is unchanged since `95f6f91`. The recorded cells run through `_chain_mc.replicate` itself.
+- **Only p changes.**
+  - Days, layers and `keyword_pass` come from the v0 file, as recorded.
+  - v1 p is attached by `doc_id`. Both files hold the same 283,093 documents in the same order (checked).
+  - The «v0 pattern» cells keep their recorded definition (q = 0.675*p for keyword-rejected documents), now with v1 p.
+- **Labels pinned to `95f6f91`** (gold `c25bb1e5...`, rejection sample `ae541557...`), as in `_chain_length_mc`.
+  - The v1.3 recheck changed the working label files, which would change μ and σ.
+  - The input summary must equal `chain.json`'s: documents, layers, μ, σ², labelled documents, keyword-pass share.
+- **Reproduction guard,** before the cells: two recorded cells on v0 p (N2, L1, both calibrations), 1,000 replications each, must equal `chain.json` (`86e44caf...`) exactly in every rate of both series. Otherwise the run stops.
+
+**6. Runtime and machine** (estimate, stated before the run).
+- Recorded cells: 76, measured at 3.2 h on 2026-10-19 (`95f6f91`).
+- Added cells: 80 x 1,000 x ~ 0.138 s (the Part B smoke rate, no CBB) ~ 3.1 h. The reproduction guard ~ 6 min.
+- The two sets run as two parallel processes: ~ 3.5-4.5 h of wall time (estimate). A smoke run measures the rate before the full run.
+- **Machine:** the Windows laptop (Intel Core i5-8250U, 4 cores / 8 threads), from a clean worktree at the run commit, with the data files hard-linked.
+  - No sentiment CV is running. Its machine is not chosen yet: the Mac benchmark has not run.
+  - The grid is planned to finish on 2026-10-29, before the first CV run (planned for 2026-10-30).
+  - Its results are recorded and committed before any sentiment result.
