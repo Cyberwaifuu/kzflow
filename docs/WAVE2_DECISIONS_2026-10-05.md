@@ -3070,3 +3070,9 @@ Recorded before the rerun's code is written and before any smoke or full run. No
   - No sentiment CV is running. Its machine is not chosen yet: the Mac benchmark has not run.
   - The grid is planned to finish on 2026-10-29, before the first CV run (planned for 2026-10-30).
   - Its results are recorded and committed before any sentiment result.
+
+**7. Smoke run before the full run** (5 replications per cell, both sets in parallel; the code is in the same commit as this point).
+- Recorded cells: 0.174 s per replication, projected 3.67 h at 1,000. Added cells: 0.168 s, projected 3.72 h.
+- With the guard (~ 7 min), the full run is expected to take ~ 3.9 h of wall time, on the machine of point 6.
+- The input summary equals `chain.json`'s: 283,093 documents, 233 labelled, keyword-pass share 0.3094. v1 p has the v0 document order and no empty value.
+- Tests `tests/test_chain_v1_mc.py`: failing first (the module did not exist), then 38 checks pass in both modes, 7 mutants caught.
