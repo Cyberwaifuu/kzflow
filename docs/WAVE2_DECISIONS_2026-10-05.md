@@ -3318,3 +3318,100 @@ Written in the main tree on Windows, tests first. Merged before the first CV run
   - a transformer: ~ 2026-11-02 to 11-03 (was ~ 11-03 to 11-04).
   - This is the estimate of the record of 2026-10-29 «Sentiment selection only on complete OOF», now that the code exists.
 - **Commands** are listed in `docs/REBUILD.md`, «Sentiment: from the CV to the chain test».
+
+## Chain grid on relevance v1 and the added cells: results and the recorded rules applied (2026-10-29, before any sentiment result)
+
+**Run.**
+- Commit `0bb0bdb`, clean code, from a worktree with the data hard-linked.
+- Machine: the Windows laptop (Intel Core i5-8250U), as recorded in `3053893`, point 6. No sentiment CV was running.
+- Two parallel processes, 2026-10-29:
+  - recorded cells: 05:21:45-09:11:20, 13,769 s;
+  - added cells: 05:21:46-09:07:59, 13,568 s.
+  - The smoke estimate was ~ 3.9 h.
+- The output was first read at ~ 09:12 +05:00.
+- At that time no sentiment result existed: `logs/sentiment_v1/` and `models/sentiment_v1/` did not exist.
+- Summaries, copied into the main tree's `logs/estimation_mc/` (not in git), SHA-256:
+  - `chain_v1.json` `21951043...`;
+  - `chain_v1_added.json` `e4e49169...`;
+  - logs `run_chain_v1_recorded.txt` `3d3d9f64...` and `run_chain_v1_added.txt` `4702c0c7...`.
+  - `chain.json` (v0) is unchanged, `86e44caf...`.
+- Sanity:
+  - 76 + 80 cells, 1,000 replications each;
+  - 283,093 documents;
+  - 267 rows per regression;
+  - no non-finite series.
+
+**Reproduction guard** (`3053893`, point 5): passed. The cells N2 L1 calibrated and N2 L1 v0 pattern, on v0 p, equal `chain.json` exactly in every rate of both series.
+
+**1. Recorded cells on v1 p: R1 and R2 applied.** These are maxima over the deconvolution series; v0 is `chain.json`.
+
+| rule | quantity | v1 | cell | v0 |
+|---|---|---|---|---|
+| R1 | chain, 40 chain-null cells | 0.047 | N2f L1 calibrated | 0.034 |
+| R1 | P2 in N2, N2f | 0.060 | N2 L1 v0 pattern | 0.045 |
+| R1 | P1 in N1, N1f | 0.055 | N1 L5 and N1f L5 calibrated | 0.046 |
+| R2 | direct test D, M cells | 0.046 | M U v0 pattern | 0.047 |
+| stress (reported only) | any component, N1f6, N2f6 | 0.058 | N1f6 L5 calibrated (P1) | - |
+
+- **R1 passes.** The chain test stands as specified.
+- **R2 passes.** The direct test enters the Holm family as specified.
+- Option (i) of `3053893`, point 2, is not triggered, since nothing failed.
+- **The recomputation required by the note of 2026-10-13 is done** for size, power, product bias and the v0-pattern cells (the v1 gap a - b is in «Deconvolution in production and the α key», 2026-10-29). Under the recorded rules, nothing changes.
+
+**2. Path-2 size as reported** (`4d7f650`): the maximum P2 rate over the 32 path-2-null cells.
+
+| | v1 | v0 |
+|---|---|---|
+| maximum | 0.061 (N0 L1 v0 pattern) | 0.046 (N0 U calibrated) |
+| mean of the 32 cells | 0.051 | 0.040 |
+| cells above 0.05 | 17 | 0 |
+
+- On v1 p, the P2 test is at its nominal level on average. On v0 p it was conservative.
+- No rule attaches to this maximum other than R1, which passes.
+
+**3. Power and product bias** (calibrated cells, deconvolution series, v1 | v0).
+
+| cell | chain | P2 | relative bias of the product (true 0.07) |
+|---|---|---|---|
+| P L1 | 0.494 \| 0.403 | 0.566 \| 0.472 | -0.37 \| -0.38 |
+| P L5 | 0.409 \| 0.334 | 0.506 \| 0.394 | -0.19 \| -0.22 |
+| P U | 0.016 \| 0.011 | 0.089 \| 0.070 | -0.23 \| -0.25 |
+| P G | 0.061 \| 0.048 | 0.168 \| 0.131 | -0.27 \| -0.29 |
+| Pf L1 | 0.507 \| 0.419 | 0.584 \| 0.481 | -0.31 \| -0.32 |
+| Pf L5 | 0.411 \| 0.338 | 0.509 \| 0.394 | -0.16 \| -0.17 |
+| Pf U | 0.019 \| 0.013 | 0.091 \| 0.075 | -0.18 \| -0.19 |
+| Pf G | 0.067 \| 0.047 | 0.168 \| 0.129 | -0.23 \| -0.21 |
+
+- Power rises on v1 p in every shape. It stays low for the U and G shapes.
+- The product's attenuation is about the same as on v0. The product stays descriptive (R4).
+- In the M cells, chain power is 0.455 / 0.423 / 0.016 / 0.050 for L1 / L5 / U / G. On v0 it was 0.359 / 0.352 / 0.011 / 0.037.
+- **Plain series:** the maximum P2 in N2 is 0.268 (N2 L5 v0 pattern); on v0 it was 0.282. It still fails, as on v0, and is reported only (`d3b1a86`).
+
+**4. Added cells.** P2 on the deconvolution series, 16 cells per scenario. «Holds size» means <= 0.075 in all 16 (`3053893`, point 3).
+
+| scenario | estimator's p | truth q | P2 max (cell) | P2 mean | holds size | chain max | P1 in N0, max |
+|---|---|---|---|---|---|---|---|
+| (a) mean shift | raw p | σ(logit p + α) | 0.057 (N2f L1) | 0.050 | **yes** | 0.049 | 0.061 |
+| (b) slope, lower bound | raw p | σ(β_lo * logit p) | 0.057 (N2f6 U) | 0.051 | **yes** | 0.048 | 0.054 |
+| (b) slope, upper bound | raw p | σ(β_hi * logit p) | 0.061 (N2f6 G) | 0.050 | **yes** | 0.052 | 0.053 |
+| (c) α estimator, raw truth | p′ | p | 0.060 (N2f6 L1) | 0.050 | **yes** | 0.050 | 0.047 |
+| (d) α estimator, α truth | p′ | p′ | 0.057 (N2f6 L1) | 0.052 | **yes** | 0.045 | 0.055 |
+
+- Sanity: the mean p of the estimator and the mean truth q by layer are in `chain_v1_added.json`. For (a), mass p 0.158 against q 0.187, and blogger p 0.390 against q 0.352.
+- **Rule (3c) applied** (amendment `d4581d4`): (a) holds size.
+  - Raw p v1 stays the relevance input of the main deconvolution series.
+  - (c) and (d) are reported only.
+  - The p′ switch is not triggered.
+- **(b), option (2) of `3053893`:** both bounds hold size, so no «not size-controlled» statement is made. They are reported only.
+- No added scenario carries a consequence.
+
+**5. What follows for the chain test.**
+- It runs as specified:
+  - decisions on `logs/series_v1/deconvolution.parquet`, raw p v1;
+  - `logs/series_v1_alpha` is the robustness variant, as in `6649ac8`.
+- No limitation from R1-R2 and no calibration statement from the added cells is attached to the chain or path-2 result.
+- The `coordinated` flag on v5 was run at `a291cf7` with clean code:
+  - 211,742 comments, 163,382 eligible, 107,834 candidate pairs, 11,361 links;
+  - 959 clusters of 2 or more comments, 137 of them with >= 3 accounts;
+  - **130 comments flagged**, the same count the proposal's diagnostic gave (`b2ea2b4`);
+  - 67 s. Output: `data/filtered/coordinated_v5.parquet` (not in git).
