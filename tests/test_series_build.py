@@ -20,6 +20,8 @@ import pyarrow.parquet as pq  # noqa: E402
 MODULE = PROJECT_ROOT / "scripts" / "sentiment_series.py"
 ALPHA = {"government": -0.0691, "blogger": -0.2978, "mass": 0.3297}   # 6649ac8
 T_V1 = 0.1861023650264916
+CHARITY = "благотвор|марафон|инклюзи|қайырымдылық|демеушілік|charity|samruk-kazyna trust"   # §11 п. 2
+TEXTS = ("Благотворительный МАРАФОН", "бюджет и налоги", "ставка и инфляция", "Samruk-Kazyna Trust", "цены", "курс тенге")
 FAILURES: list[str] = []
 
 
@@ -56,8 +58,14 @@ def corpus(per: int = 3, seed: int = 4) -> pd.DataFrame:
             for k in range(per):
                 rows.append({"doc_id": f"{layer[0]}{d}_{k}", "actor_type": layer, "local_day": d,
                              "language": ["ru", "kz", "parallel", "mixed"][int(rng.integers(0, 4))],
-                             "channel_or_portal": chans[k % len(chans)], "source": src})
+                             "channel_or_portal": chans[k % len(chans)], "source": src, "text": TEXTS[k % len(TEXTS)]})
     return pd.DataFrame(rows)
+
+
+def charity_of(v5: pd.DataFrame) -> np.ndarray:
+    """Маркеры §11 п. 2 (Python re, без учёта регистра), только слой government - посчитано в тесте."""
+    hit = v5["text"].fillna("").str.contains(CHARITY, case=False, regex=True)
+    return ((v5["actor_type"] == "government") & hit).to_numpy()
 
 
 def write_inputs(d: Path, v5: pd.DataFrame, *, seed: int = 5, sent_meta: dict | None = None) -> dict:
@@ -85,7 +93,8 @@ def docs_of(d: Path) -> pd.DataFrame:
     s = pd.read_parquet(d / "scores.parquet")
     fl = pd.read_parquet(d / "flags.parquet").set_index("doc_id")["coordinated"]
     return v5.assign(p_on_topic=rel["p_on_topic"].astype(float).to_numpy(), S=s["S"].to_numpy(),
-                     coordinated=v5["doc_id"].map(fl).fillna(False).astype(bool).to_numpy())
+                     coordinated=v5["doc_id"].map(fl).fillna(False).astype(bool).to_numpy(),
+                     charity=charity_of(v5)).drop(columns="text")
 
 
 def g_build(m, chk) -> None:
@@ -111,6 +120,13 @@ def g_build(m, chk) -> None:
             "сводка: SHA-256 входов, ключ и порог v1, модель тональности, число флагов")
         chk(summ["sanity"]["rows_in"] == len(v5) and summ["sanity"]["null_S"] == 0 and summ["sanity"]["null_p"] == 0
             and summ["sanity"]["variants"]["main"]["periods"] == 274, "счётчики: строки, пустые, 274 суток")
+        chk(0 < summ["sanity"]["charity_posts"] == int(charity_of(v5).sum()) and "no_charity" in s["variants"],
+            f"посты благотворительности и CSR — маркеры §11 п. 2 в тексте, только government ({summ['sanity'].get('charity_posts')})")
+        dg = summ.get("deconvolution_diagnostics", {})
+        dec = {k for k in ref if k == "deconvolution" or k.startswith("deconvolution:")}
+        chk(set(dg) == dec and len(dec) == 7 and all(isinstance(v["degenerate"], bool) and isinstance(v["testable"], bool)
+                                                     for v in dg.values()),
+            f"сводка: вырожденность и определённость теста у каждого ряда деконволюции ({sorted(dg)})")
 
 
 def g_refusals(m, chk) -> None:
@@ -157,9 +173,13 @@ def g_alpha(m, chk) -> None:
             "build на α: пороги по слоям из метаданных α, ключ relevance_v1_alpha")
 
 
+CH_OVERRIDE: types.ModuleType | None = None   # мутант sentiment_chain.py для g_chain
+
+
 def g_chain(m, chk) -> None:
-    import sentiment_chain as ch
-    v5 = corpus(per=2)
+    import sentiment_chain
+    ch = CH_OVERRIDE or sentiment_chain
+    v5 = corpus(per=6)
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
         kw = write_inputs(d, v5)
@@ -167,6 +187,31 @@ def g_chain(m, chk) -> None:
         s = ch.run(d / "series", d / "chain.json")
         chk(s["deconvolution"]["n_rows"] == 267 and s["inputs"]["deconvolution"]["file"] == "deconvolution.parquet",
             "тест цепочки читает собранный каталог: deconvolution.parquet, 267 строк")
+        chk("variants" not in s, "без --variants — только решения и основной ряд (каталог α — как записано)")
+        bad = d / "series" / "deconvolution_no_coordinated.parquet"
+        f = pd.read_parquet(bad)
+        f.loc[5, "S_mass"] = np.nan
+        f.to_parquet(bad)
+        v = ch.run(d / "series", d / "chain_v.json", variants=True)
+        summ = json.loads((d / "series" / "series_summary.json").read_text(encoding="utf-8"))
+        names = {k for k in summ["variants"] if k.startswith("deconvolution:")} | {"hard_threshold"}
+        vv = v.get("variants", {})
+        chk(set(vv) == names, f"--variants: каждый deconvolution:<вариант> и hard_threshold ({sorted(vv)})")
+        ok = vv.get("deconvolution:no_charity", {})
+        want = ch.run_chain(ch.read_series(d / "series" / "deconvolution_no_charity.parquet"), boot=True)
+        same_res = (json.dumps({k: ok.get(k) for k in want}, sort_keys=True, default=str)
+                    == json.dumps(want, sort_keys=True, default=str))
+        chk(ok.get("defined") and ok.get("series") == "deconvolution" and same_res
+            and ok.get("degenerate") == summ["deconvolution_diagnostics"]["deconvolution:no_charity"]["degenerate"],
+            "вариант деконволюции: те же настройки, что у решения (с CBB), флаг вырожденности из сводки")
+        nc = vv.get("deconvolution:no_coordinated", {})
+        chk(nc.get("defined") is False and "NaN" in str(nc.get("reason")) and "chain" not in nc,
+            "ряд с пустым значением — тест не определён, причина указана, решений нет")
+        ht = vv.get("hard_threshold", {})
+        chk(ht.get("series") == "threshold" and ht.get("size") == ch.THRESHOLD_SIZE and "not size-controlled" in ch.THRESHOLD_SIZE,
+            "hard_threshold — только описательно: сетка его не моделировала, размер не контролируется")
+        (d / "series" / "series_summary.json").unlink()
+        chk(raises(ch.run, d / "series", d / "chain_x.json", variants=True), "--variants без series_summary.json — отказ")
 
 
 MUTANTS = [  # (имя, якорь, замена, группа)
@@ -176,6 +221,12 @@ MUTANTS = [  # (имя, якорь, замена, группа)
      g_alpha),
     ("стадия оценок не сверяется", '    if meta.get("stage") != "final":\n        raise ValueError(f"{Path(path).name}: оценки',
      '    if False:\n        raise ValueError(f"{Path(path).name}: оценки', g_refusals),
+]
+CHAIN_MODULE = PROJECT_ROOT / "scripts" / "sentiment_chain.py"
+CHAIN_MUTANTS = [  # мутанты sentiment_chain.py (варианты), группа g_chain
+    ("варианты без CBB", '"deconvolution", True, SUBSET_SIZE', '"deconvolution", False, SUBSET_SIZE'),
+    ("пустые значения не проверяются", "    if any(bad.values()):\n", "    if False:\n"),
+    ("вырожденность не из сводки", 'diag[name]["degenerate"]', 'not diag[name]["degenerate"]'),
 ]
 
 
@@ -198,6 +249,26 @@ def main() -> None:
         except Exception:  # noqa: BLE001 - падение группы тоже ловит мутанта
             caught = True
         check(caught, f"мутант «{name}» пойман")
+    global CH_OVERRIDE
+    csrc = CHAIN_MODULE.read_text(encoding="utf-8")
+    for name, anchor, repl in CHAIN_MUTANTS:
+        if csrc.count(anchor) != 1:
+            check(False, f"мутант «{name}»: якорь встречается {csrc.count(anchor)} раз, нужен 1")
+            continue
+        cm = types.ModuleType("sentiment_chain_mutant")
+        cm.__file__ = str(CHAIN_MODULE)
+        sys.modules[cm.__name__] = cm
+        exec(compile(csrc.replace(anchor, repl), str(CHAIN_MODULE), "exec"), cm.__dict__)
+        got = []
+        try:
+            CH_OVERRIDE = cm
+            g_chain(load_module(src, "sentiment_series_under_test"), lambda ok, label: got.append(bool(ok)))
+            caught = not all(got)
+        except Exception:  # noqa: BLE001
+            caught = True
+        finally:
+            CH_OVERRIDE = None
+        check(caught, f"мутант sentiment_chain «{name}» пойман")
 
     print("\n" + "=" * 78)
     if FAILURES:

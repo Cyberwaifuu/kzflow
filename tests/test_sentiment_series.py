@@ -6,6 +6,7 @@ import importlib.util
 import inspect
 import json
 import math
+import re
 import shutil
 import subprocess
 import sys
@@ -75,7 +76,8 @@ def synth(n: int = 240, seed: int = 7) -> pd.DataFrame:
                 "mass": ["@blog_a", "@media_b"][i % 2]}[layer]
         rows.append({"doc_id": f"d{i}", "actor_type": layer, "local_day": day, "language": ["ru", "kz", "parallel", "mixed", "ru"][i % 5],
                      "channel_or_portal": chan, "p_on_topic": float(rng.uniform(0, 1)),
-                     "S": float(rng.uniform(-1, 1)), "coordinated": bool(layer == "mass" and i % 5 == 0)})
+                     "S": float(rng.uniform(-1, 1)), "coordinated": bool(layer == "mass" and i % 5 == 0),
+                     "charity": bool(layer == "government" and i % 7 == 0)})
     return pd.DataFrame(rows)
 
 
@@ -170,14 +172,28 @@ def r5_variants() -> None:
     sub = {"ru_only": docs[docs["language"].isin(["ru", "parallel"])],
            "gov_three_bodies": docs[(docs["actor_type"] != "government") | (docs["channel_or_portal"] == "@aqorda_resmi")],
            "no_coordinated": docs[~docs["coordinated"]],
+           "no_charity": docs[~docs["charity"]],
            "host:news": docs[(docs["actor_type"] != "mass") | (docs["channel_or_portal"] == "@media_b")],
            "host:blogger": docs[(docs["actor_type"] != "mass") | (docs["channel_or_portal"] == "@blog_a")]}
     for name, d in sub.items():
         ok = all(same(at(built[name], sr.SERIES_NAMES[lay], day), expected(d, lay, day))
                  for lay in sr.LAYERS for day in DAYS if not (lay == "government" and day in ("2025-12-03",)))
         check(ok, f"{name} = ряд на подмножестве теста")
-    check(set(built) == {"main", "hard_threshold", "ru_only", "weekly", "gov_three_bodies", "no_coordinated",
-                         "host:blogger", "host:news", "deconvolution"}, f"все варианты построены {sorted(built)}")
+        dec = built.get(f"deconvolution:{name}")
+        want = sr.carry_forward(sr.deconvolution_series(d))
+        check(dec is not None and all(np.array_equal(dec[c].to_numpy(), want[c].to_numpy(), equal_nan=True)
+                                      for c in want.columns),
+              f"deconvolution:{name} = деконволюция на том же подмножестве, S_gov перенесён")
+    check(set(built) == {"main", "hard_threshold", "ru_only", "weekly", "gov_three_bodies", "no_coordinated", "no_charity",
+                         "host:blogger", "host:news", "deconvolution"} | {f"deconvolution:{k}" for k in sub},
+          f"все варианты построены {sorted(built)}")
+    check(sr.CHARITY_MARKERS.pattern == "благотвор|марафон|инклюзи|қайырымдылық|демеушілік|charity|samruk-kazyna trust"
+          and bool(sr.CHARITY_MARKERS.flags & re.IGNORECASE), "маркеры благотворительности и CSR = §11 п. 2, без учёта регистра")
+    t = pd.DataFrame({"actor_type": ["government", "government", "blogger", "government", "government"],
+                      "text": ["Благотворительный марафон", "отчёт Samruk-Kazyna Trust", "благотворительность", None,
+                               "бюджет"]})
+    check(sr.charity_posts(t).tolist() == [True, True, False, False, False],
+          "charity_posts: маркер в тексте, только слой government; пустой текст — нет")
     check(sr.host_map_from_posts(docs, {"@media_b"}) == {"@blog_a": "blogger", "@media_b": "news"},
           "хост → слой его постов; новостной канал без постов → news")
     check(sr.host_map_from_posts(docs, set()) == {"@blog_a": "blogger"}
@@ -224,6 +240,8 @@ def r7_refusals() -> None:
     bad(lambda d: d.assign(local_day=d["local_day"].where(d.index != 0, "2026-09-01")), "документ вне окна")
     bad(lambda d: d.assign(coordinated=d["coordinated"] | (d["actor_type"] == "government")), "флаг у поста")
     bad(lambda d: d.drop(columns="coordinated"), "нет колонки флага")
+    bad(lambda d: d.drop(columns="charity"), "нет колонки charity")
+    bad(lambda d: d.assign(charity=d["charity"] | (d["actor_type"] == "blogger")), "charity не у government")
     bad(lambda d: d, "хост без группы", host_map={"@blog_a": "b"})
     bad(lambda d: d, "порог вне [0, 1]", threshold=1.5)
 
@@ -296,7 +314,7 @@ def r9_deconvolution() -> None:
               f"{name}: a − b = сетке точно")
         check(np.isfinite(ds["deconv"][i]).all() and not f[f"{name}_degenerate"].any(),
               f"{name}: в данных теста нет пустых и вырожденных периодов (сравнение не по NaN)")
-    built = sr.build_all(docs.assign(language="ru", channel_or_portal="@x", coordinated=False).assign(
+    built = sr.build_all(docs.assign(language="ru", channel_or_portal="@x", coordinated=False, charity=False).assign(
         S=lambda d: d["S"].clip(-1, 1)), FINAL, threshold=0.5, host_map={"@x": "b"})
     clipped = docs.assign(S=docs["S"].clip(-1, 1))
     check("deconvolution" in built and np.array_equal(built["deconvolution"]["S_mass"].to_numpy(),
@@ -379,7 +397,21 @@ MUTANTS = [("знаменатель b = Σp", "    b = (sp - sp2) / s1", "    b 
             "    r_1 = np.bincount(key, p * s, size) / sp", r9_deconvolution),
            ("смесь ключей не отклоняется", "    if len(found) > 1:", "    if False:", r10_alpha_key),
            ("α пишется под ключом v1", "{ALPHA_KEY: json.dumps(meta).encode()}", "{b\"relevance_v1\": json.dumps(meta).encode()}",
-            r10_alpha_key)]
+            r10_alpha_key),
+           ("деконволюция подмножества на всех документах",
+            'out[f"{DECONV_PREFIX}{name}"] = carry_forward(deconvolution_series(docs[keep]))',
+            'out[f"{DECONV_PREFIX}{name}"] = carry_forward(deconvolution_series(docs))', r5_variants),
+           ("no_charity без исключения", '"no_charity": ~docs[charity_col].fillna(False).astype(bool)}',
+            '"no_charity": docs[charity_col].fillna(True).astype(bool) | True}', r5_variants),
+           ("маркеры с учётом регистра", "                                         re.IGNORECASE)", "                                         )",
+            r5_variants),
+           ("charity у любого слоя", 'return ((docs["actor_type"] == "government") & hit).to_numpy()', "return hit.to_numpy()",
+            r5_variants),
+           ("вырожденность по общему минимуму", 'ref = float(full[f"{s}_a_minus_b"][full[f"{s}_n_docs"] > 0].min())',
+            'ref = float(min(full[f"{x}_a_minus_b"][full[f"{x}_n_docs"] > 0].min() for x in SERIES_NAMES.values()))',
+            lambda: r11_subset_diagnostics()),
+           ("пустой день не вырожден", "bool(empty > 0 or mn is None or mn < ref - GAP_TOL)", "bool(mn is None or mn < ref - GAP_TOL)",
+            lambda: r11_subset_diagnostics())]
 
 
 def n1_mutants() -> None:
@@ -405,6 +437,44 @@ def n1_mutants() -> None:
         finally:
             FAILURES, QUIET, SR_OVERRIDE = saved, False, None
         check(caught, f"мутант «{name}» пойман")
+
+
+def r11_subset_diagnostics() -> None:
+    print("\n[R11] Подмножества: вырожденность деконволюции")
+    sr = _sr()
+    rows = []
+    for day in pd.date_range("2025-12-01", "2026-08-31", freq="D").strftime("%Y-%m-%d"):
+        for lay in sr.LAYERS:
+            ps = (0.6, 0.4, 0.6, 0.4) if (lay == "mass" and day == "2025-12-05") else (0.9, 0.1, 0.6, 0.4)
+            rows += [{"doc_id": f"{lay}{day}{k}", "actor_type": lay, "local_day": day, "p_on_topic": p, "S": 0.0}
+                     for k, p in enumerate(ps)]
+    full = pd.DataFrame(rows)
+    gov_day = (full["actor_type"] == "government") & (full["local_day"] == "2025-12-07")
+    subsets = {"same": full, "gov_lower": full[~(gov_day & full["p_on_topic"].isin([0.9, 0.1]))],
+               "mass_empty": full[~((full["actor_type"] == "mass") & (full["local_day"] == "2025-12-09"))],
+               "gov_empty": full[~gov_day]}
+    built = {"deconvolution": sr.carry_forward(sr.deconvolution_series(full)),
+             **{f"deconvolution:{k}": sr.carry_forward(sr.deconvolution_series(v)) for k, v in subsets.items()}}
+    try:
+        dg = sr.deconvolution_diagnostics(built)
+    except Exception as exc:  # noqa: BLE001
+        check(False, f"deconvolution_diagnostics вызывается ({type(exc).__name__}: {exc})")
+        return
+    f = dg["deconvolution"]
+    check(abs(f["layers"]["government"]["min_a_minus_b"] - 0.34) < 1e-12 and abs(f["layers"]["mass"]["min_a_minus_b"] - 0.04) < 1e-12
+          and not f["degenerate"] and f["testable"], "полный набор: min a − b по слоям (gov 0.34, mass 0.04), не вырожден")
+    check(set(dg) == set(built) and not dg["deconvolution:same"]["degenerate"] and dg["deconvolution:same"]["testable"],
+          "каждый ряд деконволюции в диагностике; то же множество — не вырожден, тест определён")
+    g = dg["deconvolution:gov_lower"]
+    check(g["degenerate"] and g["layers"]["government"]["degenerate"] and not g["layers"]["mass"]["degenerate"]
+          and g["layers"]["government"]["full_min_a_minus_b"] == f["layers"]["government"]["min_a_minus_b"],
+          "a − b ниже минимума полного набора в том же слое (gov 0.04 < 0.34; общий минимум 0.04) — вырожден")
+    m = dg["deconvolution:mass_empty"]
+    check(m["degenerate"] and m["layers"]["mass"]["empty_days"] == 1 and not m["testable"],
+          "пустой день mass — вырожден, тест не определён (S_mass не переносится)")
+    e = dg["deconvolution:gov_empty"]
+    check(e["degenerate"] and e["layers"]["government"]["empty_days"] == 1 and e["testable"],
+          "пустой день gov — вырожден, тест определён (S_gov перенесён)")
 
 
 def d1_degenerate() -> None:
@@ -454,6 +524,7 @@ def main(out_dir: Path | None = None) -> None:
             r8_sanity()
             r9_deconvolution()
             r10_alpha_key()
+            r11_subset_diagnostics()
             d1_degenerate()
             n1_mutants()
         print("\n" + "=" * 78)

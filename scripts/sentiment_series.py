@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +23,11 @@ GOV_BODIES: tuple[str, ...] = ("@aqorda_resmi", "@KZgovernment", "@nationalbankk
 # Ряд «только русский»: parallel входит - его S по русской половине (решение 2026-10-11).
 RU_ONLY_LANGS: tuple[str, ...] = ("ru", "parallel")
 NEWS_HOST: str = "news"
+# §11 «Robustness variants», п. 2 (автор 2026-10-21): маркеры постов благотворительности и CSR, слой government.
+CHARITY_MARKERS: re.Pattern = re.compile(r"благотвор|марафон|инклюзи|қайырымдылық|демеушілік|charity|samruk-kazyna trust",
+                                         re.IGNORECASE)
+DECONV_PREFIX: str = "deconvolution:"
+GAP_TOL: float = 1e-12
 REQUIRED: tuple[str, ...] = ("doc_id", "actor_type", "local_day", "language", "channel_or_portal", "p_on_topic", "S")
 V0_CALIBRATION: str = "v0_single_map_platt"
 V1_KEY: bytes = b"relevance_v1"
@@ -254,8 +260,14 @@ def host_map_from_posts(docs: pd.DataFrame, news: set[str]) -> dict[str, str]:
     return out
 
 
+def charity_posts(docs: pd.DataFrame) -> np.ndarray:
+    """Пост слоя government с маркером CHARITY_MARKERS в тексте; пустой текст - нет. / Қайырымдылық посттары."""
+    hit = docs["text"].map(lambda t: isinstance(t, str) and CHARITY_MARKERS.search(t) is not None).astype(bool)
+    return ((docs["actor_type"] == "government") & hit).to_numpy()
+
+
 def build_all(docs: pd.DataFrame, meta: dict, *, threshold: float | dict, host_map: dict[str, str] | None = None,
-              news: set[str] | None = None, coordinated_col: str = "coordinated",
+              news: set[str] | None = None, coordinated_col: str = "coordinated", charity_col: str = "charity",
               gov_bodies: tuple[str, ...] = GOV_BODIES) -> dict[str, pd.DataFrame]:
     """Основные ряды и все варианты робастности. meta - метаданные оценок релевантности"""
     relevance_provenance(meta)
@@ -268,24 +280,63 @@ def build_all(docs: pd.DataFrame, meta: dict, *, threshold: float | dict, host_m
         raise ValueError(f"порог {threshold} вне [0, 1]")
     if coordinated_col not in docs.columns:
         raise ValueError(f"нет колонки {coordinated_col} — вариант no_coordinated не строится молча")
-    main = series(docs)
-    out = {"main": main, "hard_threshold": series(docs, threshold=threshold),
-           "ru_only": series(docs[docs["language"].isin(RU_ONLY_LANGS)]), "weekly": series(docs, freq="W-SUN"),
-           "deconvolution": carry_forward(deconvolution_series(docs))}
-    gov3 = docs[(docs["actor_type"] != "government") | docs["channel_or_portal"].isin(gov_bodies)]
-    out["gov_three_bodies"] = series(gov3)
+    if charity_col not in docs.columns:
+        raise ValueError(f"нет колонки {charity_col} — вариант no_charity не строится молча")
+    charity = docs[charity_col].fillna(False).astype(bool)
+    if (charity & (docs["actor_type"] != "government")).any():
+        raise ValueError("флаг благотворительности не у слоя government")
     coord = docs[coordinated_col].fillna(False).astype(bool)
     if (coord & (docs["actor_type"] != "mass")).any():
         raise ValueError("флаг скоординированности у не-комментариев")
-    out["no_coordinated"] = series(docs[~coord])
     hosts = host_map if host_map is not None else host_map_from_posts(docs, news_channels() if news is None else news)
     mass = docs["actor_type"] == "mass"
     unmapped = sorted(set(docs.loc[mass, "channel_or_portal"]) - set(hosts))
     if unmapped:
         raise ValueError(f"хост-каналы без группы: {unmapped[:5]}")
+    masks = subset_masks(docs, hosts=hosts, gov_bodies=gov_bodies, coordinated_col=coordinated_col, charity_col=charity_col)
+    out = {"main": series(docs), "hard_threshold": series(docs, threshold=threshold),
+           "ru_only": series(docs[masks["ru_only"]]), "weekly": series(docs, freq="W-SUN"),
+           "deconvolution": carry_forward(deconvolution_series(docs))}
+    for name, keep in masks.items():
+        if name != "ru_only":
+            out[name] = series(docs[keep])
+    # Решение 2026-10-29 ((iii)+(ii)): деконволюция каждого подмножества - вход теста цепочки варианта.
+    for name, keep in masks.items():
+        out[f"{DECONV_PREFIX}{name}"] = carry_forward(deconvolution_series(docs[keep]))
+    return out
+
+
+def subset_masks(docs: pd.DataFrame, *, hosts: dict[str, str], gov_bodies: tuple[str, ...] = GOV_BODIES,
+                 coordinated_col: str = "coordinated", charity_col: str = "charity") -> dict[str, np.ndarray]:
+    """Маски вариантов-подмножеств в порядке строк docs - одно определение для build_all и сетки подмножеств:"""
+    mass = docs["actor_type"] == "mass"
+    out = {"ru_only": docs["language"].isin(RU_ONLY_LANGS),
+           "gov_three_bodies": (docs["actor_type"] != "government") | docs["channel_or_portal"].isin(gov_bodies),
+           "no_coordinated": ~docs[coordinated_col].fillna(False).astype(bool),
+           "no_charity": ~docs[charity_col].fillna(False).astype(bool)}
     for group in sorted(set(hosts.values())):
-        keep = ~mass | docs["channel_or_portal"].map(hosts).eq(group)
-        out[f"host:{group}"] = series(docs[keep])
+        out[f"host:{group}"] = ~mass | docs["channel_or_portal"].map(hosts).eq(group)
+    return {k: np.asarray(v, dtype=bool) for k, v in out.items()}
+
+
+def deconvolution_diagnostics(built: dict[str, pd.DataFrame]) -> dict:
+    full = built["deconvolution"]
+    out = {}
+    for name, f in built.items():
+        if name != "deconvolution" and not name.startswith(DECONV_PREFIX):
+            continue
+        layers = {}
+        for lay in LAYERS:
+            s = SERIES_NAMES[lay]
+            n, gap = f[f"{s}_n_docs"], f[f"{s}_a_minus_b"]
+            ref = float(full[f"{s}_a_minus_b"][full[f"{s}_n_docs"] > 0].min())
+            mn = float(gap[n > 0].min()) if (n > 0).any() else None
+            empty = int((n == 0).sum())
+            layers[lay] = {"empty_days": empty, "min_a_minus_b": mn, "full_min_a_minus_b": ref,
+                           "degenerate": bool(empty > 0 or mn is None or mn < ref - GAP_TOL)}
+        values = f[list(SERIES_NAMES.values())].to_numpy(dtype=float)
+        out[name] = {"layers": layers, "degenerate": any(v["degenerate"] for v in layers.values()),
+                     "testable": bool(np.isfinite(values).all())}
     return out
 
 
@@ -293,7 +344,8 @@ def sanity(docs: pd.DataFrame, built: dict[str, pd.DataFrame]) -> dict:
     """Счётчики для сводки: строки, слои, языки, пустые и перенесённые периоды."""
     out = {"rows_in": len(docs), "by_layer": docs["actor_type"].value_counts().to_dict(),
            "by_language": docs["language"].value_counts().to_dict(),
-           "null_p": int(docs["p_on_topic"].isna().sum()), "null_S": int(docs["S"].isna().sum()), "variants": {}}
+           "null_p": int(docs["p_on_topic"].isna().sum()), "null_S": int(docs["S"].isna().sum()),
+           "charity_posts": int(docs["charity"].sum()), "variants": {}}
     for name, f in built.items():
         out["variants"][name] = {
             "periods": len(f),
@@ -313,7 +365,7 @@ ALPHA_SCORES: Path = FILTERED / "all_documents_v5_scored_v1_alpha.parquet"
 SENTIMENT_SCORES: Path = FILTERED / "all_documents_v5_sentiment_v1.parquet"
 COORDINATED: Path = FILTERED / "coordinated_v5.parquet"
 SERIES_DIR: Path = cfg.LOGS_DIR / "series_v1"
-V5_COLS: tuple[str, ...] = ("doc_id", "actor_type", "local_day", "language", "channel_or_portal", "source")
+V5_COLS: tuple[str, ...] = ("doc_id", "actor_type", "local_day", "language", "channel_or_portal", "source", "text")
 
 
 def file_sha256(path: Path) -> str:
@@ -336,7 +388,7 @@ def sentiment_meta(path: Path) -> dict:
 
 
 def assemble_docs(v5: pd.DataFrame, rel: pd.DataFrame, scores: pd.DataFrame, flags: pd.DataFrame) -> pd.DataFrame:
-    """v5 + p_on_topic + S + coordinated по doc_id: документы оценок = v5; флаг - ровно у комментариев, посты - False."""
+    """v5 + p_on_topic + S + coordinated по doc_id: документы оценок = v5; флаг - ровно у комментариев, посты - False;"""
     ids = v5["doc_id"]
     if not ids.is_unique:
         raise ValueError("дубли doc_id в v5")
@@ -352,7 +404,7 @@ def assemble_docs(v5: pd.DataFrame, rel: pd.DataFrame, scores: pd.DataFrame, fla
         raise ValueError("флаг coordinated: ровно у комментариев v5")
     return v5.assign(p_on_topic=ids.map(rel.set_index("doc_id")["p_on_topic"]).astype(float),
                      S=ids.map(scores.set_index("doc_id")["S"]).astype(float),
-                     coordinated=ids.map(fl).fillna(False).astype(bool))
+                     coordinated=ids.map(fl).fillna(False).astype(bool), charity=charity_posts(v5)).drop(columns="text")
 
 
 def alpha_command(*, src: Path = V1_SCORES, out: Path = ALPHA_SCORES) -> dict:
@@ -391,7 +443,8 @@ def build_command(*, relevance: Path = V1_SCORES, scores: Path = SENTIMENT_SCORE
                             "oof_commit": smeta.get("oof_commit")},
               "coordinated": {"file": Path(coordinated).name, "sha256": file_sha256(coordinated),
                               "flagged": int(docs["coordinated"].sum())}}
-    summary = {"run_identity": identity, "inputs": inputs, "variants": files, "sanity": sanity(docs, built)}
+    summary = {"run_identity": identity, "inputs": inputs, "variants": files, "sanity": sanity(docs, built),
+               "deconvolution_diagnostics": deconvolution_diagnostics(built)}
     rv.write_summary(summary, out_dir / "series_summary.json")
     return summary
 

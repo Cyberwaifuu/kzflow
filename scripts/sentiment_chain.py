@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import math
 import sys
 from pathlib import Path
@@ -21,6 +22,12 @@ Z_SEED = 20261029
 DECISION = "deconvolution"
 REPORT = "main"
 N_PERIODS = 274
+# Варианты (решение 2026-10-29, (iii)+(ii)): деконволюция подмножеств - свой размер из сетки подмножеств;
+# жёсткий порог - сетка его не моделировала, только описательно.
+DECONV_PREFIX = "deconvolution:"
+THRESHOLD_VARIANT = "hard_threshold"
+SUBSET_SIZE = "own size from the subset grid (tests/_chain_subset_mc.py); the full-set grid does not cover subsets"
+THRESHOLD_SIZE = "not size-controlled: the chain grid did not simulate the threshold series (descriptive only)"
 
 
 # Функции симуляции (95f6f91) - те же операции / Симуляция функциялары
@@ -180,8 +187,45 @@ def read_series(path: Path) -> pd.DataFrame:
     return fr
 
 
-def run(series_dir: Path, out: Path) -> dict:
-    """Решения по ряду деконволюции (с CBB), основной ряд - для отчёта; сводка JSON. / Тізбек тесті."""
+def run_variant(path: Path, *, boot: bool) -> dict:
+    """Тест цепочки на ряде варианта; не 274 суток, пустые или бесконечные значения - «не определён» с причиной."""
+    try:
+        frame = read_series(path)
+    except ValueError as exc:
+        return {"defined": False, "reason": str(exc)}
+    bad = {c: int((~np.isfinite(frame[c].to_numpy(dtype=float))).sum()) for c in SERIES_ORDER if c in frame.columns}
+    if any(bad.values()):
+        return {"defined": False, "reason": f"NaN or inf values in {bad} periods: the chain test is not defined"}
+    try:
+        return {"defined": True, "reason": None, **run_chain(frame, boot=boot)}
+    except ValueError as exc:
+        return {"defined": False, "reason": str(exc)}
+
+
+def run_variants(series_dir: Path) -> dict:
+    summ_path = Path(series_dir) / "series_summary.json"
+    if not summ_path.exists():
+        raise ValueError(f"нет {summ_path.name}: варианты и их вырожденность берутся из сводки сборки")
+    summ = json.loads(summ_path.read_text(encoding="utf-8"))
+    diag = summ.get("deconvolution_diagnostics", {})
+    out = {}
+    for name, rec in summ["variants"].items():
+        if name.startswith(DECONV_PREFIX):
+            if name not in diag:
+                raise ValueError(f"{name}: нет диагностики вырожденности в сводке")
+            kind, boot, size, degenerate = "deconvolution", True, SUBSET_SIZE, diag[name]["degenerate"]
+        elif name == THRESHOLD_VARIANT:
+            kind, boot, size, degenerate = "threshold", False, THRESHOLD_SIZE, None
+        else:
+            continue
+        path = Path(series_dir) / rec["file"]
+        out[name] = {"file": rec["file"], "sha256": hashlib.sha256(path.read_bytes()).hexdigest(), "series": kind,
+                     "size": size, "degenerate": degenerate, **run_variant(path, boot=boot)}
+    return out
+
+
+def run(series_dir: Path, out: Path, *, variants: bool = False) -> dict:
+    """Решения по ряду деконволюции (с CBB), основной ряд - для отчёта; variants - и варианты; сводка JSON."""
     import relevance_v0 as rv
     identity = rv.run_identity()
     frames, inputs = {}, {}
@@ -196,6 +240,8 @@ def run(series_dir: Path, out: Path) -> dict:
                "alpha": ALPHA, "periods": [periods.iloc[0], periods.iloc[-1]], "inputs": inputs,
                "sanity": {"periods": int(len(periods)), "rows_per_regression": res[DECISION]["n_rows"],
                           "nonfinite_series": "0 (chain_tests refuses NaN/inf)"}, **res}
+    if variants:
+        summary["variants"] = run_variants(series_dir)
     rv.write_summary(summary, Path(out))
     return summary
 
@@ -204,11 +250,16 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Тест цепочки на реальных рядах (функция симуляции 95f6f91)")
     p.add_argument("--series-dir", type=Path, required=True, help="каталог deconvolution.parquet и main.parquet")
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--variants", action="store_true",
+                   help="и варианты: deconvolution:<вариант> и hard_threshold (описательно); нужна series_summary.json")
     a = p.parse_args(argv)
-    s = run(a.series_dir, a.out)
+    s = run(a.series_dir, a.out, variants=a.variants)
     d = s[DECISION]
     print(f"сводка: {a.out}; цепочка {d['chain']} (p {d['p_chain']:.4f}), P1 {d['P1']}, P2 {d['P2']}, D {d['D']}; "
           f"строк {d['n_rows']}", flush=True)
+    if a.variants:
+        print(f"вариантов {len(s['variants'])}, тест не определён: "
+              f"{sorted(k for k, v in s['variants'].items() if not v['defined'])}", flush=True)
     return 0
 
 

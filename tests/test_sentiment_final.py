@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,9 @@ MODULE = PROJECT_ROOT / "scripts" / "sentiment_final.py"
 CV_BEFORE = "19f4133"          # последний коммит sentiment_cv.py до рефакторинга 2026-10-29
 IDENT = {"git_commit": "d" * 40, "git_dirty": False, "dirty_paths": [], "untracked_paths": [], "code_clean": True}
 MACHINE = {"os": "Windows", "machine": "AMD64", "processor": "x86 test"}
+# Устройство дообучения в F0/F1 (CPU-модели - всегда CPU); на Mac CV-устройство: SP_FT_DEVICE=mps.
+FT_DEVICE_ENV = "SP_FT_DEVICE"
+FT_DEVICES = ("cpu", "mps")
 WORDS = {-1: ("плохо", "дорого", "кризис", "падение"), 0: ("сообщил", "отчёт", "заседание", "данные"),
          1: ("рост", "успех", "выгодно", "поддержка")}
 FAILURES: list[str] = []
@@ -102,8 +106,17 @@ def embeddings():
     return torch.randn(len(VOCAB) + 3, 8, dtype=torch.float16)
 
 
-def kinds(m) -> dict:
-    """Вид -> (CV-запуск(units, docs, folds, scv), построитель финала)."""
+def ft_device(env=None) -> str:
+    """Устройство дообучения в F0/F1 из SP_FT_DEVICE: cpu (по умолчанию) или mps; иное - отказ."""
+    dev = (os.environ if env is None else env).get(FT_DEVICE_ENV, "cpu")
+    if dev not in FT_DEVICES:
+        raise ValueError(f"{FT_DEVICE_ENV}={dev!r}: только {FT_DEVICES}")
+    return dev
+
+
+def kinds(m, device: str | None = None) -> dict:
+    """Вид -> (CV-запуск(units, docs, folds, scv), построитель финала); дообучение на device (None - ft_device())."""
+    device = ft_device() if device is None else device
     emb = embeddings()
     load_model, load_tok = tiny_bert()
 
@@ -115,11 +128,11 @@ def kinds(m) -> dict:
         return s.run_neural(units, docs, folds, s.make_bilstm_tp(emb, seqs, max_epochs=6, patience=3))
 
     def cv_ft(units, docs, folds, s):
-        return s.run_neural(units, docs, folds, s.make_ft_tp("mbert", epochs=2, device="cpu", load_model=load_model,
+        return s.run_neural(units, docs, folds, s.make_ft_tp("mbert", epochs=2, device=device, load_model=load_model,
                                                              load_tokenizer=load_tok))
     return {"tfidf_lr": (cv_lr, lambda: m.lr_builder(lambda units: (lambda u: u["text"].tolist()), sc.make_tfidf_lr)),
             "bilstm": (cv_bilstm, lambda: m.bilstm_builder(emb, tokenize, max_epochs=6, patience=3)),
-            "mbert_ft": (cv_ft, lambda: m.ft_builder("mbert", epochs=2, device="cpu", load_model=load_model,
+            "mbert_ft": (cv_ft, lambda: m.ft_builder("mbert", epochs=2, device=device, load_model=load_model,
                                                      load_tokenizer=load_tok))}
 
 
@@ -316,6 +329,23 @@ def g_units(m, chk) -> None:
     chk(got["doc_id_v3"].is_unique and len(got) == len(v5), "по одной единице на документ")
 
 
+def g_device(m, chk) -> None:
+    chk(ft_device({}) == "cpu", "устройство дообучения по умолчанию — cpu")
+    chk(ft_device({FT_DEVICE_ENV: "mps"}) == "mps", f"{FT_DEVICE_ENV}=mps → mps")
+    chk(raises(ft_device, {FT_DEVICE_ENV: "cuda"}) and raises(ft_device, {FT_DEVICE_ENV: "auto"}),
+        "другое значение (cuda, auto) — отказ: устройство F1 называется явно")
+    for how, dev, env in (("аргумент", "mps", {}), ("окружение", None, {FT_DEVICE_ENV: "mps"})):
+        seen: list[tuple[str, str]] = []
+        fake_s = types.SimpleNamespace(make_ft_tp=lambda name, **k: seen.append(("cv", k["device"])),
+                                       run_neural=lambda *a, **k: None)
+        fake_m = types.SimpleNamespace(ft_builder=lambda name, **k: seen.append(("final", k["device"])))
+        with mock.patch.dict("os.environ", env):
+            cv, make_builder = kinds(fake_m, device=dev)["mbert_ft"]
+        cv(None, None, None, fake_s)
+        make_builder()
+        chk(seen == [("cv", "mps"), ("final", "mps")], f"{how}: CV и финал дообучения получают одно устройство ({seen})")
+
+
 MUTANTS = [  # (имя, якорь, замена, группа)
     ("скоринг kz-половины", 'units[units["half"] != "kz"]', 'units[units["half"] != "ru"]', g_units),
     ("без температуры", "p, q, _ = sc.probabilities(fitted, units)", "q, p, _ = sc.probabilities(fitted, units)", g_reproduce),
@@ -327,10 +357,10 @@ MUTANTS = [  # (имя, якорь, замена, группа)
 
 
 def main() -> None:
-    print("sentiment_final: финальное обучение и скоринг v5 — те же функции, что в CV")
+    print(f"sentiment_final: финальное обучение и скоринг v5 — те же функции, что в CV; дообучение на {ft_device()}")
     for title, g in (("F0 рефакторинг CV", g_refactor), ("F1 воспроизведение фолда", g_reproduce),
                      ("F2 происхождение", g_provenance), ("F3 final", g_final), ("F4 score", g_score),
-                     ("F5 единицы v5", g_units)):
+                     ("F5 единицы v5", g_units), ("F6 устройство дообучения", g_device)):
         print(f"\n[{title}]")
         g(load_module(MODULE.read_text(encoding="utf-8"), "sentiment_final_under_test"), check)
     print("\n[N мутанты модуля]")
