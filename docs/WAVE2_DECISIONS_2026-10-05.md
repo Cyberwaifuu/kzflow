@@ -3163,3 +3163,58 @@ No sentiment CV, dry run or scoring has run (`logs/sentiment_v1/` does not exist
 - **Where it is written:** in the main tree on Windows.
   - No CV is running, and no CV machine is chosen.
   - The chain grid runs in its own worktree (`sp_worktrees/chain_v1`, `0bb0bdb`), which the main tree does not touch.
+
+## Amendment to `3053893`: the (a) consequence re-compared on the set criteria; cells (c) and (d); the source of 0.075 (2026-10-29, 06:25 +05:00)
+
+**What had been read when this was recorded.**
+- No output of the running grid had been read: no log line and no summary of the full run started from `0bb0bdb`.
+- Of the smoke run (5 replications per cell, on v1 p, after `3053893` and before the full run), the last line of each log was seen. That is one cell per set:
+  - `N2f6_G_v0_pattern`: chain 0/5, P1 1/5, P2 0/5, D 1/5;
+  - `N2f6_G_d_alpha`: chain 0/5, P1 1/5, P2 0/5, D 0/5.
+- Also seen were the input fields of the smoke summaries: documents, labelled documents, keyword-pass share, mean p and mean q by layer.
+- No other rate was seen.
+
+**1. Why the (a) consequence is re-compared.**
+- `3053893` (point 4) rejected option (3), p′ as the relevance input of the main deconvolution series, as «not literal», citing `6649ac8`.
+- The set criteria of this decision are:
+  - chosen before the run (hard);
+  - literal compliance with the note of 2026-10-13;
+  - validity of the reported path-2 result;
+  - earliest finish.
+- `6649ac8` is not among them, and it was made without any evidence on size under miscalibration. A conditional rule recorded before the grid results extends it rather than contradicts it.
+- The comparison below uses the set criteria only.
+
+**2. Options for (a)** (the scenario «estimator on raw p, truth σ(logit p + α)»).
+
+| option | chosen before the run (hard) | literal compliance with the note of 2026-10-13 | validity of the reported path-2 result | finish |
+|---|---|---|---|---|
+| (0) reported only, like the stress cells | yes | yes | lowest: the result is stated without qualification even if size fails under (a) | equal |
+| (1) a limitation of the path-2 result only | yes | yes | the result stays a level-0.05 claim, with a caveat | equal |
+| (2) the path-2 result stated as not size-controlled under that calibration (`3053893`) | yes | yes | states exactly what (a) shows | equal |
+| **(3c) the conditional rule below** | yes | **yes** | **highest:** equal to (2) in every outcome, except when (a) fails and (c) and (d) both hold. Then the decision series is size-controlled under both simulated calibrations (raw truth and α truth), instead of being stated as not size-controlled | **equal:** the α file and the α series are built anyway as the robustness variant; no extra compute |
+
+- Literal compliance: the note of 2026-10-13 requires the conclusions about (b) to be recomputed with the final classifier before (b) is chosen or rejected. The rerun is that recomputation. No option chooses or rejects (b), so all four comply.
+- **Chosen: (3c).**
+  - It replaces the choice for (a) in `3053893`, point 4.
+  - The consequence for (b), the slope cells, is unchanged: option (2).
+
+**3. The rule (3c)**, applied mechanically once the grid is done.
+- «Holds size» is as defined in `3053893`, point 3: P2 <= 0.075 in all 16 cells of the scenario.
+- **(a) holds size:** raw p stays the relevance input of the main deconvolution series. (c) and (d) are reported only.
+- **(a) fails, and (c) and (d) both hold size:** p′ = σ(logit p + α_layer), with the `6649ac8` values, becomes the relevance input of the main deconvolution series. Raw p is reported as robustness.
+  - Scope: only the deconvolution series on which the chain test decides. The other series keep raw p as main (`6649ac8`).
+  - In practice: the chain-test decisions come from `logs/series_v1_alpha/deconvolution.parquet`; the run on `logs/series_v1/` is reported as robustness.
+  - **The switch is justified by size control only.** Cells (c) and (d) are null cells (path 2 = 0), so the power of the p′ estimator was not simulated.
+- **(a) fails, and (c) or (d) fails:** the consequence of `3053893` stands. The path-2 result is stated as not size-controlled under the α-shift calibration, with the maximum P2 rate and its cell. The chain result carries the same statement where the chain rate in such a cell exceeds 0.075.
+
+**4. Cells (c) and (d) are in the running grid.**
+- They are the scenarios `c_alpha` and `d_alpha` of the set `added` (`tests/_chain_v1_mc.py`, `0bb0bdb`).
+- Each covers the 16 path-2-null cells (N0, N2, N2f, N2f6 x L1, L5, U, G), with seeds 9000-9999, R = 1,000 and no CBB.
+- No extra run and no extra runtime. Machine: the Windows laptop of `3053893`, point 6.
+
+**5. The source of 0.075.**
+- R7 of «Chain simulation: design» (`8677fe7`, 2026-10-19), verbatim:
+  > - **R7, thresholds.** 0.075 with an MCSE of about 0.007 at R = 1,000. A size of exactly 0.075 passes (<=, with a 10⁻¹² tolerance), as in E17.
+- R1 and R2 use it («<= 0.075»). Its origin is the blogger-test selection rule (§11, «Selection rule, stated before the run and applied mechanically to the results», `d3b1a86`, 2026-10-14), verbatim:
+  > 1. **Size criterion.** Keep the tests whose size is <= 0.075 in every null cell of the deconvolution series. The plain-series cells are reported but excluded from the rule, because their size failure comes from the mood, not from the test.
+- **For the added cells, 0.075 was set in `3053893`** (point 3), by carrying R7 over, together with the definition «holds size» (all 16 cells). R1-R2 do not cover the added cells.
