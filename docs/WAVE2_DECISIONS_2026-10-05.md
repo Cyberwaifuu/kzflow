@@ -3526,3 +3526,122 @@ No sentiment result exists (`logs/sentiment_v1/` does not exist). No code was ch
   - If it shows MPS inference is not bitwise repeatable, the tolerance for F1 on MPS is stated in a record before the F1 run.
   - If it shows bitwise inference but F1 on MPS still fails bitwise, that failure is reported. The tolerance is then stated in a record before a rerun.
   - CPU cases stay bitwise.
+
+## Robustness variants and the chain test: subset diagnostics, choice by comparison; θ for the article (2026-10-29, 16:53 +05:00, before any sentiment result)
+
+No sentiment result exists (`logs/sentiment_v1/` does not exist). Everything below was read or computed on v1 p (`447a71c0...`), v5 and the flag file. No sentiment input was used.
+
+**1. The recorded variants: what each is built on, and whether the chain test runs on it now.**
+
+| variant | recorded in | series | chain test now |
+|---|---|---|---|
+| main | `scripts/sentiment_series.py` (`249ed16`) | p-weighted | run and reported, no decision, no CBB (`sentiment_chain.py`, `a291cf7`) |
+| deconvolution | §7 (b), §11, `3053893` | deconvolution | **the decisions** (with the CBB); size from the recorded grid |
+| `hard_threshold` | `249ed16` | threshold: weight 1{p >= 0.1861} | no |
+| `ru_only` | `249ed16` | p-weighted | no |
+| `gov_three_bodies` | §11 «Robustness variants», item 1; `249ed16` | p-weighted, daily, S_gov carried forward. §11 item 1 says «by weekdays or by weeks» | no |
+| `weekly` | `249ed16` | p-weighted, 40 weeks (Mon-Sun) | no |
+| `host:<group>`: blogger (15 hosts), government (3), news (5) | `249ed16` | p-weighted | no |
+| `no_coordinated` | `249ed16`, `6ad2923` | p-weighted | no |
+| S_gov without charity and CSR posts | §11 «Robustness variants», item 2 | **not implemented**. §11: «each variant re-runs the primary analysis» | no |
+| α | `6649ac8`, `d4581d4` | every series above on p′ (`logs/series_v1_alpha`) | on the α deconvolution series, as robustness; size from the added cells (c) and (d) |
+
+- **`weekly`.** The recorded chain test is not defined for it: lags 1-7 days on 274 daily periods (`read_series` refuses any other length). On 40 weeks it would be a test with lag unit = week that was never specified or simulated.
+- **`hard_threshold`.** The chain grid did not simulate it: `_chain_mc.SERIES = ("plain", "deconv")`. The `thr` series of `doc_series_mood` uses τ = 0.7 and was never tested. So any chain test on `hard_threshold` is reported only descriptively, as not size-controlled. The p-weighted plain series reached a path-2 size of 0.269 on v1.
+- **The grid's size results were obtained on the full set only.** They do not cover any document subset.
+
+**2. Subset diagnostics on v1 p** (`deconvolution_series`, 274 days). Columns: documents per layer-day (median / minimum), empty layer-days, minimum a - b over non-empty layer-days. The full set is the grid's input.
+
+| variant | government | blogger | mass | degenerate |
+|---|---|---|---|---|
+| **full set** | 95.5 / 34; 0; **0.1232** | 192.5 / 39; 0; **0.1581** | 830 / 105; 0; **0.1347** | no |
+| `ru_only` | 37 / 10; 0; **0.0519** (6 days below) | 157 / 31; 0; 0.1811 | 716 / 90; 0; **0.1063** (1 day below) | **yes** |
+| `gov_three_bodies` | 20.5 / 0; **3 empty**; **0.0000** (45 days below; 1 single-document day) | as full | as full | **yes** |
+| `no_coordinated` | as full | as full | 830 / 105; 0; 0.1347 | no |
+| without charity/CSR (388 government posts) | 94.5 / 33; 0; 0.1232 | as full | as full | no |
+| `host:blogger` | as full | as full | 258 / 32; 0; **0.1344** (1 day below) | **yes** (by 0.0003) |
+| `host:news` | as full | as full | 524.5 / 60; 0; **0.0680** (4 days below) | **yes** |
+| `host:government` | as full | as full | 0 / 0; **256 empty**; 176 documents | **yes**; the chain test is not defined (S_mass is not carried forward) |
+| α (full set, p′) | 0.1213 | 0.1543 | 0.1443 | no: its grid (cells (c), (d)) used p′, so this is its grid's minimum |
+
+- **«Degenerate»** means an empty layer-day, or a - b below the grid's minimum **in the same layer**.
+  - Per layer, because the noise 1/(a - b) acts with that layer's σ² and counts.
+  - Against the overall minimum (0.1232), only `host:blogger` would change, to not degenerate.
+- On a single-document layer-day, a - b = 0 exactly: a = b = p. The production series flags it (`<series>_degenerate`).
+
+**3. Options** (the variant definitions, document subsets and parameters are unchanged in every option).
+
+| option | 1. the variants test the reported inference (the chain test on the deconvolution series) | 2. literal compliance with the recorded list | 3. finish |
+|---|---|---|---|
+| (i) the deconvolution series on each subset, same estimator, chain test, no size claim; replaces the p-weighted subset variants | partly: same test and estimator, but no size result. The full-set size does not cover subsets whose a - b goes down to 0.052 (`ru_only`) or 0.068 (`host:news`) | no: drops the recorded p-weighted variants | code only |
+| (ii) as (i), plus the 32 recorded path-2-null cells rerun on each subset's p | **yes**: same test, same estimator, and each subset's own size result | no: drops the p-weighted variants | code + grid ~ 3-4.5 h wall (below) |
+| (iii)+(i) the p-weighted variants unchanged; deconvolution versions from (i) added | partly, as (i) | **yes**: the p-weighted variants as recorded; §11 items 1-2 «re-run the primary analysis» | as (i) |
+| **(iii)+(ii)** | **yes** | **yes** | as (ii). The grid runs before the CV on the machine not running it. It does not delay the main chain test, which needs the CV and v5 scoring first |
+
+- **Chosen: (iii)+(ii).** It is the only option first on both criteria 1 and 2, so criterion 3 is not reached.
+- **Rejected:**
+  - (i) and (ii): not literal, since they drop the recorded p-weighted variants;
+  - (iii)+(i): a variant's chain result would carry no size result on its own subset.
+
+**4. What is built and run** (code tests-first, committed before the CV checkout is fixed).
+- **Series** (`build_all`):
+  - every recorded variant unchanged;
+  - added: `no_charity`, the p-weighted S_gov without charity and CSR posts, with the §11 markers as written (`благотвор|марафон|инклюзи|қайырымдылық|демеушілік|charity|samruk-kazyna trust`, Python `re`, case-insensitive, government layer only);
+  - added: `deconvolution:<v>` for each document-subset variant `v` ∈ {`ru_only`, `gov_three_bodies`, `no_coordinated`, `no_charity`, `host:<group>`}. Each is the production deconvolution on that subset, S_gov carried forward as in the main deconvolution series;
+  - `series_summary.json` gives, per variant and layer: empty layer-days, minimum a - b, the full set's minimum and the degenerate flag.
+- **Chain test** (`sentiment_chain.py`):
+  - the decisions stay on `deconvolution`, and `main` stays reported;
+  - added, with a `--variants` option: the chain test on each `deconvolution:<v>` (same settings as the decision run, including the CBB) and on `hard_threshold` (descriptive, not size-controlled);
+  - a series that cannot be tested (an empty S_blog or S_mass day, or a non-finite value) is reported as «not defined» with the reason;
+  - the α directory is run as recorded: decisions on its `deconvolution` only.
+- **Subset grids** (`tests/_chain_subset_mc.py`):
+  - the 32 recorded path-2-null cells (N0, N2, N2f, N2f6 x L1, L5, U, G x calibrated / miscalibration) on each testable subset: `ru_only`, `gov_three_bodies`, `no_coordinated`, `no_charity`, `host:blogger`, `host:news`;
+  - only the documents change (days, layers, v1 p, `keyword_pass` of the subset). μ and σ² stay the pinned full-set values (labels at `95f6f91`);
+  - seeds 9000-9999, R = 1,000, no CBB (the decisions do not depend on it);
+  - S_gov is carried forward on empty days, as in production. This changes nothing on the full set, which has no empty layer-day;
+  - **guard:** the full set run through the same code must reproduce `chain_v1.json` exactly in every decision rate of both series, for N2 L1 calibrated and N2 L1 miscalibration. Otherwise the run stops.
+  - `host:government` is not run: no daily S_mass.
+- **Runtime** (estimate, stated before the run):
+  - 6 subsets x 32 cells x 1,000 replications;
+  - at the full-set rate without CBB (0.170 s per replication with two processes, the added cells of `0bb0bdb`) ~ 9.1 h of process time, an upper bound since the subsets are smaller;
+  - three parallel processes ~ 3-4.5 h of wall time;
+  - a smoke run (5 replications) measures the rate first.
+  - **Machine:** the Windows laptop (i5-8250U), from a clean worktree at the commit of the code, 2026-10-29/30, before any CV run. The results are recorded before any sentiment result.
+
+**5. Consequences, recorded before the subset grids run.**
+- **A subset holds size** if P2 <= 0.075 in all its 32 cells (R7, 10⁻¹² tolerance).
+- **Holds:** the chain result on its deconvolution series is reported as a robustness check with a size result on that subset.
+- **Fails:** that variant's path-2 and chain results are stated as not size-controlled on that subset, with the maximum P2 rate and its cell. Where the chain rate in such a cell also exceeds 0.075, the chain result carries the same statement.
+- **The degenerate flag** is reported next to every variant, in every case.
+- **Nothing here changes the main test.**
+- **Not size-controlled in any case:** `hard_threshold` (not simulated), `weekly` (chain test not defined) and `host:government` (not defined).
+
+**6. Deviations from the recorded specification, with the reason.**
+- **`gov_three_bodies` runs the primary analysis on the daily series**, not «by weekdays or by weeks» (§11 item 1).
+  - The recorded chain test is defined only on the 274 daily periods.
+  - The daily construction with S_gov carried forward is the one in the code since `249ed16`.
+  - It is flagged degenerate: 3 empty days, 45 days with a - b below the full set's minimum, and 1 single-document day.
+  - The p-weighted daily series is unchanged.
+- **No other deviation.** The p-weighted variants, the α variant and `hard_threshold` are as recorded. The deconvolution versions, the charity variant's implementation and the subset grids are additions.
+
+**7. θ for the article: one definition, and the three recorded ranges reconciled.**
+
+| record | statistic | cells | values | correct? |
+|---|---|---|---|---|
+| §11, chain-grid results (v0, `2decf95`) | median θ̂ and CBB coverage | P x 4 lag forms (4 cells) | median 0.043-0.055 against 0.070 (i.e. -0.38 to -0.22 relative); coverage 0.90-0.93 | yes, for P |
+| `40dd993`, point 3 | relative median bias (median θ̂ - θ)/θ | P and Pf x 4 (8 cells) | v1 -0.37 to -0.16; v0 -0.38 to -0.17 | yes, for P and Pf |
+| `e913885`, point 1 | median bias, absolute and relative | P, Pf, Pf6, M x 4 (16 cells) | v1 -0.027 to -0.010 (-39 % to -14 %); v0 -0.028 to -0.007 (-40 % to -11 %) | yes. It omitted the undercoverage statement, which is added below |
+
+- The three ranges differ only in their cells. None is wrong, and no record is corrected.
+- **The article's definition:**
+  - relative median bias (median θ̂ - θ)/θ and the coverage of the 95 % CBB interval;
+  - over the 16 cells with θ = 0.07: P, Pf, Pf6 and M x 4 lag forms, calibrated relevance, CBB with B = 199.
+- **Values, v1:**
+  - relative median bias -39 % to -14 % (median over the cells -24 %);
+  - coverage 0.882-0.922 (mean 0.907; MCSE ~ 0.01 per cell).
+  - **The interval undercovers:** it is 2.8-6.8 percentage points below its nominal 95 %, in every cell by more than 3 MCSE.
+  - v0: -40 % to -11 %; coverage 0.886-0.932.
+- **Wording for the article:**
+  - The product θ is attenuated: its median estimate lies 14-39 % below the true value across the 16 simulated cells where θ ≠ 0.
+  - The circular-block-bootstrap interval with nominal level 95 % covered θ in 88-92 % of replications, i.e. it undercovers by 3-7 percentage points.
+  - It is reported as an approximate interval with this undercoverage stated, never as a 95 % interval without it.
