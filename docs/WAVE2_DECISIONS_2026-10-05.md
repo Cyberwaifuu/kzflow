@@ -3806,3 +3806,88 @@ For comparison, the full set (`chain_v1.json`): over the same 32 cells, P2 max 0
 - logs: `run_subset_1.txt` `db646d3b`, `run_subset_2.txt` `5edf1d82`, `run_subset_3.txt` `e874efa4` (shows the stop in `gov_three_bodies`), `run_subset_gov.txt` `492c3980`.
 
 Both worktrees were removed. The data hashes in the main tree are unchanged: v5 `a726e96d`, v0 `dc44eb06`, v1 `447a71c0`, `coordinated` `ff826f8a`.
+
+## Sealed package PDF rewritten on 2026-10-29 and restored; article wording on the subset sizes; `GAP_MIN` as a numerical guard; F1 on the Mac (2026-10-29)
+
+**1. The sealed package PDF.**
+
+**What and when.**
+- `data/annotation/agreement_v13/sealed/package/labelling_brief_v1.3.pdf` was found with SHA-256 `25c7eee8...` and 762,428 bytes.
+- It is recorded as `53eb749c...`, 561,193 bytes: `c6d3457`, the package manifest, the pre-registration `package.pdfs` and `agreement_v13_rules_pdfs.json`.
+- Last write: 2026-10-29 19:23:34 (+05:00). Its creation time is unchanged (2026-10-23 22:51:27), and the package folder has not changed since 2026-10-23 22:51:27. So the file was rewritten in place, not replaced.
+- The `conftest` guard of the full pytest run on `1c8f519` caught it, at the teardown of `test_sentiment_final`.
+
+**What changed.**
+- It is not an incremental update. The common prefix with the original is 10 bytes; there is one `%%EOF`; `startxref` still reads 513,428 although the file is longer, so the cross-reference table is broken.
+- Neither file has annotations, comments, signatures, form fields or XMP metadata.
+- The document information is identical: Producer `Skia/PDF m154`, Creator Chrome, CreationDate = ModDate = 2026-10-23 17:50:35 UTC, the title, 27 pages.
+- The changed file is the original read as UTF-8 text and written back, verified byte for byte:
+  - invalid bytes became U+FFFD (102,520 replacements);
+  - CRLF and lone CR became LF;
+  - the text was written as UTF-8 with LF.
+- So this is a text read and write of a binary file, not an edit of its content.
+
+**Cause: not established.** It is none of the three named possibilities:
+- **Not a file saved from Telegram.**
+  - Four files were saved from Telegram Web into `logs/benchmark/` at 19:21:42-19:22:38. Each carries a `Zone.Identifier` (`web.telegram.org`); the PDF has none.
+  - A browser download renames a temporary file inside the target folder, and the package folder did not change.
+- **Not a rebuild by another process.**
+  - The package code writes the PDF as bytes (`write_once`), and the page and manifest are unchanged.
+  - In every working copy (main tree; worktrees `agreement`, `sentiment`, `step4`), the only writer of the package folder is the package step. The code that reads text with `errors="replace"` or writes with `newline="\n"` never writes back to the file it read.
+- **Also excluded:**
+  - the test runs: the pytest audit hook recorded no write by the pytest process, and only five project files changed between 19:15 and 19:30 (the four Telegram downloads and the PDF);
+  - VS Code: its local history has no entry for the file, and none between 19:00 and 19:45.
+- **Not excluded:**
+  - a write from another machine over the administrative share `C$`. The only shares are `C$`, `ADMIN$` and `IPC$`; SMB sessions and the Security log need administrator rights;
+  - a program not covered above.
+  - LF line endings are the default text write on macOS and Linux. That is consistent with a write from the Mac, but not proof.
+
+**Restoration.**
+- Evidence copy first, outside the project, hash verified.
+- Source (a), the git blob `e6823603` of `data/annotation/agreement_v13/pdf/labelling_brief_v1.3.pdf` in `c6d3457`. The sealed path itself is git-ignored.
+- After copying: SHA-256 `53eb749c...`, 561,193 bytes, equal to the record.
+- **Independent confirmation:** the author's Mac copy, taken before 29.10, has SHA-256 `53eb749cbfab64c91a6e1878ca9b7c4bd30cbbf6a52bb968583a8d7a02d07030` and 561,193 bytes.
+
+**Everything else matches its record.**
+- The package:
+  - page file `804b7bc9`;
+  - its embedded and recomputed self-hash `45397089`;
+  - `items_sha256` `b211fb6c`.
+- The superseded package: page, self-hash, items and its four PDFs.
+- The rules PDFs in `pdf/`.
+- The sealed key `fce9a677` and its salted commitment (`verify_sealed_key`); `doc_ids` `ee13fce3`.
+- The frozen agreement labels `6dc13d31` and events `81696c5d` (`frozen_ok`).
+- The coder-2 import record (export and page hashes).
+- The scored v5 `447a71c0` and the relevance v1 model `2415477b` (pre-registration, bands, draw report).
+- v5 `a726e96d`.
+- Wave 2: frozen labels `37ddfe65` and events `5d018a05`, the training copy `b4809ed9`, the items map `43f5a453`, and the drift commitment.
+- No other mismatch.
+
+**No result is affected.**
+- The second annotator labelled on 2026-10-24 from the original file.
+- The PDF is not an input to any computation. The agreement files that are inputs (frozen labels, sealed key, coder-2 import) match their records.
+
+**The two `conftest` ERRORs** in the full pytest run on `1c8f519` came from files being saved into the project during the run, not from the tests:
+- at the teardown of `test_sentiment_estimate`: `logs/benchmark/PROTOCOL_ADDITION.md` and `benchmark_fd191b9.log`;
+- at the teardown of `test_sentiment_final`: the two `benchmark_darwin_*.json` files and the PDF.
+- The two files rerun alone: PASS 246, FAIL 0.
+
+**2. Article wording: the degenerate flag and the subset grids.** Added to the article wording:
+- The degenerate flag was defined relative to the full-set grid: an empty layer-day, or a - b below the full set's minimum in the same layer.
+- Each subset variant now has its own grid on its own p, and its size result is the one reported.
+- `ru_only`, `host:blogger` and `host:news` are flagged degenerate but hold size on their own grids.
+- `gov_three_bodies` does not hold size (P2 up to 0.104), so its chain result is stated as not size-controlled.
+
+**3. The `GAP_MIN` rule (`1c8f519`) is kept.**
+- It is a numerical guard only. A layer-day with one document always gives a = b = p, so the estimator there is 0/0. The rule makes that day empty instead of NaN or ±inf by rounding.
+- It does not catch near-zero a - b (`gov_three_bodies` has government days at 2*10⁻⁶ and 8*10⁻⁶). Such days stay in and carry the full noise.
+- That is why size is reported per subset grid.
+
+**4. F1 on the Mac.**
+- **Command (zsh):** `SP_FT_DEVICE=mps venv/bin/python tests/test_sentiment_final.py`. `docs/REBUILD.md` and the test's docstring had the PowerShell form; both are corrected.
+- **Tolerance, recorded before any F1 run on MPS: bitwise.**
+- **Basis.**
+  - The Mac benchmark at `fd191b9`, `benchmark_darwin_20261029_170100.json` (device mps): 124 rounds of the `xlmr-512-emb-ckpt` fine-tune gave one logits SHA-256, a maximum absolute difference to round 1 of 0.0, and one training loss. Each round: 32 documents, micro-batch 4, accumulation 4, seed 42, from the pretrained state with a fresh optimizer.
+  - The CPU run on the Mac, `..._172110.json`: 56 rounds, likewise.
+  - This covers what the benchmark measured: one process, XLM-R, one short fine-tune. It does not cover the F1 path (training on the fold, save, load, scoring; mBERT).
+- **If F1 on MPS is not bitwise:** stop and report. Any tolerance is recorded before a rerun.

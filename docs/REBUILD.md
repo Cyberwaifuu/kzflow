@@ -58,7 +58,7 @@ The rules are in `docs/WAVE2_DECISIONS_2026-10-05.md`: «Sentiment selection onl
 - The chain test: `venv\Scripts\python scripts\sentiment_chain.py --series-dir logs/series_v1 --out logs/chain_v1/chain_test.json --variants`. `--variants` adds the chain test on every `deconvolution:<variant>` and, descriptively, on `hard_threshold` («Robustness variants and the chain test», 2026-10-29). For the α variant: `--series-dir logs/series_v1_alpha --out logs/chain_v1/chain_test_alpha.json`, without `--variants`, as recorded.
 - The chain grid on relevance v1 (2026-10-29): `venv\Scripts\python tests\_chain_v1_mc.py --set recorded` and `--set added` (from a clean worktree with the data hard-linked).
 - The subset grids (2026-10-29): `venv\Scripts\python tests\_chain_subset_mc.py --subsets <a>,<b>` for `ru_only`, `gov_three_bodies`, `no_coordinated`, `no_charity`, `host:blogger`, `host:news` (`--smoke` first; three processes of two subsets each) -> `logs/estimation_mc/chain_subset_<subset>.json`.
-- F1 on the Mac before the first CV run: `$env:SP_FT_DEVICE = "mps"; venv/bin/python tests/test_sentiment_final.py` (CPU models stay on the CPU). Any MPS tolerance is recorded before this run.
+- F1 on the Mac before the first CV run (zsh): `SP_FT_DEVICE=mps venv/bin/python tests/test_sentiment_final.py` (CPU models stay on the CPU). Tolerance, recorded 2026-10-29 before any F1 run on MPS: bitwise. If F1 on MPS is not bitwise, stop and report; any tolerance is recorded before a rerun.
 
 ## Data not in git: where it is and how to rebuild it
 
