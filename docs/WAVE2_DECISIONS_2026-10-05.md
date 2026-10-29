@@ -3645,3 +3645,56 @@ No sentiment result exists (`logs/sentiment_v1/` does not exist). Everything bel
   - The product θ is attenuated: its median estimate lies 14-39 % below the true value across the 16 simulated cells where θ ≠ 0.
   - The circular-block-bootstrap interval with nominal level 95 % covered θ in 88-92 % of replications, i.e. it undercovers by 3-7 percentage points.
   - It is reported as an approximate interval with this undercoverage stated, never as a 95 % interval without it.
+
+## Robustness variants and subset grids: code, smoke and runtime; the F1 device (2026-10-29, before any sentiment result)
+
+Implements the choice (iii)+(ii) of `59ffeda`, tests first. The code is in commit `09f2168`. No sentiment result exists.
+
+**1. Code.**
+- **`scripts/sentiment_series.py`.**
+  - `subset_masks`: one definition of the document-subset variants, used by both `build_all` and the subset grid.
+  - `no_charity`: the §11 markers as written, government posts only. 388 of the 26,977 government posts in v5.
+  - `deconvolution:<v>` for each document-subset variant: the production deconvolution on the subset, S_gov carried forward.
+  - `deconvolution_diagnostics` in `series_summary.json`: empty layer-days, minimum a - b against the full set's, per layer, the degenerate flag, and whether the chain test is defined.
+  - The recorded p-weighted variants are unchanged. `build` reads the v5 text only to compute the charity flag.
+- **`scripts/sentiment_chain.py`.**
+  - `--variants`: the chain test on each `deconvolution:<v>`, with the decision run's settings (CBB, seeds), plus the degenerate flag from the build summary.
+  - `hard_threshold` is run descriptively, labelled «not size-controlled: the chain grid did not simulate the threshold series».
+  - A series with an empty or infinite value is reported as «not defined», with the reason.
+  - Without `--variants` the run is unchanged (the α directory, as recorded).
+- **`tests/_chain_subset_mc.py`**: the subset grids as recorded in `59ffeda`, point 4, including the guard against `chain_v1.json` (`21951043...`).
+- **`tests/test_sentiment_final.py`**: `SP_FT_DEVICE` = `cpu` (default) or `mps`, for the fine-tuning case of F0 and F1. The CV run and the final run receive the same device. Any other value refuses, including `auto`, so the F1 device is always named. MPS without MPS fails (`resolve_device` raises); it never falls back to the CPU.
+
+**2. Tests** (each file failed first on the new checks; the mutants are in-memory negative controls).
+
+| file | checks | new mutants caught |
+|---|---|---|
+| `test_sentiment_series.py` | 105 (was 83) | subset deconvolution on all documents; `no_charity` without exclusion; case-sensitive markers; charity on any layer; degeneracy against the overall minimum; empty day not degenerate |
+| `test_series_build.py` | 30 (was 19) | in `sentiment_chain.py`: variants without the CBB; empty values not checked; degeneracy not from the summary |
+| `test_chain_subset_mc.py` | 23 (new) | no S_gov carry-forward; CBB in the cells; masks not aligned by `doc_id`; threshold without tolerance; empty mass day allowed |
+| `test_sentiment_final.py` | 41 (was 36) | negative controls run once: the final model ignores the device; the environment is not read; `auto` allowed. All three caught |
+| `test_sentiment_chain.py` | 24 (unchanged) | - |
+
+- **Full suite** (`SP_FULL_RUN=1`, 2026-10-29 17:13-17:40): pytest PASS 3,345, FAIL 2, NOT RUN 0; script mode (68 files) the same. The two failures are the known pair `test_paper_refs.py` D7 and V1.
+
+**3. Smoke of the subset grids** (5 replications per cell; three processes of two subsets; main tree, the code of `09f2168` before it was committed; 2026-10-29).
+- **What was seen.** The printed line per subset. Each rate is out of 5 replications, so 0.2 is one rejection.
+  - `ru_only`: P2 maximum 0.2 (N2f L1 miscalibration), mean 0.044, chain maximum 0;
+  - `gov_three_bodies`: P2 maximum 0.2 (N2f U calibrated), mean 0.094, chain maximum 0;
+  - `host:blogger`: P2 maximum 0.2 (N2 L5 calibrated), mean 0.006, chain maximum 0.2;
+  - `host:news`, `no_coordinated`, `no_charity`: all 0.
+- No consequence uses these values. The consequences were fixed in `59ffeda` before the smoke.
+- **Sanity:**
+  - documents: `ru_only` 229,943, `gov_three_bodies` 263,207, `no_coordinated` 282,963, `no_charity` 282,705, `host:blogger` 143,562, `host:news` 210,706;
+  - empty layer-days: only `gov_three_bodies`, 3 government days, carried forward;
+  - 267 rows per regression in every cell.
+- **Runtime** at R = 1,000, projected from the smoke (three processes in parallel):
+
+  | subset | `ru_only` | `gov_three_bodies` | `no_coordinated` | `no_charity` | `host:blogger` | `host:news` |
+  |---|---|---|---|---|---|---|
+  | hours | 1.09 | 1.24 | 1.29 | 1.19 | 0.73 | 1.09 |
+
+  - In all: 6.6 h of process time.
+  - Three processes: `no_coordinated` + `host:blogger`, `no_charity` + `host:news`, `ru_only` + `gov_three_bodies`, each with the guard (~ 5 min).
+  - **~ 2.5 h of wall time.** That is within the estimate of `59ffeda` (3-4.5 h), which was an upper bound.
+- **Machine:** the Windows laptop (i5-8250U), a clean worktree at `09f2168` with the data hard-linked. No CV is running.
