@@ -3076,3 +3076,56 @@ Recorded before the rerun's code is written and before any smoke or full run. No
 - With the guard (~ 7 min), the full run is expected to take ~ 3.9 h of wall time, on the machine of point 6.
 - The input summary equals `chain.json`'s: 283,093 documents, 233 labelled, keyword-pass share 0.3094. v1 p has the v0 document order and no empty value.
 - Tests `tests/test_chain_v1_mc.py`: failing first (the module did not exist), then 38 checks pass in both modes, 7 mutants caught.
+
+## The `coordinated` flag: parameters fixed and timing chosen by comparison (2026-10-29, before any sentiment result)
+
+No sentiment CV, dry run or scoring has run (`logs/sentiment_v1/` does not exist), so no sentiment result has been seen.
+
+**1. The proposal, verbatim** (`docs/COORDINATION_SIGNALS_2026-09-29.md`, «Proposed flagging rule», `b2ea2b4`):
+
+> **Rule.** A comment is flagged when it belongs to a **cluster of near-duplicate comments posted by at least 3 distinct accounts within 24 hours**. In detail:
+>
+> 1. **Normalise** the text: lower-case it; remove URLs, @mentions, digits, punctuation and emoji; collapse whitespace. Only comments of at least **30 normalised characters** take part, because short stock replies («Согласен полностью») repeat across accounts naturally.
+> 2. **Link** two comments when their character-5-gram Jaccard similarity is at least **0.8**. A cluster is a connected component of such links.
+> 3. **Flag** every comment inside any **24-hour** window of the cluster that holds comments from at least **3 distinct accounts**.
+>
+> **Implementation.** MinHash (64 permutations, 16 bands x 4 rows, seed 20260929) proposes candidate pairs, and every pair is checked by exact Jaccard similarity. In a bucket of more than 200 texts, each text is compared with the first one only.
+>
+> **Status: proposal.** The parameters are to be fixed in the pipeline specification before any regression is run. How flagged comments are then treated (excluded, down-weighted, or used for a with/without robustness run) is part of that decision.
+
+- **The planned robustness set** (`scripts/sentiment_series.py`, `249ed16`) holds the variant `no_coordinated`: the three series without the flagged comments. `build_all` refuses to build without the `coordinated` column, so the variant is never dropped silently.
+
+**2. Options.**
+
+| option | parameters fixed before any sentiment result, as written (hard) | does not delay the main chain test | keeps the planned robustness set complete | finish |
+|---|---|---|---|---|
+| (A) fix them now; implement after the main chain result | yes | yes. `build_all` requires the column, so the main build needs a code change to run without it | yes, later | the variant comes after the chain result |
+| **(B) fix them now; implement before the main chain test** | yes | **yes:** about 0.5 day of code and tests, written while the chain grid and the sentiment CV run (>= 19 h of CV compute); the rule itself runs in minutes on the 211,742 comments | yes | **earliest:** the variant is built with the main series |
+| (C) drop `no_coordinated` (a change to the planned robustness set) | yes (no parameters) | yes | **no** | earliest, but the set is incomplete |
+
+- **Chosen: (B).**
+  - All three options meet the hard constraint and do not delay the main chain test.
+  - (C) does not keep the robustness set complete.
+  - Between (A) and (B), (B) finishes first and needs no change to `build_all`.
+- **Rejected:**
+  - (A): later, for no gain;
+  - (C): breaks the planned robustness set.
+- The main series and the chain test do not depend on the flag: only the variant excludes flagged comments. If the code is late, the main chain test does not wait for it.
+
+**3. The fixed specification** (the proposal as written; nothing tuned on data).
+- **Domain:** every comment of v5 (`source` = `telegram_comment`, layer mass: 211,742). Account = `user_hash` (in `raw_metadata`). Time = `date` (UTC).
+- **Normalisation:** lower-case; remove URLs, @mentions, digits, punctuation and emoji; collapse whitespace. Comments with fewer than 30 normalised characters take no part.
+- **Link:** character-5-gram Jaccard >= 0.8 on the normalised text. A cluster is a connected component.
+- **Flag:** every comment inside any 24-hour window of its cluster that holds comments of >= 3 distinct accounts.
+- **Candidates:** MinHash, 64 permutations, 16 bands x 4 rows, seed 20260929. Every candidate pair is checked by exact Jaccard. In a bucket of more than 200 texts, each text is compared with the first one only.
+- **Treatment:** the with/without robustness run, which is one of the three treatments the proposal names and the one the planned robustness set holds.
+  - The main series keep the flagged comments.
+  - The variant `no_coordinated` excludes them.
+  - Neither exclusion from the main series nor down-weighting is chosen. Both would change the main analysis, which no record plans.
+- **Reading of «any 24-hour window»** (implementation; the proposal does not say): windows start at a comment of the cluster and are closed, so t_j - t_i <= 24 h. Every qualifying window can be shifted to start at its earliest comment, so this covers every window.
+- **Implementation details the proposal leaves open** (none of them is a parameter of the rule; they affect only which candidate pairs MinHash proposes):
+  - the hash of a 5-gram;
+  - the permutation family;
+  - which characters count as emoji and punctuation (Unicode categories).
+  - They are fixed in the code before it runs on the corpus.
+- The flag is computed from v5 comments only; no sentiment score enters it.
