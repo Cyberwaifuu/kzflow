@@ -3949,3 +3949,115 @@ Both worktrees were removed. The data hashes in the main tree are unchanged: v5 
 - **Full suite**, both modes (69 files): PASS 3384, FAIL 2, NOT RUN 0.
   - The two failures are the known `test_paper_refs` D7 and V1 (paper build).
   - No `conftest` error. The read-only attributes broke no test.
+
+## Mac benchmark read; projections; machine and devices chosen; parallel count; the final move (2026-10-29, before the CV checkout is fixed)
+
+**1. The Mac benchmark files** (`logs/benchmark/`, SHA-256 verified against the author's values):
+
+| file | run | SHA-256 |
+|---|---|---|
+| `benchmark_darwin_20261029_170100.json` | (a), `--device auto` -> MPS | `948f1a63...` |
+| `benchmark_darwin_20261029_172110.json` | (b), CPU, 4 threads | `18d49ecd...` |
+| `PROTOCOL_ADDITION.md` | protocol | `2b884bac...` |
+| `benchmark_fd191b9.log` | job log | `3a4b1d9e...` |
+
+- Both runs were on battery: 60 % at the start of (a), 48 % at the start of (b). Low Power Mode was off.
+- The sustained-load check (c) is postponed to AC, before the first CV run, as recorded in `PROTOCOL_ADDITION.md`.
+- **Rates** (per unit = per document; 32-document fine-tune, 300-document LaBSE):
+
+| run | rate used | FT train, s/unit | FT inference, s/doc | LaBSE, docs/s |
+|---|---|---|---|---|
+| Windows `fd191b9`, CPU | median (as in `6a9357e`) | 5.721 | 0.672 | 3.59 |
+| Mac (b), CPU 4 threads | median (no drift: last/first round 0.96) | 0.399 | 0.059 | 44.5 |
+| Mac (a), MPS | **late run** (rounds in the last 300 s; the round time rose 8.3 -> ~ 10 s) | 0.167 | 0.033 | 80.6 |
+
+- **Device-specific outputs.** On MPS all 124 rounds gave identical logits within one run (one SHA-256, maximum difference 0.0). The CPU run likewise (56 rounds). But the MPS and CPU training losses differ (1.08627 against 1.11154). So a model's outputs are device-specific.
+
+**2. Projections** (hours; method of `6a9357e`).
+- **Method.** Windows hours at the `fd191b9` speed x the Mac/Windows ratio of the matching component: FT train for CV and final training, FT inference for scoring, LaBSE for the e5 store.
+- **Unit counts** (`6a9357e`): CV and final training on 765 units (722 on-topic documents + 43 kz halves). Scoring on 283,093 units: the recorded rule is «all 283,093 v5 documents ... Parallel posts use the Russian half» (record «Remaining code...», `score`; `SENTIMENT_MODEL_DESIGN`: the document's S is the ru half). So one unit per document, of which 2,000 are parallel. The e5 store (record G, option (a)) is 283,093 + 43 kz halves = 283,136 encodings.
+- **Labels:**
+  - M = measured model (XLM-R in the benchmark);
+  - S = scaled, not measured: `mbert_ft` by the XLM-R ratios; `bilstm`, `tfidf_lr` and `e5_lr` by the CPU transformer ratios;
+  - L = LaBSE as a stand-in for the e5 encoder.
+
+| step | model | Windows CPU | Mac CPU | Mac MPS |
+|---|---|---|---|---|
+| e5 store, full (a) | e5-small (L) | 2.46 (measured 2026-10-12) | 0.20 (<= 1.77 at LaBSE throughput) | 0.11 (<= 0.98) |
+| CV | `mbert_ft` (S) | 13.45 | 0.94 | 0.39 |
+| CV | `xlmr_ft` (M) | 10.47 | 0.73 | 0.31 |
+| CV | `bilstm` (S) | <= 0.78 | 0.05 | - |
+| CV | `tfidf_lr`, `e5_lr` (S) | minutes | minutes | - |
+| final training | `mbert_ft` / `xlmr_ft` | 3.40 / 2.60 | 0.24 / 0.18 | 0.10 / 0.08 |
+| final training | `bilstm` / LR | <= 0.78 / minutes | 0.05 / minutes | - |
+| scoring v5 (283,093) | `mbert_ft` / `xlmr_ft` | 45.90 / 39.20 | 4.01 / 3.43 | 2.25 / 1.92 |
+| scoring v5 | `bilstm` / `tfidf_lr` / `e5_lr` | 0.23 / 0.08 / minutes | 0.02 / 0.01 / minutes | - |
+
+- **Totals, CV of all five + final training + scoring of the selected model:**
+
+| machine and devices | LR or BiLSTM | `xlmr_ft` | `mbert_ft` |
+|---|---|---|---|
+| Windows, CPU | 24.9-25.8 | 66.6 | 74.1 |
+| Mac, MPS for transformers, CPU for the rest | 0.8 | 2.8 | 3.1 |
+| Mac, CPU only | 1.7-1.8 | 5.3 | 6.0 |
+
+
+**3. Machine: by comparison.**
+- **Hard constraints:**
+  - CV of all five, selection, final training and v5 scoring on one machine;
+  - one device per candidate across all its folds, its final training and its scoring;
+  - F1 bitwise on that machine and device (`5581d0a`).
+- **The one-device rule is enforced by the code:** the fold-part key holds the device; `select` compares fold devices; final training refuses a device other than its OOF fold devices; scoring uses the final model's device.
+- **Options** (a split of the stages across machines violates the first hard constraint and is not an option):
+
+| | Windows laptop, CPU | **Mac** |
+|---|---|---|
+| hard constraints | F1 passes bitwise on Windows CPU (full suite) | F1 on the Mac's CV devices **pending**. The choice holds only if it passes; otherwise stop and report (`5581d0a`) |
+| 1. expected date of the chain-test result | from 2026-10-30: ~ 2026-10-31 to 11-01 (LR or BiLSTM selected), ~ 2026-11-02 to 11-03 (transformer) | from 2026-10-30: about one working day of transfer, checks (full suite, F1, (c)) and the kz-halves store code, then ~ 1-4 h of compute (e5 store, CV, final, scoring). ~ 2026-10-31 for any selected model |
+| 2. future reproducibility | the laptop is given away after this semester; no rerun on the same machine afterwards | the Mac stays |
+| 3. operational risk | the unexplained in-place rewrite of the sealed PDF on this machine (cause not established); 25-74 h unattended runs | the move itself (checked against the SHA-256 manifest); MPS repeatability across processes not yet measured (F1 pending); thermal behaviour on AC (c) pending |
+| 4. earliest finish | 25-74 h of compute | 1-6 h of compute |
+
+- **Chosen: the Mac.** It is ahead on every criterion. The constraint F1 is checked on the Mac before the first CV run.
+- **Rejected: Windows.** It is later on the date, it cannot be reproduced on the same machine after the laptop is given away, and it carries the unexplained file rewrite.
+- **Limitation, recorded:**
+  - After the laptop is given away, relevance v1 cannot be rerun on its official machine (Windows, «one machine per model»).
+  - Its artifacts are kept by hash: `models/relevance_v1/final/model.json` `2415477b...`, `data/filtered/all_documents_v5_scored_v1.parquet` `447a71c0...`, and the relevance v1 logs. All are in the transfer manifest.
+
+**4. Devices: by comparison** (criteria: one device per object for its whole life; bitwise repeatability; then time).
+
+| object | options | 1 | 2 | 3 | choice |
+|---|---|---|---|---|---|
+| `tfidf_lr`, `e5_lr` | CPU only (`resolve_device` returns `cpu` for non-transformer models) | yes | F1 bitwise on CPU covers `tfidf_lr` | minutes | **CPU** |
+| `bilstm` | CPU (code); MPS would need a code change | yes | F1 bitwise on CPU covers `bilstm`; LSTM on MPS untested | <= 0.1 h either way | **CPU** |
+| `mbert_ft`, `xlmr_ft` | MPS or CPU | yes for both (enforced by code) | on the Mac both devices gave identical logits across rounds within one run; cross-process repeatability measured for neither; F1 pending for both -> no difference established | MPS 2.8-3.1 h against CPU 5.3-6.0 h for the whole pipeline | **MPS** |
+| e5 store build | CPU (`relevance_encoders.load_encoder` pins `device="cpu"`); MPS would need a code change | yes (one build, with the 43 kz halves) | the CPU path is the one the store's `verify` checks; MPS encoding was never exercised | CPU 0.20 h (<= 1.77) against MPS 0.11 h (<= 0.98) | **CPU** |
+
+- The current plan stands: CPU for `tfidf_lr`, `e5_lr`, `bilstm`; MPS for `mbert_ft`, `xlmr_ft`. The e5 store is built on CPU.
+- **Commands** (devices explicit, never `auto`):
+  - `sentiment_run.py cv --model mbert_ft --device mps`, likewise `xlmr_ft`;
+  - `--device cpu` for the other three;
+  - final training with the same device.
+- **F1 coverage.** F1 fine-tunes a tiny BERT through the `mbert_ft` code path, plus `tfidf_lr` and `bilstm`. It checks the code path on the device, not the real backbones. `xlmr_ft` at full size on MPS is covered only by the benchmark, within one process.
+- **The e5 store is not ready on either machine.**
+  - `e5_inputs` refuses a store built on another machine («decision 3»), so the Mac needs its own store (option (a)).
+  - It also needs the 43 kz halves of the labelled parallel posts, while `embed_store.py` keeps only the ru half (`units["half"] != "kz"`).
+  - So the store with the 43 kz halves of record G is still code to write, tests first, before the e5 store build. It is written on the Mac after the transfer.
+
+**5. The parallel count.** v5 has 283,093 documents, of which 2,000 are parallel. It is not a cap or a truncation:
+- **The code.** `filter_and_annotate.py` assigns `parallel` per post by a rule: Kazakh share of the language-detected paragraph letters in 0.35-0.65, at least 20 letters per block. No limit applies to the label. The only caps nearby are `MAX_CHARS` (20,000 characters per text) and `DEFAULT_POST_LIMIT` (20,000 posts per channel, collection).
+- **The recorded statistics.** The v5 report has `by_language.parallel` = 2,000. The e5 store record (2026-10-12) has «2,000 parallel posts stored». v5[`keyword_pass`] gives 854 parallel in its 6,953 government documents, the recorded v4 statistic (`CLASSIFIER_PRECHECK`, H3).
+- **The distribution.**
+  - By layer: government 1,985 and blogger 15, all posts, 2.8 % of the 71,351 posts.
+  - Spread unevenly over 14 channels: 915, 517, 480, 29, 26, 16, 4, 3, 3, 2, 2, 1, 1, 1.
+  - Present on 243 days from 2025-12-01 to 2026-08-31, so not cut at any channel or date.
+- The round number is a coincidence.
+
+**6. The final move to the Mac.**
+- This is the last move of the project, not a two-machine sync. After the Mac verifies the transfer, no commits are made on Windows.
+- `scripts/dev/untracked_manifest.py` now:
+  - treats `*.session.bak` as a secret;
+  - withholds the file name of the agreement-check coder-2 export, as for wave 2.
+  - Tests first: `tests/test_untracked_manifest.py`, 12 checks, 4 mutants caught.
+- **Backup.** The repository has no remote. The git bundle in the transfer archive is its only copy off this machine. A second copy of the whole archive is required off the Mac before the laptop is wiped.
+- **Full suite**, both modes (69 files): PASS 3387, FAIL 2, NOT RUN 0. The two failures are the known `test_paper_refs` D7 and V1.
