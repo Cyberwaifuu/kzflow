@@ -3129,3 +3129,37 @@ No sentiment CV, dry run or scoring has run (`logs/sentiment_v1/` does not exist
   - which characters count as emoji and punctuation (Unicode categories).
   - They are fixed in the code before it runs on the corpus.
 - The flag is computed from v5 comments only; no sentiment score enters it.
+
+## Remaining code and the sentiment CV: when it is merged (2026-10-29, before the first sentiment run)
+
+**Correction to point 7 of «Deconvolution in production and the α key» (2026-10-29).** That point says no commit to `scripts/` may land between the five CV runs. The check is stricter.
+- `select` compares `run_identity.git_commit`, the HEAD commit of the checkout that ran each candidate (`select_command`, quoted in the record «Sentiment selection only on complete OOF»).
+- Any commit in that checkout between the runs makes `select` refuse, including a commit of records only.
+- So the five CV runs run from one checkout pinned to one commit: a dedicated worktree on Windows, or the Mac clone. Records are committed elsewhere.
+
+**The code in question:**
+- the chain test in production;
+- final training and v5 scoring;
+- the series build command;
+- the `coordinated` flag (option (B) of the previous record).
+
+**Options.**
+
+| option | `select`'s single-commit check never bypassed (hard) | finish |
+|---|---|---|
+| **(1) merge before the first CV run** | **yes:** CV, final training and scoring run at one commit | **earliest:** final training starts right after `select`, at the OOF commit. `sentiment_cv.py` can be refactored so that the CV and the final training call the same per-fold functions, and the dry run exercises them before any CV |
+| (2) write in a worktree on the machine not running the CV; merge after all five CV runs | yes | the same or ~ 40 min later (merge and full suite before the final training, unless merged during the CV). `sentiment_cv.py` cannot change after the CV commit, so the final training re-implements the per-fold steps around the same lower-level functions, and needs a check that the CV code is unchanged |
+| (3) merge between CV runs into the CV checkout | **no:** OOF files of different commits; `select` refuses, and passing it would need a bypass | - |
+
+- **Chosen: (1).**
+  - (3) fails the hard constraint.
+  - (1) is the earliest. It needs the code and the full suite done before the first CV run: expected on 2026-10-29. The CV is planned for 2026-10-30, after the dry run and the Mac benchmark.
+- **If the code is not ready** when the primary annotator starts the first CV run, the author decides between waiting and (2). Under (2), `sentiment_cv.py` stays as it was, which costs ~ 2 h of rework.
+- **Provenance of the final training and scoring** (part of the code):
+  - `final` and `score` refuse unless every `scripts/` module the CV imports is byte-identical at HEAD and at the OOF commit (`git diff`);
+  - the code must be clean;
+  - the machine and the device must equal the OOF's.
+  - So a later fix to the series, chain or flag code does not invalidate the CV. Any change to the training code does: then all five candidates are rerun, as the rule of 2026-10-29 says.
+- **Where it is written:** in the main tree on Windows.
+  - No CV is running, and no CV machine is chosen.
+  - The chain grid runs in its own worktree (`sp_worktrees/chain_v1`, `0bb0bdb`), which the main tree does not touch.
