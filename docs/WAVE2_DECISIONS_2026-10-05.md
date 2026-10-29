@@ -3415,3 +3415,114 @@ Written in the main tree on Windows, tests first. Merged before the first CV run
   - 959 clusters of 2 or more comments, 137 of them with >= 3 accounts;
   - **130 comments flagged**, the same count the proposal's diagnostic gave (`b2ea2b4`);
   - 67 s. Output: `data/filtered/coordinated_v5.parquet` (not in git).
+
+## Article wording on relevance v1; power; the added cells; the bound of `no_coordinated`; the CV-machine check (2026-10-29, 16:17 +05:00)
+
+Read-only. Inputs:
+- `logs/estimation_mc/chain_v1.json` (`21951043...`), `chain_v1_added.json` (`e4e49169...`) and `chain.json` (`86e44caf...`);
+- `all_documents_v5.parquet`, `all_documents_v5_scored_v1.parquet` (`447a71c0...`) and `coordinated_v5.parquet`.
+
+No sentiment result exists (`logs/sentiment_v1/` does not exist). No code was changed.
+
+**1. Chain-test numbers for the article, on v1.**
+- These replace the numbers of item 4 of «Article wording: agreement, the v1.3 recheck and the chain test» (`4d7f650`, reconciled in `c338e2e`, point 3).
+- Those numbers stay in the file as history, for relevance v0.
+- All rates are for the deconvolution series unless the plain series is named. Each cell has R = 1,000 replications.
+- The Monte Carlo SE is √(r(1 - r)/R): 0.007 at r = 0.05 and 0.008 at r = 0.061.
+- The criterion is the recorded one: a rate <= 0.075 (R7, `8677fe7`). It is not 0.05.
+
+| quantity | cells | v1 | v0 (history) |
+|---|---|---|---|
+| P2, maximum | the 32 path-2-null cells | **0.061** (N0, L1, miscalibration) | 0.046 |
+| P2, mean | same | **0.051** (17 of 32 above 0.05) | 0.040 (0 above 0.05) |
+| P2, stress cells (N2f6, F = 0.60) | 8 | **0.056** (N2f6, U, miscalibration) | 0.045 |
+| P1, stress cells (N1f6) | 8 | **0.058** (N1f6, L5, calibrated) | 0.055 |
+| chain test, maximum | the 40 non-stress chain-null cells | **0.047** (N2f, L1, calibrated) | 0.034 |
+| chain test, maximum | the 16 stress chain-null cells (N1f6, N2f6) | **0.046** (N2f6, L1, calibrated) | 0.034 |
+| plain series, P2 maximum | the 32 path-2-null cells | **0.269** (N0, L5, miscalibration) | 0.282 |
+| θ, median bias | θ = 0.07: P, Pf, Pf6, M | **-0.027 to -0.010** (-39 % to -14 % of θ) | -0.028 to -0.007 |
+| θ, coverage of the 95 % CBB interval | same | **0.88-0.92** | 0.89-0.93 |
+| θ, coverage of the 95 % CBB interval | θ = 0: N0, N1, N2, N1f, N2f, N1f6, N2f6 | 0.94-1.00 | 0.93-1.00 |
+
+- **The calibration scenarios, as the article names them.**
+  - «Calibrated relevance»: q = p.
+  - «Miscalibration scenario»: q = 0.675*p for the documents the keyword filter rejects (`keyword_pass` = False), so their relevance is overstated by a factor of about 1.5. The factor is 0.133 / 0.197.
+  - The grid's label «v0 pattern» is not the v0 classifier, and the article does not call it that.
+- **Wording for the article.**
+  - In the chain simulation on the final relevance classifier, each cell had 1,000 replications (Monte Carlo SE about 0.007 at a rate of 0.05). The size criterion was a rejection rate of at most 0.075.
+  - The path-2 test (P2) on the deconvolution series rejected a true path-2 null in at most 0.061 of replications across the 32 path-2-null cells, with a mean of 0.051.
+  - In the stress cells with feedback 0.60, P2 rejected in at most 0.056.
+  - The chain test rejected in at most 0.047 across the chain-null cells, and in at most 0.046 in the stress cells.
+  - On the series without deconvolution, P2 rejected in up to 0.27 of replications.
+  - The product θ was attenuated by a median of 14-39 %. Its 95 % circular-block-bootstrap interval covered the true θ in 0.88-0.92 of replications.
+  - The two calibration scenarios are «calibrated relevance» and «a miscalibration scenario in which relevance is overstated about 1.5-fold for documents rejected by the keyword filter».
+  - Power: see point 2.
+
+**2. Power on v1.** The cells are the four configurations with both paths nonzero (P, Pf, Pf6, M), calibrated. Each entry is the range over the four configurations.
+
+| lag form | chain v1 | chain v0 | P1 v1 | P1 v0 | P2 v1 | P2 v0 |
+|---|---|---|---|---|---|---|
+| L1 (all at lag 1) | 0.455-0.518 | 0.359-0.426 | 0.860-0.869 | 0.849-0.863 | 0.522-0.593 | 0.415-0.497 |
+| L5 (all at lag 5) | 0.409-0.423 | 0.334-0.352 | 0.810-0.816 | 0.818-0.825 | 0.506-0.519 | 0.394-0.413 |
+| U (uniform over lags 1-7) | 0.016-0.021 | 0.011-0.018 | 0.218-0.251 | 0.216-0.239 | 0.080-0.096 | 0.068-0.077 |
+| G (geometric, 0.6^(k-1)) | 0.050-0.070 | 0.037-0.048 | 0.409-0.436 | 0.395-0.423 | 0.124-0.169 | 0.100-0.138 |
+| **mean size in the null cells** | **0.017** (56 cells) | 0.013 | **0.049** (32) | 0.043 | **0.051** (32) | 0.040 |
+
+- In the miscalibration scenario (M cells only), chain power is 0.405 / 0.341 / 0.016 / 0.053 for L1 / L5 / U / G. On v0 it was 0.317 / 0.266 / 0.008 / 0.037.
+- **Most of the gain in P2 and the chain** comes in L1 and L5: +0.07 to +0.12. In U and G the gain is +0.003 to +0.04.
+  - Part of the gain reflects the less conservative v1 test: the mean null size of P2 rose from 0.040 to 0.051, and of the chain from 0.013 to 0.017.
+  - The grid does not separate the two.
+- **No lag form reaches 0.8 for the chain test** (maximum 0.518, Pf6 L1) or for P2 (maximum 0.593).
+  - P1 reaches 0.81-0.87, in L1 and L5 only.
+- **Added to the article wording:** at the simulated power, the chain is detected in 41-52 % of replications when its effect sits at one lag. It is detected in at most 7 % when the effect is spread over lags (U, G). So non-detection of the chain is a likely outcome even if the chain exists.
+
+**3. How the added cells map onto the recorded ones.**
+- **The recorded path-2-null cells:** 32 = 4 configurations (N0, N2, N2f, N2f6) x 4 lag forms x **2 calibration scenarios**.
+  - Calibrated: q = p, with the CBB.
+  - Miscalibration: q = 0.675*p for keyword-rejected documents, without the CBB.
+- **Each added scenario** has 16 cells = the same 4 configurations x the same 4 lag forms (`added_cells` uses `cm.CONFIGS` and `cm.SHAPES`).
+  - **The calibration dimension is replaced** by the scenario. The scenario sets the estimator's p and the truth q for every document, with no keyword-filter factor.
+  - Everything else is fixed as recorded:
+    - the path, feedback and direct-effect parameters;
+    - seeds 9000-9999, with the same seed s for the process, the mood (stream [s, 5]), the document draws ([s, 2]) and Z;
+    - N_Z, m and ρ.
+  - No CBB, which the decisions do not depend on.
+- **So each added cell pairs with the recorded calibrated cell** of the same configuration and form: same seeds, with p and q changed.
+  - Scenario (d) is that calibrated cell with p′ in place of p.
+  - The miscalibration cells have no added counterpart.
+
+**4. `coordinated`: shares, concentration, and the bound on `no_coordinated`.**
+- **Only the mass layer contains flagged comments.** In v5, every comment is in the mass layer (211,742). The government and blogger layers hold posts only.
+
+  | mass layer | value |
+  |---|---|
+  | flagged comments | 130 |
+  | share of the layer's comments | 0.061 % |
+  | share of the 283,093 v5 documents | 0.046 % |
+  | share of the layer's Σp over the window | 0.086 % (mean p 0.222, against 0.158 for the layer) |
+  | days with any flagged comment | 28 of 274 (median 3 flagged comments per day, maximum 26) |
+  | over those 28 days: flagged share of the day's Σp | median 0.0024, maximum 0.0249 (2025-12-07: 2 of 200 comments). Above 0.01 on 4 days, never above 0.05 |
+
+- **The bound.**
+  - `no_coordinated` is `series(docs[~coordinated])` (`build_all`): the p-weighted main series without the flagged comments.
+  - S_gov and S_blog are identical to the main series. S_mass is identical on the 246 days without a flagged comment.
+  - On a day where the flagged comments carry a share s of Σp: S_main - S_no_coordinated = s*(S̄_flagged - S_no_coordinated). Since S ∈ [-1, 1], the difference is at most 2s.
+  - That is at most 0.005 on the median flagged day, and at most 0.050 on the single largest day.
+- **How it is reported.**
+  - Agreement of `no_coordinated` with the main series is reported only within this bound: on 28 days, at most 2.5 % of a day's weight is removed.
+  - It is not reported as robustness to coordination in general. The flag covers only near-duplicate clusters from >= 3 accounts within 24 h.
+  - The variant does not exist for the deconvolution series, on which the chain test decides.
+
+**5. The CV machine.**
+- **Trigger:** after the Mac benchmark, the CV is chosen to run on the Mac.
+- **Then, before the first CV run:** run the final-training reproduction test (`tests/test_sentiment_final.py`, F1: TF-IDF LR, BiLSTM and BERT, tiny models) on the Mac, on the device the CV will use:
+  - CPU for `tfidf_lr`, `e5_lr` and `bilstm` (the BiLSTM trainer has no device option);
+  - the `--device auto` device (MPS) for `mbert_ft` and `xlmr_ft`.
+- **A gap, recorded.** The F1 fine-tuning case is fixed to `device="cpu"` (`tests/test_sentiment_final.py`, lines 142 and 146).
+  - An MPS run needs a device option for that case.
+  - It is a test change: tests first, committed before the CV checkout is pinned, so that the pinned commit contains it.
+- **Bitwise or a tolerance.**
+  - The benchmark's `determinism` block compares inference logits across rounds (`later_rounds_identical_to_r1`, `max_abs_diff_r1`). It does not cover training.
+  - If it shows MPS inference is not bitwise repeatable, the tolerance for F1 on MPS is stated in a record before the F1 run.
+  - If it shows bitwise inference but F1 on MPS still fails bitwise, that failure is reported. The tolerance is then stated in a record before a rerun.
+  - CPU cases stay bitwise.
