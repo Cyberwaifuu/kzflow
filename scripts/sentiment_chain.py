@@ -12,6 +12,7 @@ import pandas as pd
 from scipy import stats
 
 import config as cfg
+import integrity_manifest as im
 
 LAG_RANGE = 7
 ALPHA = 0.05
@@ -253,6 +254,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--variants", action="store_true",
                    help="и варианты: deconvolution:<вариант> и hard_threshold (описательно); нужна series_summary.json")
     a = p.parse_args(argv)
+    im.require("chain")
     s = run(a.series_dir, a.out, variants=a.variants)
     d = s[DECISION]
     print(f"сводка: {a.out}; цепочка {d['chain']} (p {d['p_chain']:.4f}), P1 {d['P1']}, P2 {d['P2']}, D {d['D']}; "

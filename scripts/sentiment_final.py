@@ -19,6 +19,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from loguru import logger
 
+import integrity_manifest as im
 import relevance_v0 as rv
 import sentiment_cv as sc
 import sentiment_run as sr
@@ -371,6 +372,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     a = parse_args(argv)
+    im.require(a.cmd)
     logger.remove()
     logger.add(sys.stderr, level="INFO", diagnose=False)
     if a.cmd == "final":

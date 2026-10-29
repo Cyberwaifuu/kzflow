@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import json
 import os
 import re
 from dataclasses import dataclass
@@ -109,6 +110,13 @@ UNTRACKED: dict[str, Requirement] = {
             "sealed/wave2_items.parquet", "sealed/wave2_drift.json")),
         "не пересобирается из git: копия — запись «§3.6 named-benefit queues closed», sealed/ — шаг 3 "
         "docs/WAVE2_DECISIONS_2026-10-05.md; восстановить из резервной копии проекта"),
+    # v5 и v5 с оценками relevance_v1.
+    "integrity:inputs": Requirement(
+        "data/integrity_manifest.json (9 files)",
+        lambda: all((PROJECT_ROOT / rel).is_file() for rel in json.loads(
+            (PROJECT_ROOT / "data/integrity_manifest.json").read_text(encoding="utf-8"))["files"]),
+        "не пересобирается из git: пакет и снимки — записи docs/WAVE2_DECISIONS_2026-10-05.md; v5 и v5 с оценками "
+        "relevance_v1 — команды выше; восстановить из резервной копии проекта"),
 }
 
 

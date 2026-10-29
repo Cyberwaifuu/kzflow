@@ -3891,3 +3891,61 @@ Both worktrees were removed. The data hashes in the main tree are unchanged: v5 
   - The CPU run on the Mac, `..._172110.json`: 56 rounds, likewise.
   - This covers what the benchmark measured: one process, XLM-R, one short fine-tune. It does not cover the F1 path (training on the fold, save, load, scoring; mBERT).
 - **If F1 on MPS is not bitwise:** stop and report. Any tolerance is recorded before a rerun.
+
+## Sealed PDF: the Mac, script mode and the tests; read-only files; integrity manifest before each pipeline stage (2026-10-29)
+
+**1. The Mac.**
+- **The Mac is recorded as unlikely, not excluded.** A mount at 19:23 cannot be ruled out now.
+
+**2. Script mode and the tests.**
+- **Timing.** The script-mode run of the full suite on `1c8f519` ran 19:02:15-19:44:09, so 19:23:34 falls inside it. The runner prints no times. The bracket comes from the test logs and the temporary folders the tests create:
+  - `test_sentiment_cv` 19:17:11-19:17:33;
+  - `test_sentiment_estimate` from 19:17:45;
+  - first log line of `test_sentiment_final` at 19:26:41.
+  - So at 19:23:34 script mode was running `test_sentiment_estimate`, or at the latest the start of `test_sentiment_final`.
+  - pytest was then in `test_sentiment_final` (19:22:17-19:24:00). These are the same two files, and the pytest audit hook recorded no write by them.
+- **Search, both modes:**
+  - every `tests/test_*.py` and helper `tests/_*.py`, every `__main__` block (script mode only: they add `logger.remove()` and stream setup, nothing else);
+  - the scripts the tests call;
+  - the JavaScript the tests run.
+  - Result: none opens a file under `data/` for writing in text mode, and none rewrites a file it reads (no line-ending or encoding normalisation).
+  - The only `errors="replace"` uses are reads or subprocess output, never written back. The only `newline=""` writes go to temporary folders.
+  - The only code that writes the package folder is the package step, as bytes.
+- **No test or helper could have rewritten the sealed PDF.** Nothing to fix.
+
+**3. Read-only files.**
+- **This machine, 2026-10-29:** the read-only attribute is set on the 3 files of `sealed/package/` and on the 4 frozen label files (agreement check and wave 2: labels and events). Hashes are unchanged, and an open-for-write of the PDF is refused.
+- **The Mac, after the sync:** the zsh command in `docs/REBUILD.md`.
+- **Not on the Mac yet.** The Mac archive did not carry `data/annotation/agreement_v13/labelling/`, so the two frozen agreement files are not on the Mac. They must be part of the sync, or the integrity check stops every stage there.
+
+**4. Integrity manifest before each pipeline stage.**
+- **`data/integrity_manifest.json`** (in git): SHA-256 and size of 9 files:
+  - the sealed agreement package (page, package manifest, brief PDF);
+  - the frozen labels and events of the agreement check and of wave 2;
+  - v5;
+  - v5 scored with relevance_v1.
+  - Each hash is taken from its record and was verified against the file: pre-registration `package`, rules PDFs, the frozen-label records, `training_labels_manifest.json` `v5`, pre-registration `sample.scored`.
+  - The package manifest file has no recorded hash. Its content was checked equal to the pre-registration `package` before its hash was taken.
+- **`scripts/integrity_manifest.py`:** `require(stage)` stops (SystemExit, nothing written) on any of:
+  - a missing manifest;
+  - a missing group;
+  - a missing file;
+  - a different size or SHA-256.
+  - Files are read as bytes only.
+- **Where it runs.** It is called right after argument parsing, before any work:
+  - `sentiment_run.py cv` and `select`;
+  - `sentiment_final.py final` and `score`;
+  - `sentiment_series.py alpha` and `build`;
+  - `sentiment_chain.py`.
+  - The dry run is not a listed stage and is not checked.
+  - By hand: `venv\Scripts\python scripts\integrity_manifest.py`.
+- **Tests first: `tests/test_integrity_manifest.py`**, 28 checks; on the code before, it failed (no manifest, no module).
+  - I1: the manifest equals the records in git.
+  - I2: on synthetic data, a changed byte, a size, a missing file, a missing manifest or a missing group each stop, with the path and stage; checked files are untouched.
+  - I3: every stage calls `require` before its work.
+  - I4: the real files pass; the package manifest equals the record; every file in `sealed/package/` is listed; the 7 protected files are read-only. Negative control: with the attribute cleared on one frozen file, I4 failed on exactly that file; the attribute was then restored, hash unchanged.
+  - 5 mutants caught.
+  - Registry entry `integrity:inputs`.
+- **Full suite**, both modes (69 files): PASS 3384, FAIL 2, NOT RUN 0.
+  - The two failures are the known `test_paper_refs` D7 and V1 (paper build).
+  - No `conftest` error. The read-only attributes broke no test.

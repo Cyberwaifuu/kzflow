@@ -1,0 +1,60 @@
+{
+  "rule": "docs/WAVE2_DECISIONS_2026-10-05.md, «Integrity manifest before each pipeline stage» (owner, 2026-10-29)",
+  "check": "scripts/integrity_manifest.py: require(stage) before CV, select, final training, scoring, series, chain test",
+  "files": {
+    "data/annotation/agreement_v13/sealed/package/AG_labelling_tool.html": {
+      "group": "sealed_package",
+      "bytes": 517619,
+      "sha256": "804b7bc91284def8b884c644e7e50faf9ba44f93a2dc65fa7f368ed48080b760",
+      "record": "agreement_v13_preregistration.json: package.page_file_sha256"
+    },
+    "data/annotation/agreement_v13/sealed/package/labelling_brief_v1.3.pdf": {
+      "group": "sealed_package",
+      "bytes": 561193,
+      "sha256": "53eb749cbfab64c91a6e1878ca9b7c4bd30cbbf6a52bb968583a8d7a02d07030",
+      "record": "agreement_v13_preregistration.json: package.pdfs; agreement_v13_rules_pdfs.json: brief"
+    },
+    "data/annotation/agreement_v13/sealed/package/agreement_v13_package_manifest.json": {
+      "group": "sealed_package",
+      "bytes": 586,
+      "sha256": "05cf12e14b247889babffe0025635c884fe4da19b9b0898f8345efaa957f1b21",
+      "record": "content = agreement_v13_preregistration.json: package (no recorded file hash; computed 2026-10-29 after that check)"
+    },
+    "data/annotation/agreement_v13/labelling/frozen/agreement_v13_for_labeling_frozen.parquet": {
+      "group": "frozen_labels",
+      "bytes": 255162,
+      "sha256": "6dc13d319e94aaf8e58dd2d31ffa905cb72ea5d3a86822f1556c390aed48c62e",
+      "record": "agreement_v13_frozen_labels.json: labels_sha256"
+    },
+    "data/annotation/agreement_v13/labelling/frozen/agreement_v13_for_labeling_frozen.events.jsonl": {
+      "group": "frozen_labels",
+      "bytes": 107353,
+      "sha256": "81696c5d27c1ea95b48060b9aaa7d07f93b16f9f5e873c98cf5226cfd82c60b1",
+      "record": "agreement_v13_frozen_labels.json: events_sha256"
+    },
+    "data/annotation/wave2/labelling/frozen/wave2_for_labeling_frozen.parquet": {
+      "group": "frozen_labels",
+      "bytes": 808326,
+      "sha256": "37ddfe6572a01cc1ae7fcf6e740087e95432c4bfc5a584f28be863db9f2ac922",
+      "record": "wave2_frozen_labels.json: labels_sha256"
+    },
+    "data/annotation/wave2/labelling/frozen/wave2_for_labeling_frozen.events.jsonl": {
+      "group": "frozen_labels",
+      "bytes": 846747,
+      "sha256": "5d018a059938e25823b8612a6fcd09d61a3b9ccfad8a67dc486f2a1cf05625a6",
+      "record": "wave2_frozen_labels.json: events_sha256"
+    },
+    "data/filtered/all_documents_v5.parquet": {
+      "group": "v5",
+      "bytes": 91542976,
+      "sha256": "a726e96db679d48752be8e8f5d3ca2fd93b4ce1501e825e31bfa9a2111048d26",
+      "record": "training_labels_manifest.json: v5.sha256"
+    },
+    "data/filtered/all_documents_v5_scored_v1.parquet": {
+      "group": "v5_scored_v1",
+      "bytes": 93239594,
+      "sha256": "447a71c099404854f4087c3dc821b23d969d160aaaafea8e43a0212c72bf30fb",
+      "record": "agreement_v13_preregistration.json: sample.scored.file_sha256"
+    }
+  }
+}

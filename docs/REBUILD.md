@@ -47,6 +47,8 @@ The rules are in `docs/WAVE2_DECISIONS_2026-10-05.md`, «Agreement check under v
 ## Sentiment: from the CV to the chain test
 
 The rules are in `docs/WAVE2_DECISIONS_2026-10-05.md`: «Sentiment selection only on complete OOF», «Remaining code and the sentiment CV: when it is merged» and «Remaining code: chain test, final training and scoring, series build, `coordinated` flag». The commands, in order:
+- Every stage below (`cv`, `select`, `final`, `score`, `sentiment_series.py alpha|build`, the chain test) first checks `data/integrity_manifest.json` and stops on any mismatch. The manifest holds the SHA-256 and size of the sealed agreement package, the frozen labels of the agreement check and of wave 2, v5, and v5 scored with relevance_v1. To check by hand: `venv\Scripts\python scripts\integrity_manifest.py`.
+- Read-only, on every machine. Windows (PowerShell): `Get-ChildItem data\annotation\agreement_v13\sealed\package, data\annotation\agreement_v13\labelling\frozen, data\annotation\wave2\labelling\frozen -File | ForEach-Object { $_.IsReadOnly = $true }`. The Mac after the sync (zsh): `chmod a-w data/annotation/agreement_v13/sealed/package/* data/annotation/agreement_v13/labelling/frozen/* data/annotation/wave2/labelling/frozen/*`.
 - The five CV runs, from one checkout pinned to one commit, with no commit in that checkout between the runs: `venv\Scripts\python scripts\sentiment_run.py cv --model <m> [--device auto]` for `tfidf_lr`, `e5_lr`, `bilstm`, `mbert_ft` and `xlmr_ft`; then `sentiment_run.py select`.
 - Final training of the selected model only: `venv\Scripts\python scripts\sentiment_final.py final --model <selected>` -> `models/sentiment_v1/final/<model>/`.
 - Scoring v5, resumable by parts (tens of hours for a transformer): `sentiment_final.py score --model <selected>` -> `data/filtered/all_documents_v5_sentiment_v1.parquet` and `..._summary.json`.
@@ -75,5 +77,6 @@ The rules are in `docs/WAVE2_DECISIONS_2026-10-05.md`: «Sentiment selection onl
 | `wave2:sealed` | data/annotation/wave2/sealed | не пересобирается из git: собран coder2_package.py kappa 2026-10-18 (docs/WAVE2_DECISIONS_2026-10-05.md, шаг 4); восстановить из резервной копии проекта |
 | `wave2:kappa_inputs` | data/annotation/wave2 (sealed/, labelling/frozen/, coder2_returns/) | не пересобирается из git: sealed/ и снимок — шаги 1 и 4 docs/WAVE2_DECISIONS_2026-10-05.md; экспорт второго разметчика — из его письма; восстановить из резервной копии проекта |
 | `wave2:training_labels` | data/annotation/wave2 (labelling/backups/, sealed/) | не пересобирается из git: копия — запись «§3.6 named-benefit queues closed», sealed/ — шаг 3 docs/WAVE2_DECISIONS_2026-10-05.md; восстановить из резервной копии проекта |
+| `integrity:inputs` | data/integrity_manifest.json (9 files) | не пересобирается из git: пакет и снимки — записи docs/WAVE2_DECISIONS_2026-10-05.md; v5 и v5 с оценками relevance_v1 — команды выше; восстановить из резервной копии проекта |
 
 - The machine benchmark (`scripts/dev/benchmark_machine.py run --device auto`) needs the v5 corpus and the Hugging Face caches of LaBSE and XLM-R above.

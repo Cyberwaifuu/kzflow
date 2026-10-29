@@ -12,6 +12,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 import config as cfg
+import integrity_manifest as im
 
 LAYERS: tuple[str, ...] = ("government", "blogger", "mass")
 SERIES_NAMES: dict[str, str] = {"government": "S_gov", "blogger": "S_blog", "mass": "S_mass"}
@@ -463,6 +464,7 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--out-dir", type=Path, default=SERIES_DIR)
     b.add_argument("--v5", type=Path, default=V5_PATH)
     args = p.parse_args(argv)
+    im.require("series")
     if args.cmd == "alpha":
         meta = alpha_command(src=args.src, out=args.out)
         print(f"файл α: {args.out}; пороги по слоям {meta['threshold_p_on_topic_by_layer']}", flush=True)
