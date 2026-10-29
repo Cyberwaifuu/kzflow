@@ -3755,3 +3755,54 @@ Implements the choice (iii)+(ii) of `59ffeda`, tests first. The code is in commi
 - Clean worktree at this commit, on the same machine.
 - ~ 1.3 h (the smoke projection was 1.24 h).
 - The consequences of «Robustness variants and the chain test», point 5, apply unchanged.
+
+## Subset grids: results and the recorded consequences applied (2026-10-29, before any sentiment result)
+
+**1. Runs.**
+- **Settings.** The 32 path-2-null cells of «Robustness variants and the chain test», point 4, on each subset's v1 p:
+  - R = 1,000 per cell, seeds 9000-9999, no CBB;
+  - μ and σ² from the labels at `95f6f91`;
+  - the Windows laptop (i5-8250U), clean worktrees with the data hard-linked.
+- **The runs.**
+  - `ru_only`, `no_coordinated`, `no_charity`, `host:blogger` and `host:news`: code `09f2168`, three processes, 17:40-20:08.
+  - `gov_three_bodies`: code `1c8f519` («Undefined deconvolution periods»), 19:52-20:50.
+- **Guard** (full set; N2 L1 calibrated and miscalibration against `chain_v1.json`): ok in every file, 0 mismatches.
+- **Sanity.**
+  - 267 rows per regression in every cell.
+  - No empty layer-day in any subset except `gov_three_bodies` (3 government days, carried forward).
+  - Documents per subset: in the table.
+
+**2. Results.** Rates out of 1,000 replications; MCSE at 0.05 ~ 0.007. «Miscalibration» is the `v0_pattern` scenario. Where several cells share a maximum, all are listed.
+
+| subset | documents (gov / blog / mass) | P2 max (cells) | P2 mean | chain max (cells) | holds size | degenerate (59ffeda) |
+|---|---|---|---|---|---|---|
+| `ru_only` | 229,943 (10,870 / 36,555 / 182,518) | 0.055 (N2f L1 calibrated) | 0.047 | 0.025 (N2f6 L1 calibrated) | **yes** | yes |
+| `gov_three_bodies` | 263,207 (7,091 / 44,374 / 211,742) | **0.104** (N2f L1 miscalibration) | **0.081** | 0.022 (N2 L5 miscalibration; N2 U calibrated; N2f L5 miscalibration) | **no**: P2 > 0.075 in 23 of 32 cells | yes |
+| `no_coordinated` | 282,963 (26,977 / 44,374 / 211,612) | 0.053 (N0 L1 miscalibration; N2 L5 miscalibration) | 0.048 | 0.045 (N2f L1 miscalibration) | **yes** | no |
+| `no_charity` | 282,705 (26,589 / 44,374 / 211,742) | 0.046 (N2f U calibrated) | 0.037 | 0.035 (N2f L1 calibrated; N2f6 L1 calibrated) | **yes** | no |
+| `host:blogger` | 143,562 (26,977 / 44,374 / 72,211) | 0.050 (N2 L5 calibrated; N2 L5 miscalibration; N2f L5 calibrated) | 0.045 | 0.044 (N2 L5 calibrated) | **yes** | yes (by 0.0003) |
+| `host:news` | 210,706 (26,977 / 44,374 / 139,355) | 0.068 (N0 L1 miscalibration) | 0.054 | 0.048 (N2 L1 miscalibration; N2f6 L1 miscalibration) | **yes** | yes |
+
+For comparison, the full set (`chain_v1.json`): over the same 32 cells, P2 max 0.061 and mean 0.051. The chain test's maximum was 0.047 (R1, its 40 chain-null cells).
+
+**3. The consequences of point 5, applied mechanically.**
+- **Five subsets hold size**: `ru_only`, `no_coordinated`, `no_charity`, `host:blogger` and `host:news`. For each, the chain result on `deconvolution:<v>` is reported as a robustness check with a size result on that subset.
+- **`gov_three_bodies` fails.**
+  - P2 exceeds 0.075 in 23 of its 32 cells: every N2, N2f and N2f6 cell except N2f U miscalibration (0.075, at the bound, which holds by <=). The 23 failures range from 0.076 to 0.104. All 8 N0 cells hold (0.050-0.059).
+  - So the path-2 and chain results of `deconvolution:gov_three_bodies` are stated as **not size-controlled on that subset**: maximum P2 rate 0.104, in N2f L1 miscalibration.
+  - The second sentence of the consequence does not apply: no chain rate exceeds 0.075 in any of its cells (maximum 0.022).
+  - The p-weighted `gov_three_bodies` series is reported as recorded (§11 item 1), with its deviation (daily).
+- The degenerate flag is reported next to every variant (last column of the table), as recorded.
+- **Not size-controlled in any case**, as recorded: `hard_threshold` (not simulated), `weekly` (chain test not defined) and `host:government` (not defined).
+- Nothing here changes the main test.
+
+**4. Files** (not in git; `logs/estimation_mc/`, SHA-256 prefix):
+- `chain_subset_ru_only.json` `5330f6b9`;
+- `chain_subset_no_coordinated.json` `49acda8b`;
+- `chain_subset_no_charity.json` `82a52af3`;
+- `chain_subset_host_blogger.json` `240dfaa0`;
+- `chain_subset_host_news.json` `4c28d47f`;
+- `chain_subset_gov_three_bodies.json` `2cdf5e35`;
+- logs: `run_subset_1.txt` `db646d3b`, `run_subset_2.txt` `5edf1d82`, `run_subset_3.txt` `e874efa4` (shows the stop in `gov_three_bodies`), `run_subset_gov.txt` `492c3980`.
+
+Both worktrees were removed. The data hashes in the main tree are unchanged: v5 `a726e96d`, v0 `dc44eb06`, v1 `447a71c0`, `coordinated` `ff826f8a`.
