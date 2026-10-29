@@ -45,6 +45,11 @@ def carry_gov(arr: np.ndarray) -> np.ndarray:
     return out
 
 
+def deconv_defined(ds: dict) -> np.ndarray:
+    """Деконволюция 3 x T: период с a - b <= GAP_MIN пуст, как в sentiment_series.deconvolution_series."""
+    return np.where(ds["ab_gap"] > sr.GAP_MIN, ds["deconv"], np.nan)
+
+
 def replicate(inp: dict, cell: dict, s: int) -> dict:
     """_chain_mc.replicate - те же вызовы в том же порядке; ряды с переносом S_gov."""
     import test_sentiment_estimate as t
@@ -57,7 +62,7 @@ def replicate(inp: dict, cell: dict, s: int) -> dict:
     ds = t.doc_series_mood(inp["day"], inp["layer"], inp["p"], q, signal, inp["mu"], inp["sigma"], mood,
                            np.random.default_rng([s, 2]), cm.M)
     Z = np.random.default_rng(s).standard_normal((cm.N_Z, K))
-    return {"deconv": t.chain_tests(t.as_series(carry_gov(ds["deconv"])), Z, B=cm.B_BOOT if cell["boot"] else 0,
+    return {"deconv": t.chain_tests(t.as_series(carry_gov(deconv_defined(ds))), Z, B=cm.B_BOOT if cell["boot"] else 0,
                                     boot_rng=np.random.default_rng([s, 4])),
             "plain": t.chain_tests(t.as_series(carry_gov(ds["plain"])), Z)}
 
@@ -75,14 +80,19 @@ def subset_inputs(inp: dict, mask) -> dict:
 
 
 def check_testable(inp: dict) -> None:
-    """Пустой день blogger или mass, пустой первый день gov - тест цепочки не определён (отказ)."""
+    """Пустой или неопределённый (a - b <= GAP_MIN) день blogger или mass, такой же первый день gov - отказ."""
     import test_sentiment_estimate as t
+    key = (inp["layer"] * cm.T + inp["day"]).astype(np.int64)
+    r = sr.deconvolution(key, np.asarray(inp["p"], dtype=float), np.zeros(len(key)), 3 * cm.T)
+    gap = (r["a"] - r["b"]).reshape(3, cm.T)
     for i, lay in enumerate(t.LAYER_ORDER):
         n = np.bincount(inp["day"][inp["layer"] == i], minlength=cm.T)
-        if lay in LAYERS_NO_CARRY and (n == 0).any():
-            raise ValueError(f"{lay}: пустых дней {int((n == 0).sum())} — ряд не переносится, тест не определён")
-        if lay == "government" and n[0] == 0:
-            raise ValueError("government: пуст первый день — перенос невозможен, тест не определён")
+        undefined = (n > 0) & ~(gap[i] > sr.GAP_MIN)
+        if lay in LAYERS_NO_CARRY and ((n == 0) | undefined).any():
+            raise ValueError(f"{lay}: пустых дней {int((n == 0).sum())}, с a − b ≤ GAP_MIN {int(undefined.sum())} — "
+                             "ряд не переносится, тест не определён")
+        if lay == "government" and (n[0] == 0 or undefined[0]):
+            raise ValueError("government: первый день пуст или a − b ≤ GAP_MIN — перенос невозможен, тест не определён")
 
 
 def grid_docs(v5: pd.DataFrame, flags: pd.DataFrame) -> pd.DataFrame:

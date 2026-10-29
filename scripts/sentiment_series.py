@@ -34,7 +34,7 @@ V1_KEY: bytes = b"relevance_v1"
 ALPHA_KEY: bytes = b"relevance_v1_alpha"
 ALPHA_CALIBRATION: str = "v1_layer_logit_intercept"
 META_KEYS: tuple[bytes, ...] = (V1_KEY, ALPHA_KEY, b"relevance_final", b"relevance_v0")
-GAP_MIN: float = 1e-9       # a - b не больше - период деконволюции помечается вырожденным
+GAP_MIN: float = 1e-9       # a - b не больше - период деконволюции вырожден, значение пусто (0/0 не определено)
 
 
 # 1. Происхождение p_on_topic
@@ -207,7 +207,7 @@ def deconvolution(key: np.ndarray, p: np.ndarray, s: np.ndarray, size: int) -> d
 def deconvolution_series(docs: pd.DataFrame, *, freq: str = "D", start: str = START, end: str = END) -> pd.DataFrame:
     """
     По слоям: деконволюция (S), n_docs, sum_w = Σp, a, b, a - b и флаг вырожденности (есть документы, а
-    значение не конечно или a - b <= GAP_MIN) за каждый период окна. Без переноса. / Деконволюция.
+    значение не конечно или a - b <= GAP_MIN) за каждый период окна. Период с a - b <= GAP_MIN (один документ,
     """
     idx = period_index(freq, start, end)
     day = pd.PeriodIndex(pd.to_datetime(docs["local_day"], format="%Y-%m-%d"), freq="D")
@@ -222,7 +222,7 @@ def deconvolution_series(docs: pd.DataFrame, *, freq: str = "D", start: str = ST
     out = pd.DataFrame(index=idx)
     for i, k in enumerate(LAYERS):
         sl, name = slice(i * n_per, (i + 1) * n_per), SERIES_NAMES[k]
-        out[name] = r["deconv"][sl]
+        out[name] = np.where(gap[sl] > GAP_MIN, r["deconv"][sl], np.nan)
         out[f"{name}_n_docs"] = n[sl].astype(int)
         out[f"{name}_sum_w"] = r["sum_p"][sl]
         out[f"{name}_a"], out[f"{name}_b"], out[f"{name}_a_minus_b"] = r["a"][sl], r["b"][sl], gap[sl]

@@ -3698,3 +3698,60 @@ Implements the choice (iii)+(ii) of `59ffeda`, tests first. The code is in commi
   - Three processes: `no_coordinated` + `host:blogger`, `no_charity` + `host:news`, `ru_only` + `gov_three_bodies`, each with the guard (~ 5 min).
   - **~ 2.5 h of wall time.** That is within the estimate of `59ffeda` (3-4.5 h), which was an upper bound.
 - **Machine:** the Windows laptop (i5-8250U), a clean worktree at `09f2168` with the data hard-linked. No CV is running.
+
+## Undefined deconvolution periods (a - b <= GAP_MIN): the `gov_three_bodies` grid stopped; choice by the recorded criteria (2026-10-29, before any sentiment result)
+
+**1. What happened.**
+- The third subset-grid process (`ru_only` + `gov_three_bodies`, clean worktree at `09f2168`, started 17:40) finished `ru_only` at 18:52.
+- It then stopped in the first `gov_three_bodies` cell (N0 L1 calibrated): `chain_tests` refused a series with an infinite value. No `gov_three_bodies` cell completed, and no rate of it was printed.
+- **Cause.** `gov_three_bodies` has one government day with a single document (2026-07-18).
+  - There a = b = p, so a - b = 0 and the deconvolution is 0/0.
+  - Its computed value is (1 - a)(R_p - R_{1-p})/0. That is NaN when R_p and R_{1-p} agree to the last bit (S_gov is then carried forward). It is ±inf when they differ by one ulp, and the run stops.
+  - For other values of p, a - b = -3.3*10⁻¹⁶ and the value is a finite number with no meaning.
+- **The production series did the same.** At `09f2168`, `deconvolution_series` flagged the day degenerate but kept the value. Whether `deconvolution:gov_three_bodies` would be tested or reported «not defined» therefore depended on rounding.
+- **Where it occurs** (v1 p; a - b <= GAP_MIN = 10⁻⁹ over non-empty layer-days):
+  - `gov_three_bodies`, government: 1 day, 1 document;
+  - `host:government`, mass: 4 days, 1-2 documents each. That variant is not defined anyway, since S_mass is empty on 256 days.
+  - None in the full set, α, `ru_only`, `no_coordinated`, `no_charity`, `host:blogger` or `host:news`.
+- **Not an undefined case.** `gov_three_bodies` also has government days with a - b = 2*10⁻⁶ and 8*10⁻⁶. The estimator is defined there, with noise scaled by 1/(a - b). The subset grid measures exactly this.
+
+**2. Options.** Subsets and parameters are unchanged in every option. The criteria and their order are those of «Robustness variants and the chain test» (2026-10-29).
+
+| option | 1. the variant tests the reported inference, with a size result | result |
+|---|---|---|
+| **(A)** a layer-day with a - b <= GAP_MIN is empty, like a day without documents. S_gov is carried forward; an S_blog or S_mass day makes the series «not defined». The same rule applies in production and in the grid | **yes**: `gov_three_bodies` gets its grid and its chain test | **chosen** |
+| (B) a deconvolution series with such a day is «not defined», and the `gov_three_bodies` grid is not run | no, for `gov_three_bodies` | rejected |
+| (C) as at `09f2168` | no: the grid cannot complete, and production depends on the last bit | rejected |
+
+- (A) is the only option that meets criterion 1, so criteria 2 and 3 are not reached.
+- The threshold is the existing `GAP_MIN` = 10⁻⁹ of `sentiment_series.py`, which already defines a degenerate period. No new parameter.
+- **Deviation from «Robustness variants and the chain test», point 4** («the production deconvolution on that subset, S_gov carried forward as in the main deconvolution series»):
+  - a period whose estimator is 0/0 is now empty before the carry-forward.
+  - Reason: otherwise the value of that period, and whether the chain test runs at all, is decided by rounding.
+- **What it does not change.**
+  - The main `deconvolution` series, α and every other subset have no such day, so their values are unchanged bit for bit. The guard (full set) is unaffected.
+  - The `ru_only` grid (run at `09f2168`, read before this record) and the four subsets still running at `09f2168` are unaffected for the same reason: on an empty day, and on a day with a - b > GAP_MIN, the rule returns the same value. They are not rerun.
+- `gov_three_bodies` stays flagged degenerate.
+
+**3. Code and tests** (tests first; each new check failed on `09f2168`).
+- **`scripts/sentiment_series.py`.** `deconvolution_series` leaves a period with a - b <= GAP_MIN empty. Its `_degenerate` flag is unchanged. `carry_forward` then carries S_gov and marks it `S_gov_carried`.
+- **`tests/_chain_subset_mc.py`.**
+  - `deconv_defined` applies the same rule, before the S_gov carry-forward in `replicate`.
+  - `check_testable` refuses an undefined blogger or mass day, and an undefined first government day.
+
+| file | checks | new |
+|---|---|---|
+| `test_sentiment_series.py` | 108 (was 105) | a - b = 0 (-inf at `09f2168`) and a - b = -3.3*10⁻¹⁶ (0.75 at `09f2168`) -> empty and flagged; S_gov carried. Mutant «value kept at a - b <= GAP_MIN» caught |
+| `test_chain_subset_mc.py` | 31 (was 23) | the rule on constructed series. A one-document government day with p = 0.35: 20 seeds run (at `09f2168`, 1 of 20 stops). One-document blogger, mass and first government days are refused. 2 mutants caught |
+| `test_series_build.py`, `test_sentiment_chain.py` | 30, 24 | unchanged, pass |
+
+- **Full suite** (both modes): PASS 3356, FAIL 2, NOT RUN 0.
+  - The two failures are the known `test_paper_refs` checks D7 and V1 (paper build).
+  - **The guard.** In the pytest run, the `conftest` guard flagged two files at teardown, `test_sentiment_estimate` and `test_sentiment_final`. The flagged project files changed between 19:21 and 19:23 and are written by no test: Mac benchmark outputs in `logs/benchmark/` and the agreement-check package PDF.
+  - The two files, rerun alone under pytest: PASS 246, FAIL 0, no guard error.
+
+**4. The rerun.**
+- `gov_three_bodies` alone, with the guard.
+- Clean worktree at this commit, on the same machine.
+- ~ 1.3 h (the smoke projection was 1.24 h).
+- The consequences of «Robustness variants and the chain test», point 5, apply unchanged.

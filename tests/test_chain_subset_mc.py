@@ -43,16 +43,25 @@ def raises(fn, *a, **k) -> bool:
     return False
 
 
-def synth_inp(per: int = 3, seed: int = 11, drop: tuple[tuple[int, int], ...] = ()) -> dict:
-    """Входы сетки: каждый слой каждый день окна, per документов; drop - (слой, день) без документов."""
+def synth_inp(per: int = 3, seed: int = 11, drop: tuple[tuple[int, int], ...] = (),
+              single: tuple[tuple[int, int], ...] = ()) -> dict:
+    """
+    Входы сетки: каждый слой каждый день окна, per документов; drop - (слой, день) без документов, single - с одним,
+    p = 0.35 (a - b = 0 ровно; без правила GAP_MIN replicate падает на 1 из 20 сидов 9000-9019).
+    """
     rng = np.random.default_rng(seed)
     day = np.repeat(np.arange(cm.T), 3 * per)
     layer = np.tile(np.repeat(np.arange(3), per), cm.T)
-    keep = np.ones(len(day), bool)
+    keep, one = np.ones(len(day), bool), np.zeros(len(day), bool)
     for lay, d in drop:
         keep &= ~((layer == lay) & (day == d))
+    for lay, d in single:
+        idx = np.flatnonzero((layer == lay) & (day == d))
+        keep[idx[1:]], one[idx[0]] = False, True
     n = int(keep.sum())
-    return {"day": day[keep], "layer": layer[keep], "p": rng.uniform(0.05, 0.95, n), "keyword_pass": rng.random(n) < 0.3,
+    p = rng.uniform(0.05, 0.95, n)
+    p[one[keep]] = 0.35
+    return {"day": day[keep], "layer": layer[keep], "p": p, "keyword_pass": rng.random(n) < 0.3,
             "mu": np.array([0.44, -0.07, -0.61]), "sigma": np.sqrt(np.array([0.291, 0.110, 0.336])), "info": {"n": n}}
 
 
@@ -93,6 +102,29 @@ def g_empty(m, chk) -> None:
     chk(not raises(m.check_testable, gov_mid), "пустой день gov в середине — подмножество проверяемо")
     for what, drop in (("пустой день blogger", ((1, 50),)), ("пустой день mass", ((2, 50),)), ("пустой первый день gov", ((0, 0),))):
         chk(raises(m.check_testable, synth_inp(drop=drop)), f"{what} — отказ до прогона")
+    ds = {"deconv": np.arange(3.0 * cm.T).reshape(3, cm.T), "ab_gap": np.full((3, cm.T), 0.2)}
+    ds["ab_gap"][0, 10], ds["ab_gap"][1, 20], ds["ab_gap"][2, 30], ds["deconv"][2, 30] = 0.0, -3.3e-16, np.nan, np.nan
+    try:
+        got = m.deconv_defined(ds)
+        rest = np.ones((3, cm.T), bool)
+        rest[0, 10] = rest[1, 20] = rest[2, 30] = False
+        ok = (np.isnan(got[0, 10]) and np.isnan(got[1, 20]) and np.isnan(got[2, 30])
+              and np.array_equal(got[rest], ds["deconv"][rest]) and m.carry_gov(got)[0, 10] == got[0, 9])
+    except Exception as exc:  # noqa: BLE001
+        ok = False
+        print(f"    {type(exc).__name__}: {exc}")
+    chk(ok, "a − b ≤ GAP_MIN (0 и −3.3e-16) → период пуст, как в deconvolution_series; S_gov перенесён; остальное без изменений")
+    one_gov = synth_inp(single=((0, 10),))
+    try:
+        ok = all(m.replicate(one_gov, cell, s)["deconv"]["n_rows"] == 267 for s in range(9000, 9020))
+    except Exception as exc:  # noqa: BLE001
+        ok = False
+        print(f"    {type(exc).__name__}: {exc}")
+    chk(ok, "один документ в дне gov в середине — 20 сидов считаются (267 строк)")
+    chk(not raises(m.check_testable, one_gov), "один документ в дне gov в середине — подмножество проверяемо")
+    for what, single in (("один документ в дне blogger", ((1, 50),)), ("один документ в дне mass", ((2, 50),)),
+                         ("один документ в первый день gov", ((0, 0),))):
+        chk(raises(m.check_testable, synth_inp(single=single)), f"{what} — отказ до прогона")
 
 
 def g_inputs(m, chk) -> None:
@@ -153,6 +185,8 @@ MUTANTS = [  # (имя, якорь, замена, группа)
     ("маска без выравнивания по doc_id", "    d = d.set_index(\"doc_id\").loc[ids].reset_index()\n", "", g_masks),
     ("порог без допуска", "> SIZE_MAX + 1e-12", ">= SIZE_MAX", g_sizes),
     ("пустой день mass допускается", 'LAYERS_NO_CARRY = ("blogger", "mass")', 'LAYERS_NO_CARRY = ("blogger",)', g_empty),
+    ("значение при a − b ≤ GAP_MIN", 'np.where(ds["ab_gap"] > sr.GAP_MIN, ds["deconv"], np.nan)', 'ds["deconv"]', g_empty),
+    ("неопределённый день не проверяется", "undefined = (n > 0) & ~(gap[i] > sr.GAP_MIN)", "undefined = n < 0", g_empty),
 ]
 
 

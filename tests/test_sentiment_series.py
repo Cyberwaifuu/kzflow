@@ -411,7 +411,9 @@ MUTANTS = [("знаменатель b = Σp", "    b = (sp - sp2) / s1", "    b 
             'ref = float(min(full[f"{x}_a_minus_b"][full[f"{x}_n_docs"] > 0].min() for x in SERIES_NAMES.values()))',
             lambda: r11_subset_diagnostics()),
            ("пустой день не вырожден", "bool(empty > 0 or mn is None or mn < ref - GAP_TOL)", "bool(mn is None or mn < ref - GAP_TOL)",
-            lambda: r11_subset_diagnostics())]
+            lambda: r11_subset_diagnostics()),
+           ("значение при a − b ≤ GAP_MIN", 'out[name] = np.where(gap[sl] > GAP_MIN, r["deconv"][sl], np.nan)',
+            'out[name] = r["deconv"][sl]', lambda: d1_degenerate())]
 
 
 def n1_mutants() -> None:
@@ -494,6 +496,19 @@ def d1_degenerate() -> None:
         g = sr.deconvolution_series(one)
         check(bool(at(g, "S_gov_degenerate", day)) and abs(at(g, "S_gov_a_minus_b", day)) < 1e-9,
               "деконволюция: один документ → a − b ≈ 0, период помечен вырожденным")
+        # p 0.35 / s 0.81: a - b = 0 ровно, без правила -inf; p 0.77: a - b = -3.3e-16, без правила конечное 0.75
+        und = pd.DataFrame({"doc_id": [f"u{i}" for i in range(7)], "actor_type": ["government"] * 4 + ["mass"] * 3,
+                            "local_day": ["2025-12-01"] * 3 + ["2025-12-02"] + ["2025-12-01"] * 2 + ["2025-12-02"],
+                            "p_on_topic": [0.9, 0.2, 0.6, 0.35, 0.8, 0.3, 0.77], "S": [0.4, -0.2, 0.1, 0.81, 0.3, -0.5, 0.81]})
+        u = sr.deconvolution_series(und)
+        check(np.isnan(at(u, "S_gov", "2025-12-02")) and np.isnan(at(u, "S_mass", "2025-12-02"))
+              and bool(at(u, "S_gov_degenerate", "2025-12-02")) and bool(at(u, "S_mass_degenerate", "2025-12-02")),
+              f"деконволюция: a − b ≤ GAP_MIN (0 и −3.3e-16) → период пуст, помечен вырожденным "
+              f"({at(u, 'S_gov', '2025-12-02')}, {at(u, 'S_mass', '2025-12-02')})")
+        c = sr.carry_forward(u)
+        check(same(at(c, "S_gov", "2025-12-02"), at(u, "S_gov", "2025-12-01")) and bool(at(c, "S_gov_carried", "2025-12-02"))
+              and np.isnan(at(c, "S_mass", "2025-12-02")),
+              "перенос: S_gov неопределённого дня ← предыдущий день (флаг carried); S_mass не переносится")
     else:
         check(False, "deconvolution_series есть (вырожденные входы)")
 
