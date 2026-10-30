@@ -179,9 +179,29 @@ def e4_encode_ids(texts: list[str]) -> None:
     check(float(np.abs(broken - reference).max()) > 1e-3, "отрицательный контроль: маска без паддинга ловится")
 
 
+def _e5_off_windows(renc) -> None:
+    """Контракт вне Windows: значения None, окно считает замеры и не падает."""
+    check(all(v is None for v in renc.process_memory_mb().values()), "вне Windows process_memory_mb → все None")
+    check(all(v is None for v in renc.system_memory_mb().values()), "вне Windows system_memory_mb → все None")
+    with renc.MemorySampler(interval_s=0.005) as s:
+        renc.time.sleep(0.05)
+    check(s.peak_private_mb is None and s.peak_ws_mb is None and s.n_samples > 1,
+          f"MemorySampler: пики None, замеров {s.n_samples}")
+    check(s.as_dict() == {"peak_working_set_mb": None, "peak_private_mb": None, "samples": s.n_samples},
+          "as_dict пишет None, запись прогона не падает")
+    with mock.patch.object(renc, "process_memory_mb", lambda: dict.fromkeys(renc.PROCESS_MEMORY_KEYS, 5.0)):
+        with renc.MemorySampler(interval_s=0.005) as numeric:
+            pass
+    check(numeric.peak_private_mb == 5.0, "отрицательный контроль: числа в окне видны, условие None их ловит")
+    print("  [NOT RUN] tests/test_relevance_encoders.py E5 пики памяти: needs Windows memory API; rebuild: none")
+
+
 def e5_memory() -> None:
     print("\n[E5] MemorySampler: пик в своём окне")
     renc = _renc()
+    if sys.platform != "win32":
+        _e5_off_windows(renc)
+        return
     big = np.ones(400 * 2 ** 20 // 8)
     lifetime_peak = renc.process_memory_mb()["peak_private_mb"]
     del big

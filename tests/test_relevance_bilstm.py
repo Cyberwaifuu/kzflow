@@ -100,9 +100,13 @@ def b1_full_matrix() -> None:
 
     check(not row_defects(emb), f"строки {ids} = safetensors (float16)")
     check(bool(row_defects(torch.roll(emb, 1, dims=0))), "отрицательный контроль: сдвиг строк на одну ловится")
-    rise = mem.peak_private_mb - base
-    check(rise < 700, f"пик private bytes загрузки +{rise:.0f} МБ < 700 (матрица float16 = "
-                      f"{XLMR_ROWS * XLMR_DIM * 2 / 2**20:.0f} МБ)")
+    if sys.platform == "win32":
+        rise = mem.peak_private_mb - base
+        check(rise < 700, f"пик private bytes загрузки +{rise:.0f} МБ < 700 (матрица float16 = "
+                          f"{XLMR_ROWS * XLMR_DIM * 2 / 2**20:.0f} МБ)")
+    else:
+        check(mem.peak_private_mb is None and base is None, "вне Windows память не измеряется: None")
+        print("  [NOT RUN] tests/test_relevance_bilstm.py B1 пик памяти: needs Windows memory API; rebuild: none")
     del emb
 
 
