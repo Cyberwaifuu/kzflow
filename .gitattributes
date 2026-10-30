@@ -6,5 +6,6 @@ data/annotation/wave2/sealed/*.json -text
 data/annotation/recheck/gold_v1.3_recheck_queue.official.json -text
 data/annotation/wave2/recheck/wave2_official_queue.official.json -text
 data/annotation/wave2/coder2_calibration_draw.json -text
+data/annotation/wave2/kappa_drift_totals.json -text
 # PDF правил проверки согласия v1.3 (SHA-256 в agreement_v13_rules_pdfs.json): байты как есть.
 data/annotation/agreement_v13/pdf/*.pdf binary

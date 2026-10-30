@@ -4061,3 +4061,124 @@ Both worktrees were removed. The data hashes in the main tree are unchanged: v5 
   - Tests first: `tests/test_untracked_manifest.py`, 12 checks, 4 mutants caught.
 - **Backup.** The repository has no remote. The git bundle in the transfer archive is its only copy off this machine. A second copy of the whole archive is required off the Mac before the laptop is wiped.
 - **Full suite**, both modes (69 files): PASS 3387, FAIL 2, NOT RUN 0. The two failures are the known `test_paper_refs` D7 and V1.
+
+## Stage comments renamed (2026-10-30)
+
+**1. Scope.**
+- History is unchanged.
+- Unchanged as well:
+  - records, and every file whose hash is recorded (one data file is re-stored with the same bytes, point 9);
+  - logs;
+  - `paper/` (including its modules, venues, sources and `tests/test_paper_check.py`).
+- The change is one commit on Windows, before the transfer to the Mac. It also carries one code fix (point 8) and the line-ending check (point 9).
+
+**2. Not part of this release.**
+
+**3. Not part of this release.**
+
+**4. Not part of this release.**
+
+**5. Stage comments renamed** to «этап NN» (in Kazakh «NN-кезең»), and to «задание» where the task of a stage is meant. Seven scripts:
+- `annotation_helpers.py`, `annotation_ui.py`;
+- `build_annotation_sample.py`, `fetch_nationalbank_rss.py`, `filter_and_annotate.py`, `parse_nationalbank_web.py`, `utils.py`.
+
+- **`REVIEWED_CHANGES`** (`scripts/relevance_diagnostics.py`) pins the five renames that `changed_code` would otherwise list newly:
+
+  | path | blob |
+  |---|---|
+  | `build_annotation_sample.py` | `779bbc7e...` |
+  | `fetch_nationalbank_rss.py` | `5f20b0f7...` |
+  | `filter_and_annotate.py` | `863b85af...` |
+  | `parse_nationalbank_web.py` | `b062919a...` |
+  | `utils.py` | `e02b26f8...` |
+
+  - `annotation_helpers.py` and `annotation_ui.py` are not pinned. Both are already listed for earlier substantive changes, and pinning would hide those.
+- **`tests/test_reviewed_changes.py`** (17 checks) proves each pinned rename non-functional.
+  - R2/R3: the AST against `27ea056` is identical except the listed string literals, each listed by category and SHA-256: 6 docstrings, 1 `argparse` description (`build_annotation_sample.py`), 1 report text (`parse_nationalbank_web.py`, the `EXCLUDED_SECTIONS` reason).
+  - Comment-only edits leave the AST identical (`filter_and_annotate.py` two comments, `annotation_helpers.py` two comments).
+  - `__doc__` is read in none of these modules.
+  - N1-N3: a changed number, an unlisted literal and a foreign blob are each caught.
+
+**6. Not part of this release.**
+
+**7. Checks before this commit** (HEAD `27ea056`, outputs in a temporary folder; verbatim):
+- `scripts/integrity_manifest.py`: «манифест целостности: файлов 9, расхождений 0» (exit 0).
+- `relevance_score.py verify --no-share-check --summary <tmp>`: «Проверка: все проверки пройдены» (exit 0; metadata commit `fd191b9`, `code_clean` True).
+- `relevance_diagnostics.py --out <tmp>`, and the same with `--scoring-gap` (exit 1, both):
+  `relevance_v0.StaleArtifact: код, который строил и читает входы, изменился с 488a7ce: ['scripts/annotation_helpers.py', 'scripts/annotation_ui.py', 'scripts/coder2_import.py', 'scripts/coder2_package.py', 'scripts/sentiment_series.py', 'scripts/training_labels.py']`.
+- `sentiment_series.py alpha --out <tmp>`: exit 0, «манифест целостности: 9 файлов совпадают (этап series)».
+- `sentiment_chain.py --series-dir <tmp> --out <tmp>` (exit 1; no series yet):
+  `FileNotFoundError: [Errno 2] No such file or directory: '<tmp>\series\deconvolution.parquet'`.
+- `sentiment_run.py dry-run --out <tmp>` (exit 0):
+  - `tfidf_lr`: «ячейке 1|gold|blogger не с кем слиться в слое blogger»;
+  - `e5_lr`: «хранилище v5_e5-small_b.parquet: машина None ≠ {'os': 'Windows', 'machine': 'AMD64', 'processor': 'Intel64 Family 6 Model 142 Stepping 10, GenuineIntel'} (решение 3)»;
+  - `bilstm` ran.
+  - Its work folder `logs/sentiment_v1/` was created by this check and removed afterwards.
+- `HF_HUB_OFFLINE=1 embed_store.py verify --summary <tmp>` (exit 1): point 8.
+
+**8. `embed_store.py verify`: a code error, fixed.**
+- Before (HEAD `27ea056`), verbatim:
+  ```
+  File "...\scripts\embed_store.py", line 378, in verify
+    p = reproduce_p(emb, v5, model)
+  File "...\scripts\embed_store.py", line 304, in reproduce_p
+    out[s:s + chunk] = rcv.platt_apply(model.raw(X), *model.platt)
+  File "...\scripts\relevance_score.py", line 158, in raw
+    return self.head.raw(X)
+  AttributeError: 'NoneType' object has no attribute 'raw'
+  ```
+- Cause: since `52fe83e` (2026-10-21) `relevance_score.MODEL_DIR` and `SCORED_PATH` point to relevance v1 (M2, no head). `verify` took its defaults from them, but the store reproduces p_on_topic of relevance v0 (M3 head on e5-small, variant b, parallel -> ru). The store itself was not stale; its last passing check (`logs/embed_store/verify.json`, commit `04a2e0c`) used the v0 model and `all_documents_v5_scored.parquet`.
+- Fix:
+  - `verify` defaults to `models/relevance_v0/final` and `data/filtered/all_documents_v5_scored.parquet`;
+  - `reproduce_p` refuses a model without a head with a `ValueError` naming M3.
+- Tests first: `tests/test_embed_store.py`, 50 checks. E8 (+1: a model without a head -> `ValueError`) and E10 (3: the defaults) failed 4 on the old code and pass after.
+- After the fix, the same command (exit 0), all 12 checks pass:
+  - `p_on_topic_reproduced`: 283,093 documents, max |Δp| 0.00099 (tolerance 0.01), 16 threshold flips;
+  - `fresh_p_vs_scored`: 200 documents re-encoded, max |Δp| 4.1*10⁻⁷ (tolerance 10⁻⁴).
+- `embed_store.py` is not pinned in `REVIEWED_CHANGES` (functional change).
+- The store is still rebuilt and verified on the Mac (record G).
+
+**9. Line endings: the Mac's checkout.**
+- The bundle of `27ea056` cloned with `-c core.autocrlf=false -c core.eol=lf`. `git ls-files --eol`:
+  - every text file is LF in the working tree (302);
+  - the 6 `-text` files stored with CRLF stay CRLF;
+  - 23 binary and 2 empty files.
+- `scripts/integrity_manifest.py` on that clone, with its 9 untracked files copied in: «манифест целостности: файлов 9, расхождений 0» (exit 0). All 9 are untracked and travel byte-exact in the archive.
+- **Every recorded SHA-256** was matched. Recorded means 64 hex digits, or a prefix of at least 8 followed by an ellipsis.
+  - Searched: the tracked text files of the clone and the untracked text records, 739 files; the coder-2 return folders were not read.
+  - Matched against:
+    - the clone's files (the Mac's bytes);
+    - the Windows working copy;
+    - every blob in the history, as stored and with CRLF line endings;
+    - the archived files.
+  - 1,167 values match a blob or an archived file; 72 match the clone's file.
+  - 150 match no file. These are content hashes (commitments, items blocks, page self-hashes, doc_id lists) and files no longer present. None equals any LF or CRLF form of any blob.
+  - 18 match only the Windows CRLF copy of a tracked file:
+    - `data/annotation/wave2/kappa_drift_totals.json` (`82e2ee85...`): this file, «Comparison with wave 2», and `logs/agreement_v13/agreement_kappa.json`. It is the only one outside `paper/`.
+    - `paper/facts.json` (73 facts), `paper/sources/manifest.json` (7), `paper/sources/rerun_checks.json` (3): unchanged here (point 10).
+    - `logs/mac_move/untracked_manifest.json` (11 entries). These name untracked files (the backups snapshot, `logs/estimation_mc/`, `logs/truncation_summary_...`) whose bytes equal a tracked file's Windows copy. Those files travel byte-exact and match.
+  - Named records:
+    - the clarification sheet `46e96d2e...` (`docs/AGREEMENT_V13_CLARIFICATIONS.md`) matches the clone and the blob;
+    - the rule PDFs, the codebook PDF `01a5a439...`, the pre-registration's package and key hashes, the sealed wave-2 files and the frozen labels match the clone or the archive.
+  - 9 records match the clone and the blob but not the Windows CRLF copy, because they were computed from LF bytes:
+    - the clarification sheet;
+    - `docs/AGREEMENT_V13_INSTRUCTIONS.md`;
+    - `rejection_v1.3_recheck_queue.official.json`;
+    - six recheck CSVs.
+    They verify on the Mac; no change.
+- **`kappa_drift_totals.json`, chosen by comparison:**
+  - `text eol=crlf`: the blob stays LF and every checkout writes CRLF. The working copy matches on both platforms; the blob itself does not. No precedent.
+  - `-text` and re-add (`git add --renormalize`): the blob is the recorded CRLF bytes, so the working copy and the blob match on every platform. History and record text unchanged. Precedent: `c81dfae` and `e9fe0d9`, the same class of files (`e9fe0d9` used exactly this).
+  - **Chosen: `-text` and re-add.** The committed blob's SHA-256 is `82e2ee85...`. The working-copy bytes are unchanged. `agreement_v13.py` reads the file as JSON only.
+
+**10. Paper facts (2026-10-30).**
+- The `scripts/utils.py` docstring edit changes the file's SHA-256, which `paper/facts.json` records for `pseudo.hash_hex_chars`. The value (16) is unchanged.
+- On Windows `test_paper_facts` F2 reports this one fact stale until the move.
+- On the Mac's LF checkout all 73 facts with a recorded source hash are stale anyway:
+  - 46 from sources outside `paper/sources/`: 27 `data/filtered/all_documents_v5_report.json`, 13 `data/sources.json`, 3 `data/keywords_economic_discourse.json`, 2 `docs/truncation_summary_wave3_2026-09-06.json`, 1 `scripts/utils.py`;
+  - 27 from `paper/sources/v5_aggregates.json`.
+- Likewise `paper/sources/manifest.json` and `rerun_checks.json` record the CRLF bytes of the tracked copies in `paper/sources/estimation_mc/`. Their originals in `logs/estimation_mc/` travel byte-exact.
+- The paper build rebuilds these on the Mac. `paper/` is not touched here.
+- **Open item for the paper build:** hash fact sources with normalized line endings (or the git blob), so that facts do not depend on the platform.
+
+**11. Full suite**, both modes: PASS 3,411, FAIL 3 in each mode (pytest and script mode): `test_paper_refs` D7 and V1 (known), `test_paper_facts` F2 (point 10). No other failure.

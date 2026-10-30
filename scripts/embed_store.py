@@ -24,6 +24,9 @@ STORE_DIR: Path = rv.PROJECT_ROOT / "models" / "embeddings_v5"
 PARTS_DIR: Path = STORE_DIR / "parts"
 STORE_PATH: Path = STORE_DIR / "v5_e5-small_b.parquet"
 SUMMARY_DIR: Path = rv.PROJECT_ROOT / "logs" / "embed_store"
+# verify воспроизводит p модели v0 (M3 на e5), не rs.MODEL_DIR (relevance v1, M2)
+V0_MODEL_DIR: Path = rv.PROJECT_ROOT / "models" / "relevance_v0" / "final"
+V0_SCORED_PATH: Path = rv.PROJECT_ROOT / "data" / "filtered" / "all_documents_v5_scored.parquet"
 ENCODER: str = "e5-small"
 LONG_VARIANT: str = "b"
 PARALLEL_HALF: str = "ru"
@@ -234,6 +237,8 @@ def load_store(path: Path, *, require_clean: bool = True, config: dict | None = 
 # 4. Проверка / Тексеру
 def reproduce_p(emb: np.ndarray, kw: pd.DataFrame, model: rs.ScoringModel, chunk: int = CHUNK_ROWS) -> np.ndarray:
     """p_on_topic v0 из эмбеддингов (одна строка на документ) и ключевых колонок v5:"""
+    if model.kind != "m3" or model.head is None:
+        raise ValueError(f"p воспроизводится только моделью M3 (голова на эмбеддингах), модель — {model.kind}")
     if model.variant != PARALLEL_HALF:
         raise ValueError(f"хранилище держит половину {PARALLEL_HALF}, вариант модели — {model.variant}")
     if len(emb) != len(kw):
@@ -451,8 +456,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     v = sub.add_parser("verify")
     v.add_argument("--v5", type=Path, default=rv.V5_PATH)
     v.add_argument("--store", type=Path, default=STORE_PATH)
-    v.add_argument("--scored", type=Path, default=rs.SCORED_PATH)
-    v.add_argument("--model-dir", type=Path, default=rs.MODEL_DIR)
+    v.add_argument("--scored", type=Path, default=V0_SCORED_PATH)
+    v.add_argument("--model-dir", type=Path, default=V0_MODEL_DIR)
     v.add_argument("--n-fresh", type=int, default=FRESH_N)
     v.add_argument("--summary", type=Path, default=SUMMARY_DIR / "verify.json")
     v.add_argument("--smoke", action="store_true")

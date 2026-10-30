@@ -582,7 +582,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """Разбор аргументов / Аргументтерді талдау."""
     parser = argparse.ArgumentParser(
         description="Стратифицированная выборка для ручной разметки тональности "
-                    "/ Стратификацияланған таңдама.",
+                    "(этап 07). Стратификацияланған таңдама.",
     )
     parser.add_argument("--target-size", type=int, default=500,
                         help="Целевой размер выборки (по умолчанию 500; спринт-минимум 300).")

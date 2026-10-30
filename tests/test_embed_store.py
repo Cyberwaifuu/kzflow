@@ -367,6 +367,20 @@ def e8_reproduce() -> None:
     check(np.abs(p32 - expected_p(df)).max() < 1e-12, "из float32 — ровно формула теста (куски по 6 строк)")
     check(raises(es.reproduce_p, emb, df, fake_model("mean")) is not None, "вариант модели 'mean' → отказ")
     check(raises(es.reproduce_p, emb[:-1], df, fake_model()) is not None, "строк эмбеддингов ≠ строк v5 → отказ")
+    m2 = fake_model()
+    m2.head, m2.kind = None, "m2"
+    msg = raises(es.reproduce_p, emb, df, m2) or ""
+    check(msg.startswith("ValueError") and "M3" in msg, f"модель без головы (M2) → ValueError с M3 ({msg[:60]})")
+
+
+def e10_verify_defaults() -> None:
+    print("\n[E10] verify по умолчанию — модель v0")
+    es = _es()
+    a = es.parse_args(["verify"])
+    root = es.rv.PROJECT_ROOT
+    check(a.model_dir == root / "models" / "relevance_v0" / "final", f"--model-dir = relevance_v0/final ({a.model_dir})")
+    check(a.scored == root / "data" / "filtered" / "all_documents_v5_scored.parquet", f"--scored = скоринг v0 ({a.scored.name})")
+    check(a.model_dir != es.rs.MODEL_DIR and a.scored != es.rs.SCORED_PATH, "не модель и не файл relevance_score (v1)")
 
 
 def e9_encode_command() -> None:
@@ -452,6 +466,7 @@ def main(out_dir: Path | None = None) -> None:
             e7_fresh()
             e8_reproduce()
             e9_encode_command()
+            e10_verify_defaults()
             d1_empty()
             d2_degenerate()
         print("\n" + "=" * 78)

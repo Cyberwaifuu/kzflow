@@ -106,7 +106,7 @@ ARTICLE_SECTIONS: dict[str, dict] = {
 # Разделы, которые явно исключены (для прозрачного отчёта и валидации --sections).
 EXCLUDED_SECTIONS: dict[str, str] = {
     "daydzhest-novostey-finansovogo-rynka-": "robots.txt Disallow (раздел запрещён к обходу)",
-    "doklady-i-vystupleniya": "библиотека PDF-файлов, HTML-тела нет; PDF не качаем",
+    "doklady-i-vystupleniya": "библиотека PDF-файлов, HTML-тела нет; PDF по заданию не качаем",
 }
 
 _ART_LINK_RE = re.compile(r"/news/([a-z0-9-]+)/(\d+)(?:[/?#]|$)")

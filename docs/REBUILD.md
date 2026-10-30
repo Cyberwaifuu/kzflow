@@ -1,5 +1,6 @@
 # Rebuild and run: the commands code and tests rely on
 
+This file is the neutral, tracked source of the operational commands. The registry of data not in git (`tests/_untracked_data.py`) points here; `tests/test_untracked_data.py` checks that every registry path and rebuild command below appears verbatim.
 
 All commands run from the project root. They are written for Windows PowerShell (`venv\Scripts\python`); on macOS use `venv/bin/python` and `/` in paths.
 

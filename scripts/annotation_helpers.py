@@ -26,7 +26,7 @@ LOGS_DIR: Path = PROJECT_ROOT / "logs"
 SAMPLE_PARQUET: Path = ANNOTATION_DIR / "sample_for_labeling.parquet"
 
 # Контролируемые словари
-# Темы строго из build_annotation_sample.py. Порядок и значения
+# Темы строго из build_annotation_sample.py (этап 07). Порядок и значения
 TOPICS: list[str] = [
     "currency", "inflation", "tariffs", "fuel", "taxes",
     "pensions", "wages", "policy_rate", "other", "off_topic",

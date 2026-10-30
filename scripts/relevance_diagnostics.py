@@ -66,7 +66,16 @@ NOT_INPUT_CODE: frozenset[str] = frozenset({"scripts/relevance_report.py", "scri
 # Изменения после коммита входов, просмотренные 2026-10-22: путь -> git blob просмотренной версии (память вне
 REVIEWED_CHANGES: dict[str, str] = {"scripts/relevance_encoders.py": "4b5d6a8cdb1f9f317a174c34ae192e3021cb50d7",
                                     "scripts/sentiment_finetune.py": "7ad36098c207fd91cd82e3f1c7de1ebc2ef94430",
-                                    "scripts/sentiment_series.py": "09445fe9ca79468b098243feab5b5ef265f17238"}
+                                    "scripts/sentiment_series.py": "09445fe9ca79468b098243feab5b5ef265f17238",
+                                    # 2026-10-30, переименование комментариев этапов: AST = 27ea056, кроме
+                                    # литералов (tests/test_reviewed_changes.py)
+                                    "scripts/build_annotation_sample.py": "779bbc7ed3b6354ed46417ac4618e75c350faff1",
+                                    "scripts/fetch_nationalbank_rss.py": "5f20b0f721d08d0c5602bce929f87538765b643d",
+                                    "scripts/filter_and_annotate.py": "863b85af377e983080be9ae5727cd52d358f97d0",
+                                    "scripts/parse_nationalbank_web.py": "b062919a0805a67d48979c4366d3bd05be7ed34a",
+                                    "scripts/utils.py": "e02b26f808d2abbc21d127877613a2ff0e137bef",
+                                    # хук разработки: поведенческая правка, на выходы конвейера не влияет
+                                    "scripts/dev/pre_commit_check.py": "636ea0b180caf491cab30c3161f24c0a24427c6c"}
 
 
 # 1. Калибровка / Калибрлеу

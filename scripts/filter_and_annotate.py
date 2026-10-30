@@ -155,7 +155,7 @@ def make_doc_id(source: str, source_id: str) -> str:
 
 # 2. Детекция языка и code-switching
 # Детектор строим только для русского и казахского (закрытый набор языков),
-# вместо fasttext-langdetect.
+# как требует поправка к заданию (вместо fasttext-langdetect).
 _DETECTOR = (
     LanguageDetectorBuilder.from_languages(Language.RUSSIAN, Language.KAZAKH).build()
 )
@@ -319,7 +319,7 @@ def _classify_text(text: str) -> tuple[str, bool]:
     kk_specific = sum(1 for c in low if c in KAZAKH_SPECIFIC)
     n = len(clean)
     kk_char_share = kk_specific / n if n else 0.0
-    # «заметная доля» казахских букв (эвристика: доля > 0.5% и длина > 50).
+    # «заметная доля» казахских букв (эвристика задания: доля > 0.5% и длина > 50).
     kk_notable = kk_specific > 0 and kk_char_share > 0.005 and n > 50
 
     conf = {c.language: c.value for c in _DETECTOR.compute_language_confidence_values(clean)}
