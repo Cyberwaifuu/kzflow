@@ -9,6 +9,8 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
+import types
 from pathlib import Path
 from unittest import mock
 
@@ -290,6 +292,72 @@ def m6_pytest_summary() -> None:
               "отрицательный контроль: сумма отчётов всех фаз (двойной счёт) ловится")
 
 
+FAKE_HANG = """\
+import sys, time
+print("  [PASS] проверка до зависания", flush=True)
+time.sleep(float(sys.argv[1]) if len(sys.argv) > 1 else 6)
+"""
+FAKE_PIPE_HOLDER = """\
+import subprocess, sys
+print("  [PASS] вывод до выхода", flush=True)
+subprocess.Popen([sys.executable, "-c", "import time; time.sleep(8)"])
+"""
+
+
+def m7_timeout() -> None:
+    print("\n[M7] Раннер: таймаут на файл, зависание падает громко")
+    import _run_script_mode as runner
+    d = case_dir("m7")
+    (d / "tests").mkdir()
+    hang = d / "tests" / "test_hang.py"
+    hang.write_text(FAKE_HANG, encoding="utf-8")
+    t0 = time.monotonic()
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        code, out = runner.run_file(hang, timeout_s=1)
+    took = time.monotonic() - t0
+    check(code != 0 and took < 5, f"зависший файл снят по таймауту: код {code}, {took:.1f} с < 5 (спит 6 с)")
+    check("[PASS] проверка до зависания" in out, "вывод до зависания сохранён")
+    check("[FAIL] test_hang.py: не завершился за 1 с" in out, "строка [FAIL] с именем файла и таймаутом")
+    with mock.patch.dict(os.environ, {"SP_TEST_TIMEOUT_S": "1"}):
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            main_code = runner.main([str(d / "tests")])
+    summary = buf.getvalue()
+    check(main_code == 1 and "ИТОГ (1 файл): PASS 1, FAIL 1, NOT RUN 0; файлов с ошибкой 1" in summary,
+          "итог: таймаут = FAIL, код возврата 1, таймаут из SP_TEST_TIMEOUT_S")
+    hang.unlink()
+    (d / "tests" / "test_ok.py").write_text(FAKE_PASS, encoding="utf-8")
+    with contextlib.redirect_stdout(io.StringIO()):
+        code, out = runner.run_file(d / "tests" / "test_ok.py", timeout_s=60)
+    check(code == 0 and "[FAIL]" not in out and out.count("[PASS]") == 2, "нормальный файл с таймаутом: как без него")
+    holder = d / "test_holder.py"
+    holder.write_text(FAKE_PIPE_HOLDER, encoding="utf-8")
+    t0 = time.monotonic()
+    with contextlib.redirect_stdout(io.StringIO()):
+        code, out = runner.run_file(holder, timeout_s=60)
+    took = time.monotonic() - t0
+    check(code == 0 and "[PASS] вывод до выхода" in out and took < 7,
+          f"внук держит pipe после выхода файла: раннер не ждёт его ({took:.1f} с < 7)")
+    for bad in ("0", "-1", "abc"):
+        with mock.patch.dict(os.environ, {"SP_TEST_TIMEOUT_S": bad}):
+            check(raises(runner.timeout_from_env) is not None, f"SP_TEST_TIMEOUT_S={bad!r} → отказ")
+    with mock.patch.dict(os.environ):
+        os.environ.pop("SP_TEST_TIMEOUT_S", None)
+        check(runner.timeout_from_env() == 900, "без переменной — 900 с (литерал)")
+    src = Path(runner.__file__).read_text(encoding="utf-8")
+    check("proc.kill()" in src, "раннер снимает процесс (proc.kill)")
+    broken = types.ModuleType("runner_broken")
+    broken.__dict__["__file__"] = runner.__file__
+    exec(compile(src.replace("proc.kill()", "pass"), "runner_broken", "exec"), broken.__dict__)
+    hang.write_text(FAKE_HANG, encoding="utf-8")
+    t0 = time.monotonic()
+    buf = io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        broken.run_file(hang, timeout_s=1)
+    check(time.monotonic() - t0 >= 5, "отрицательный контроль: без proc.kill раннер ждёт до конца сна — условие < 5 с ловит")
+
+
 def d1_degenerate() -> None:
     print("\n[D1] Вырожденный ввод")
     ud = _ud()
@@ -331,6 +399,7 @@ def main(out_dir: Path | None = None) -> None:
             m4_tally()
             m5_runner()
             m6_pytest_summary()
+            m7_timeout()
             d1_degenerate()
         print("\n" + "=" * 78)
         if FAILURES:
