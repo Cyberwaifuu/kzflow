@@ -4182,3 +4182,51 @@ Both worktrees were removed. The data hashes in the main tree are unchanged: v5 
 - **Open item for the paper build:** hash fact sources with normalized line endings (or the git blob), so that facts do not depend on the platform.
 
 **11. Full suite**, both modes: PASS 3,411, FAIL 3 in each mode (pytest and script mode): `test_paper_refs` D7 and V1 (known), `test_paper_facts` F2 (point 10). No other failure.
+
+## Checks after the cleanup commit; end-to-end check on an LF checkout (2026-10-30)
+
+**1. Commit message.**
+- Decision: amend that commit before anything referenced it or left this machine. The message and the removed-files table of the record above now name the removed files by description, each with its git object.
+- The cleanup commit is `5711a1b`. Its tree differs from `3a4d72e` only in that table.
+- The message check over `27ea056..HEAD` prints nothing.
+
+**2. Checks after `5711a1b`** (the commands of point 7 of the record above; outputs in a temporary folder; verbatim):
+- `scripts/integrity_manifest.py`: «манифест целостности: файлов 9, расхождений 0» (exit 0).
+- `relevance_score.py verify --no-share-check --summary <tmp>`: «Проверка: все проверки пройдены» (exit 0).
+- `relevance_diagnostics.py --out <tmp>`, and the same with `--scoring-gap` (exit 1, both):
+  `relevance_v0.StaleArtifact: код, который строил и читает входы, изменился с 488a7ce: ['scripts/annotation_helpers.py', 'scripts/annotation_ui.py', 'scripts/coder2_import.py', 'scripts/coder2_package.py', 'scripts/embed_store.py', 'scripts/sentiment_series.py', 'scripts/training_labels.py']`.
+- `sentiment_series.py alpha --out <tmp>`: exit 0, «манифест целостности: 9 файлов совпадают (этап series)».
+- `sentiment_series.py build --out-dir <tmp>` (exit 1): the same `FileNotFoundError` as before (`all_documents_v5_sentiment_v1.parquet`).
+- `sentiment_chain.py --series-dir <tmp> --out <tmp>` (exit 1): the same `FileNotFoundError` (`<tmp>\series\deconvolution.parquet`).
+- `sentiment_run.py dry-run --out <tmp>` (exit 0):
+  - the `tfidf_lr` and `e5_lr` refusals are identical to before, character for character;
+  - `bilstm` ran;
+  - its work folder `logs/sentiment_v1/` was removed.
+- `HF_HUB_OFFLINE=1 embed_store.py verify --summary <tmp>`: «Проверка: все проверки пройдены» (exit 0).
+- **Compared with before: no refusal added.**
+  - The `relevance_diagnostics` refusal is the same; its list adds `scripts/embed_store.py`, the fix of point 8.
+  - `embed_store.py verify` went from `AttributeError` (exit 1) to all checks passed.
+  - The same checks at `3a4d72e` gave identical lines.
+
+**3. End to end on an LF checkout.** A provisional archive of `5711a1b` was built, extracted and checked, then replaced by the final archive.
+- The bundle was cloned with `-c core.autocrlf=false -c core.eol=lf`:
+  - HEAD = `WORKING_COMMIT.txt` = `5711a1b`;
+  - `untracked/` copied in; no modified tracked file.
+- `git ls-files --eol`:
+  - 290 text files LF;
+  - 7 `-text` files with CRLF as stored, among them `kappa_drift_totals.json` (working copy = blob = `82e2ee85...`);
+  - 23 binary.
+- `scripts/integrity_manifest.py`: «манифест целостности: файлов 9, расхождений 0» (exit 0).
+- The recorded SHA-256 scan, repeated on this clone:
+  - CRLF-dependent records remain only in `paper/` (`facts.json`, `sources/manifest.json`, `sources/rerun_checks.json`);
+  - and in `logs/mac_move/untracked_manifest.json`, whose entries name untracked files that match byte for byte in the archive.
+  - `kappa_drift_totals.json` and the clarification sheet match the clone.
+- Full suite (pytest) on that clone: PASS 3,403, FAIL 11, all in `paper/` tests:
+  - `test_paper_refs` D7 and V1 (known);
+  - `test_paper_facts` S11 (7 files of `paper/sources/estimation_mc/`) and F2 (73 facts; the test label shows the first two);
+  - `test_paper_figures` G7. The fresh build on Windows writes CRLF and the LF checkout has LF; not expected on the Mac.
+  - No failure outside `paper/`.
+
+**4. Not part of this release.**
+
+**5. Not part of this release.**
