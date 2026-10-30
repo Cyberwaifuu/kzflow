@@ -4230,3 +4230,53 @@ Both worktrees were removed. The data hashes in the main tree are unchanged: v5 
 **4. Not part of this release.**
 
 **5. Not part of this release.**
+
+## Transfer to the Mac; environment; only working copy (2026-10-30)
+
+
+**1. Transfer.**
+- The hashes:
+
+| file | size, B | SHA-256 |
+|---|---|---|
+| `final_move.tar` | 2,188,380,160 | `c369b0ebec4b2de8d5e283e4d7aa6457c7a751febad30332e65312c363509a56` |
+| `MANIFEST.json` (in the archive) | | `61f1f658ff1611b051a7a6708a502caa7c152cdb3a3d89279d7a90896540d00c` |
+| `sentiment_pipeline.bundle` (in the archive) | 135,877,634 | `738175bcb606250e8dcb893ae92533a53f75ccd1f746f9aa2dcc71aee3ad86b7` |
+
+- `final_move.tar.sha256` was written on Windows and ends in CR LF. `shasum -a 256 -c` as shipped looks for a file named `final_move.tar` + CR and fails. The check is `tr -d '\r' < final_move.tar.sha256 | shasum -a 256 -c -`: `final_move.tar: OK`.
+- The manifest check of §4 step 3 printed `2247 files OK`.
+- The clone is at `98dbfba`, equal to `WORKING_COMMIT.txt`; after the data copy no tracked file is modified.
+
+**2. Not part of this release.**
+
+**3. Not part of this release.**
+
+**4. §4 steps 6-8, done.**
+- Python 3.14.2; venv at `~/Projects/diss/kzflow/venv`; `torch 2.14.0`, MPS available; the rest of `requirements.txt` without the Windows lines.
+- Models in the Hugging Face cache, at their recorded revisions:
+
+| model | revision |
+|---|---|
+| `FacebookAI/xlm-roberta-base` | `e73636d4f797dec63c3081bb6ed5c7b0bb3f2089` |
+| `google-bert/bert-base-multilingual-cased` | `3f076fdb1ab68d5b2880cb87a0886f315b8146f8` |
+| `intfloat/multilingual-e5-base` | `d128750597153bb5987e10b1c3493a34e5a4502a` |
+| `intfloat/multilingual-e5-small` | `614241f622f53c4eeff9890bdc4f31cfecc418b3` |
+| `sentence-transformers/LaBSE` | `836121a0533e5664b21c7aacc5d22951f2b8b25b` |
+
+- `chmod a-w` on 7 files (the sealed package 3, the frozen agreement labels 2, the frozen wave-2 labels 2).
+- `scripts/integrity_manifest.py`: «манифест целостности: файлов 9, расхождений 0».
+
+**5. Secrets and data collection.**
+- `.env` and the Telethon sessions were not transferred.
+- Data collection is not needed on the Mac: the window is closed and the corpus frozen. If it is ever needed, a new Telethon session is created here.
+
+**6. Second copy of the archive: pending.**
+- Medium: an external USB drive. Its verification against `final_move.tar.sha256` is recorded separately when its output is available.
+
+**7. Only working copy.** From now on this Mac is the only working copy. No commits on Windows.
+
+**8. `3a4d72e`.**
+- References:
+  - this file: «Checks after the cleanup commit...», point 1 (two lines) and point 2 («The same checks at `3a4d72e` gave identical lines»);
+  - none in tracked files otherwise, in `logs/`, `models/`, `data/` or the backups.
+- `3a4d72e` was replaced by `5711a1b`. Checks ran on it (the point 2 above); no training or scoring ran on it.
