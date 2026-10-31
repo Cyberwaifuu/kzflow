@@ -4280,3 +4280,85 @@ Both worktrees were removed. The data hashes in the main tree are unchanged: v5 
   - this file: «Checks after the cleanup commit...», point 1 (two lines) and point 2 («The same checks at `3a4d72e` gave identical lines»);
   - none in tracked files otherwise, in `logs/`, `models/`, `data/` or the backups.
 - `3a4d72e` was replaced by `5711a1b`. Checks ran on it (the point 2 above); no training or scoring ran on it.
+
+## Parquet through one helper; hang at process exit on the Mac; final line of each stage (2026-10-31)
+
+**1. The hang.** In the script-mode suite of 2026-10-30, `tests/test_codeswitch_scan.py` printed all its checks and then did not exit (2 h 51 min at 0 % CPU; the author killed that child).
+- Stack (`sample`, a hang reproduced 2026-10-30):
+  - main thread: C `exit()` -> `arrow::internal::ThreadPool::~ThreadPool` -> `Shutdown`, waiting for a worker;
+  - worker: `arrow::py::PyReadableFile::~PyReadableFile` -> `PyGILState_Ensure` -> `PyThread_hang_thread` -> `pause`.
+- Mechanism: Python 3.14 parks for good a thread that takes the GIL during interpreter shutdown; the process exit then waits for that thread.
+- Versions: Python 3.14.2, pandas 3.0.3, pyarrow 24.0.0, macOS 26.7.1, arm64.
+- The exact trigger inside the test was not isolated. No upstream report of this hang was found.
+
+| runs of `test_codeswitch_scan.py` or a stand-in | hung |
+|---|---|
+| the test, before the fix | 10 of 72 |
+| minimal read scripts, before the fix | 0 of 170 |
+| load, lexicon and scan of the test only, before the fix | 0 of 72 |
+| the test, `pd.read_parquet` patched to `LocalFileSystem`, before the fix | 0 of 46 |
+| the test, after the fix (`scripts/dev/exit_hang_check.py`, runner pipe, 3 workers) | **0 of 72**, one-sided 95 % upper bound 4.1 % |
+| minimal write then exit, after the fix | 0 of 50, upper bound 5.8 % |
+| pipeline-like read, merge, write, after the fix | 0 of 50, upper bound 5.8 % |
+
+**2. Which calls pass a Python file to pyarrow** (measured on the versions above: an `open` audit hook, and the argument type reaching `pq.read_table` and `pq.write_table`):
+
+| call on a local path | Python file object |
+|---|---|
+| `pd.read_parquet(path)` | **yes** (`BufferedReader`) |
+| `pd.read_parquet(path, filesystem=LocalFileSystem())` | no |
+| `pq.read_table`, also with `filters`; `pq.ParquetFile`; `pq.read_schema`; `pq.read_metadata` | no |
+| `DataFrame.to_parquet(path)` | **yes** (`open` for writing) |
+| `DataFrame.to_parquet(path, filesystem=LocalFileSystem())`, `pq.write_table`, `pq.ParquetWriter` | no |
+| `io.BytesIO` passed to a read | yes, by type (not probed) |
+
+The four write routes gave identical bytes.
+
+**3. The fix (`102fe96`).**
+- `scripts/parquet_io.py` opens every local read and write through `LocalFileSystem` and reads bytes through a pyarrow buffer. A Python file object or `None` raises `TypeError`.
+- Its writes announce themselves to the audit hook, so the test guard still sees them.
+- All 425 direct calls in 74 files of `scripts/`, `scripts/dev/` and `tests/` were replaced, and eight `BytesIO` reads were changed to bytes.
+- Guard: `tests/test_parquet_io.py` G1 parses every `.py` in the repository, with negative controls for each kind of call. Exceptions, the complete list:
+  - `scripts/parquet_io.py`;
+  - `scripts/dev/parquet_fingerprint.py`, the one-off plain read, outside the suite;
+  - `paper/`, which belongs to the paper build.
+- `tests/test_conftest_paper_guard.py` P3 now writes through a native pyarrow file instead of `pq.write_table`: the check is the same, a write past the hook.
+- **Open item for the paper build:** `paper/` holds no `.py` file and no direct call, so nothing is left there. `scripts/paper_facts.py` is under `scripts/` and was replaced like the rest.
+
+**4. Equality.** `scripts/dev/parquet_fingerprint.py record` read each file once with the plain read, each in its own process. `data/parquet_fingerprints.json` holds a hash of values, dtypes, index, Arrow schema and schema metadata for v5, v5 scored with relevance_v1, `coordinated_v5` and the six label files of `training_labels_manifest.json`. Test F1 compares the helper's output with these records for both `read_parquet` and `read_table`; no test performs the plain read. The alpha file and the sentiment scores are series inputs too: alpha is compared below; the sentiment scores do not exist yet.
+
+**5. Provenance.** Before and after the edits, on the same commands:
+
+| check | before | after |
+|---|---|---|
+| `integrity_manifest.py` | files 9, mismatches 0 | same |
+| `relevance_score.py verify --no-share-check` | all checks passed | same |
+| `relevance_diagnostics.py`, with and without `--scoring-gap` | refusal below (exit 1) | same text |
+| `sentiment_series.py alpha` | exit 0 | exit 0, byte-identical file |
+| `sentiment_series.py build`, `sentiment_chain.py` | `FileNotFoundError`, no sentiment scores or series yet | same |
+| `embed_store.py verify` | all checks passed | same |
+
+The refusal, verbatim, on both sides: `relevance_v0.StaleArtifact: код, который строил и читает входы, изменился с 488a7ce: ['scripts/annotation_helpers.py', 'scripts/annotation_ui.py', 'scripts/coder2_import.py', 'scripts/coder2_package.py', 'scripts/embed_store.py', 'scripts/sentiment_series.py', 'scripts/training_labels.py']`. **No new refusal.**
+- What would have refused without a pin: `changed_code` and `check_inputs` for every edited file that existed at `488a7ce`, and `new_loaded_code` for the new module.
+- Everything from relevance v1 cannot be regenerated here (its official machine was the Windows laptop). It stays readable through 16 new blobs in `REVIEWED_CHANGES` and `scripts/parquet_io.py` in `NOT_INPUT_CODE`. Proof: `tests/test_reviewed_changes.py` R5 (the AST of each edited script equals that of `7a302e5` after substituting the calls back) and F1.
+- Commit-bound artifacts: the parts of a relevance rerun and of the e5 store are recomputed under a new commit. The e5 store is built after the code is final.
+- Regenerated here as a check: `coordinated_v5.parquet` byte-identical, and the alpha file byte-identical.
+
+**6. A process killed after writing its outputs.** A real `SIGKILL` in a separate process, `tests/test_stage_done.py`:
+
+| stage | killed mid-way | killed after all outputs, then rerun |
+|---|---|---|
+| CV | 2 folds from parts, the rest computed; OOF equal to an uninterrupted run | 5 folds from parts, no fit, same `p` |
+| scoring | 3 parts from files, the rest computed; scores equal | all parts from files, file byte-identical |
+| e5 encode | 2 parts from files | nothing computed, parts byte-identical |
+| series | not tested | **no parts: rebuilt in full, byte-identical** |
+
+- Final training and the chain test were read, not killed: no parts, atomic writes. A rerun redoes them.
+- Each stage that still runs now prints `<stage> outputs written and verified` from Python after checking its outputs (`scripts/stage_done.py`): `cv <model>`, `select`, `final <model>`, `score <model>`, `series alpha`, `series build`, `chain`, `e5 encode`, `e5 assemble`, `e5 verify`. A failed check means no line and a refusal. Relevance v1 scripts have no such line.
+- A process that printed the line and stays at 0 % CPU can be killed.
+
+**7. Script-mode runner.** A timeout per file, `SP_TEST_TIMEOUT_S`, default 900 s (`de2ae01`). pytest has no such timeout.
+
+**8. Open items.**
+- `sentiment_finetune feasibility` on non-Windows: `free_mb` is `None`, so the comparison raises `TypeError`. Not used in CV.
+- Expected in the full suite on this Mac: S11 x7, F2, D7, V1, G7 x2, and 2 NOT RUN (Windows memory peaks, `7a302e5`).
