@@ -4849,3 +4849,79 @@ Robustness label «robust» requires both: the same sign of C7 in all size-contr
 **No change to the primary** unless item 2 or item 4 fails on simulation, by the rules above. No rule depends on real sentiment data. Item 11 needs nothing.
 
 **Decisions needed from the author:** the amendment as a whole; SESOI 0.20; the window of item 15 against the 5th-trimester date; (b) in item 17; 2026-11-10 in item 19. Stage 2 waits for them.
+
+## Pre-series amendment: the decisions and the values fixed before any series (2026-11-01)
+
+Decisions on `a09bfe6`. Accepted as recorded, with the additions below. Where this record differs from `a09bfe6`, this record stands.
+
+**1. Inference (item 2).** AR(1) residual values for the new cells, a priori: **ρ = 0.2, 0.5, 0.8**, in the S_mass and S_blog equations. Rationale: 0.8 is the mood AR(1) already in the DGP, 0.5 is the other mood value of the earlier grids, 0.2 a mild case. The innovation SD is scaled by √(1 - ρ²), so the stationary SD of the errors stays 0.15 and 0.18 and only persistence changes. This needs no real series.
+- **Rule, on the simulation only.** HC3 stays if it holds size (<= 0.075) in every AR null cell. Otherwise the primary switches, before series construction, to the inference that holds size in all null cells, choosing between EWC (ν = 0.4*n^(2/3) = 17 at n = 267) and Newey-West with fixed-b critical values (bandwidth 1.3*√n = 21), first by size, then by power.
+
+**2. Weekday cell (item 4).** If size fails in the weekday cell without dummies, day-of-week dummies enter the primary; otherwise they stay a variant.
+
+**3. Channel cell (item 8).** If size fails in that cell, the primary series switches to the variant that holds size (equal channel weights or channel fixed effects, by size, then power); otherwise it stays a variant.
+
+**4. Fallback for 1-3.** If no inference or variant holds size in every relevant null cell: the one with the smallest maximum size across those cells, and that worst-cell size is reported as a limitation. Nothing here uses real series.
+
+**5. Magnitudes of the new cells.** From labelled data and document counts only.
+
+| cell | value | source |
+|---|---|---|
+| AR | ρ above | a priori |
+| weekday | on-topic S shifted by 0.12*f(layer, weekday): f is the weekday profile of v5 **document counts**, (count/mean - 1) scaled to maximum absolute value 1 | 0.12 = largest absolute design-weighted CITL of the selected model on labelled documents (gold\|blogger 0.1196) |
+| channel | offset per channel ~ N(0, 0.09²), drawn per replication, added to every document by its real channel, so the recorded monthly composition moves it | 0.09 = root mean square of the 6 G2 cells of `xlmr_ft` (0.1196, -0.1077, -0.1105, 0.0942, 0.0267, 0.0104) |
+| S_gov noise | m_gov ∈ {4, 16} | multipliers of the recorded noise grid |
+
+The channel SD replaces the 0.10 of `a09bfe6`. The weekday shifts this gives, Monday to Sunday: government +0.001, +0.089, +0.038, +0.046, +0.025, -0.079, -0.120; blogger +0.038, +0.056, +0.054, +0.051, +0.038, -0.120, -0.116; mass +0.033, +0.048, +0.047, +0.046, +0.052, -0.106, -0.120.
+
+**6. Small denominators (item 9).** **Floor a - b = 0.15,** fixed now from relevance p only (3 of 822 layer-days are below it). In the variant, a layer-day below 0.15 is treated as empty and carried forward. The primary keeps the `GAP_MIN` guard, because the grid already runs on these days.
+
+**7. Interpretation rules (item 14), word for word.** Applied after the primary test to Holm-adjusted decisions on the deconvolution series.
+- **Chain (P1 and P2 both reject, chain survives Holm):** «Evidence consistent with the two-step path at the pre-registered level; this is temporal precedence, not proof of causation.»
+- **Only path 1:** «Government sentiment leads blogger sentiment; no evidence for the second step.» The TOST status of path 2 is given.
+- **Only path 2:** «Blogger sentiment leads mass sentiment; the first step is not shown.» D is reported.
+- **Nothing:** «The chain was not detected. This is not evidence of absence.» The recorded power and the TOST status of both paths are given.
+- **Variants disagree:** «The primary result stands as reported; the claim is fragile.» The disagreeing variants are named.
+- **Robustness:** the label «robust» requires both the same sign of C7 in all size-controlled variants and significance in at least 2 of the 3 sentiment models. The 3 models share labels, so this does not cover label error.
+- **Placebo (item 5):** a rejection of a lead on a path whose main test is positive downgrades that path, and the chain with it, to «association not separable from common shocks». Null placebos upgrade nothing.
+
+**8. Post-window documents (item 15).** The 7,864 raw documents dated 2026-09-01...09-08 stay unviewed. The SHA-256 of the 53 raw files that hold them, and of the 3 derived collection-window files, is in `docs/AMENDMENT_POST_WINDOW_FILES_2026-11-01.json`; only date columns were read. The replication window is collected afresh as a whole after it closes, so all its months come from one collection. Those earlier documents are not used.
+
+**9. Sign and lags.** The draft paper and the draft dissertation use positive β (β₁ = 0.25, β₂ = 0.45) and lags 3 and 1 only as parameters of a synthetic example (T = 200). **These are not a pre-registered sign or lag; the tests stay two-sided.**
+
+**10. SESOI (item 13).** The author accepted 0.20 per path **if** C7 = 0.20 is the effect size already recorded in the design before any data.
+- **Path 2: yes.** B2 = 0.20 in the chain grid (`tests/_chain_mc.py` `CONFIGS`, design §11, 2026-10-19). It is on the C7 scale, in raw S units: b_k sum to 1, so Σ b_k*B2 = C7 = 0.20. β₂ = 0.20 is also the power point of the 2026-10-13 grid.
+- **Path 1: no.** The effect recorded for path 1 is A1 = **0.35**. So 0.20 on path 1 rests only on the scale rationale of `a09bfe6`. **Open for the author.** The grid stores C7 and its SE, and reports TOST at both 0.20 and 0.35 on path 1, so no rerun is needed.
+- TOST uses the 90 % CI, is reported even if inconclusive, and the SESOI is not changed after the grid.
+- **The half-width.** The 0.21 of `a09bfe6` is the **90 %** half-width: 1.645 x 0.128 (SD of C7_P2 over replications, N0, L1, `chain_v1.json`). It is a rough figure from a recorded SD, not a grid result. **The sentence of `a09bfe6` that a null on P2 will usually read «inconclusive» is withdrawn.** The sweep's value is recorded instead: TOST pass rate under a true zero, by path and shape, at T = 274, 335, 396, 456, 547, and the first T where it reaches 0.5 and 0.8.
+
+**11. Replication window (item 15).** 2026-09-01...2026-12-31, T = 122, extended T = 396; collection after 2027-01-07. The 5th trimester runs December 2026 - February 2027.
+
+**12. Dissertation's final test (item 17): option (b).** The out-of-period window alone is also reported, as a secondary result.
+- **The two windows come from collections made at different lags after posting** (comments accumulate or are deleted over time), so **the pooled primary includes a step dummy at 2026-09-01,** fixed now.
+- **Collection dates.** Window 1: wave 3 (run `2026-09-06_225312_58d618`, 2026-09-06 to 2026-09-07, 26 channels) and the eight added channels (2026-09-08 to 2026-09-09). v5 was rebuilt from these raw files on 2026-10-01 (`2026-10-01_042952_19a349`). Window 2: after 2027-01-07; the dates are recorded when it runs.
+
+**13. Review and v1.4 (item 19):** by 2026-11-10.
+
+**14. PDFs and other documents (no real data seen).** The check of `a09bfe6` covered the `.docx` texts only. Now also checked: every PDF in the repository, the transfer archive (extras and untracked, including the tar) and the older trees: 8 distinct PDFs by SHA-256, plus the evidence copy in the tar. All are real PDFs; none is a ZIP of page images, and no seminar or attestation document is in these trees. Text extracted with PDFKit and searched:
+
+| document | content | real S series, sentiment plot over time, real lag coefficient |
+|---|---|---|
+| the earlier research report (PDF), 13 pages | same report as the `.docx`: synthetic check T = 200; Table V: human label shares of the gold set; Fig. 1: the labelling interface; the real series are «the next stage» | none |
+| codebook v1.2.3 and v1.3, clarifications, calibration, brief, instructions | labelling rules; S_gov named only in an explanation | none |
+| `paper/figures/chain.pdf` | chain diagram | none |
+| conference paper `.docx`, 24 embedded images | synthetic pipeline; the images checked (the largest and one other) are a diagram and an equation; the text states the data are synthetic | none |
+
+The 22 other images were not opened one by one. `paper/sources/estimation_mc/` holds simulation grids only.
+
+**Result: none of them contains a real S series, a sentiment plot over time or a real lag coefficient.** Table V of the earlier report shows human label shares, not model scores.
+
+**15. Recall, for the article.** Confirmed from `logs/relevance_v1/w_check.json`: `overall.recall_on` 0.8622 [0.8183, 0.9014] (n = 1,482, 455 on-topic) and `by_layer.mass.recall_on` 0.8048 [0.7381, 0.8694]; relevance v1, same sample, design-weighted. The article quotes both with these labels.
+
+**16. For the article, from the independent check.**
+- On the primary hard label (argmax q), agreement with the second annotator is lower than human agreement: κ difference -0.197 [-0.313, -0.082].
+- On argmax p the difference is -0.058 [-0.163, 0.052]: not significant and not evidence of equivalence.
+- The series use S from the sentiment model's adjusted class probabilities, whose mean exceeds the mean label (+0.023 out of fold, +0.104 against the second annotator), recorded with the G2 blogger over-estimate.
+- **Naming.** The sentiment class probabilities and the relevance probability get distinct names in the article: relevance probability p, sentiment class probabilities π̂₋₁, π̂₀, π̂₊₁ (S = π̂₊₁ - π̂₋₁).
+
+**17. Grid, replacing the table of `a09bfe6`.** 10 scenarios (base, AR x 3, weekday, model error x 2, S_gov noise x 2, channel) x 10 configurations x 4 shapes = 400 cells. MDE sweep 48. T cells 44: N0 at T = 335, 396, 456, 547; P, N1, N2 at T = 396; N0, P, N1, N2 at T = 122; every T > 274 with the step dummy. **492 cells.** HC3, EWC and fixed-b are computed in the same replications, so one run decides. The base must reproduce `chain_v1.json`.

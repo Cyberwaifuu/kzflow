@@ -1,0 +1,287 @@
+{
+ "purpose": "raw and derived files holding documents dated after the analytical window (local day from 2026-09-01); only the date column was read; these documents stay unviewed and are not used",
+ "cutoff_utc": "2026-08-31 19:00:00+00:00",
+ "raw_telegram": {
+  "ForbesKaz_comments.parquet": {
+   "sha256": "ccc669688b80665ff33be3472a23b3fa0f59a13578034759d6c333490b7342e4",
+   "documents_after_window": 16,
+   "latest_utc": "2026-09-04 10:55:51+00:00"
+  },
+  "ForbesKaz_posts.parquet": {
+   "sha256": "92a3145c01595e8e77a96919cd63f75ffd3ff116b68bfef97661943bf301cf95",
+   "documents_after_window": 12,
+   "latest_utc": "2026-09-04 10:50:39+00:00"
+  },
+  "KZgovernment_posts.parquet": {
+   "sha256": "0d044ac78525f4b99416bad86f00a12a3a5b695f9f5327be39fd620cb57a2296",
+   "documents_after_window": 38,
+   "latest_utc": "2026-09-06 15:31:40+00:00"
+  },
+  "LSnews_comments.parquet": {
+   "sha256": "74ec18d5e0d8bf0e424085439eb4177358d6d0490d7842387fd9800992a87864",
+   "documents_after_window": 12,
+   "latest_utc": "2026-09-05 08:11:13+00:00"
+  },
+  "LSnews_news_posts.parquet": {
+   "sha256": "f29000b3c21c09e1d5d6cedad450b78d4ed1a8b3f680af244e6f045082631afc",
+   "documents_after_window": 52,
+   "latest_utc": "2026-09-05 11:18:47+00:00"
+  },
+  "Zanamiviehali_comments.parquet": {
+   "sha256": "a01a154b654ca26258c83ebe31f1833832326d53ffb669da0e39b97cb744b86d",
+   "documents_after_window": 741,
+   "latest_utc": "2026-09-08 20:09:23+00:00"
+  },
+  "Zanamiviehali_posts.parquet": {
+   "sha256": "4880a1f33089a08152c99f72236ca33dde4173c8f53a584000ca370043855331",
+   "documents_after_window": 80,
+   "latest_utc": "2026-09-08 13:44:27+00:00"
+  },
+  "aqorda_resmi_posts.parquet": {
+   "sha256": "4e565fa219a16115118353ad7b968ae9f94677fcf55d3c38908df79d5a4a54f5",
+   "documents_after_window": 104,
+   "latest_utc": "2026-09-06 16:30:19+00:00"
+  },
+  "atamekenbusiness_comments.parquet": {
+   "sha256": "bf2ac4b39bd327acb02acedf001af1495e0dd9b3a8546003613e797b663239cc",
+   "documents_after_window": 375,
+   "latest_utc": "2026-09-06 18:22:45+00:00"
+  },
+  "atamekenbusiness_posts.parquet": {
+   "sha256": "2380e2b19488ec277b3df43ae3d96aef419cb9d46fa0895ff1546eb95a8f5f60",
+   "documents_after_window": 90,
+   "latest_utc": "2026-09-06 12:37:30+00:00"
+  },
+  "atamekenbusiness_qaz_comments.parquet": {
+   "sha256": "5bea7d3af4bf9f2d4b7f04832c89f090299135b7797e4b7318845f04602b9e01",
+   "documents_after_window": 128,
+   "latest_utc": "2026-09-06 18:37:24+00:00"
+  },
+  "atamekenbusiness_qaz_posts.parquet": {
+   "sha256": "f025079298a542741f5fc4044015dca77b8f57fd00711825adc6b4ee2cd58132",
+   "documents_after_window": 63,
+   "latest_utc": "2026-09-06 16:23:13+00:00"
+  },
+  "baidildinovoil_posts.parquet": {
+   "sha256": "9e08e2c0c3c3f094180268cab06d086ca085d5bff9afbac48aa37dbc713d08c1",
+   "documents_after_window": 3,
+   "latest_utc": "2026-09-07 17:53:00+00:00"
+  },
+  "bessimptomno_comments.parquet": {
+   "sha256": "943036e3149e4e3e5ba59f3fecb40d62a1dbae208f2e04087bc6f7515177cdde",
+   "documents_after_window": 103,
+   "latest_utc": "2026-09-08 13:54:31+00:00"
+  },
+  "bessimptomno_posts.parquet": {
+   "sha256": "f082f8b38755f58fd565cb26e76f4f63811ae2e1d3ea3d50cca82e4661e0c312",
+   "documents_after_window": 246,
+   "latest_utc": "2026-09-08 19:57:42+00:00"
+  },
+  "commentariuskz_comments.parquet": {
+   "sha256": "b0711c16654910a180c7c55782d492e063d0e403cc76fa948fbad53f5a8057d8",
+   "documents_after_window": 279,
+   "latest_utc": "2026-09-06 16:13:13+00:00"
+  },
+  "commentariuskz_posts.parquet": {
+   "sha256": "1019528b29c307e519443892eacb930c36b0165d82a56f9f211655a72aabdfca",
+   "documents_after_window": 101,
+   "latest_utc": "2026-09-06 19:52:47+00:00"
+  },
+  "financeview_comments.parquet": {
+   "sha256": "02f7e919cdda5e7d60facfb052f226a862ddbd6a7d36a4ec198fb1037476e7a4",
+   "documents_after_window": 11,
+   "latest_utc": "2026-09-08 12:22:03+00:00"
+  },
+  "financeview_posts.parquet": {
+   "sha256": "243a0cbf740e0e5d205be4722b2e0680460acc2105e060108fc7355deda2e25a",
+   "documents_after_window": 3,
+   "latest_utc": "2026-09-08 09:43:11+00:00"
+  },
+  "halykfinance_comments.parquet": {
+   "sha256": "b28ee43492e545c893b8160e2b90da4a6c645b838752baa0bec04b7e82b54ac3",
+   "documents_after_window": 41,
+   "latest_utc": "2026-09-06 13:32:21+00:00"
+  },
+  "halykfinance_posts.parquet": {
+   "sha256": "3ee7c0207b08fa93c429065ab2bcaefc5129eb491bed4e2e0523e836ddadf4bd",
+   "documents_after_window": 31,
+   "latest_utc": "2026-09-04 12:56:32+00:00"
+  },
+  "kapitalkz_comments.parquet": {
+   "sha256": "72e2bae1aaa36c164541b0a1e79788c0c0e0594333e5e3dff7d0b7ad9125f27f",
+   "documents_after_window": 14,
+   "latest_utc": "2026-09-04 12:25:43+00:00"
+  },
+  "kapitalkz_posts.parquet": {
+   "sha256": "4afae7b651e3571e6422d2f571be0ecfe093c781321886ad6cc2a59f12678068",
+   "documents_after_window": 48,
+   "latest_utc": "2026-09-04 12:15:38+00:00"
+  },
+  "kursivm_comments.parquet": {
+   "sha256": "1cb5ec222a62ce446e81fa666c92684a5bf99cea57b57f291bd4661c30b15d27",
+   "documents_after_window": 126,
+   "latest_utc": "2026-09-06 17:22:59+00:00"
+  },
+  "kursivm_posts.parquet": {
+   "sha256": "1f353a9834869749d8e40b2815dba89a5e7ae6147d6ae9cd70e501d05283c060",
+   "documents_after_window": 137,
+   "latest_utc": "2026-09-06 14:35:07+00:00"
+  },
+  "manualanomics_posts.parquet": {
+   "sha256": "651e9db8efd78620a0adb46ef4eb2197621bd0414f6967d08ed53022f58f2e2e",
+   "documents_after_window": 6,
+   "latest_utc": "2026-09-04 13:20:08+00:00"
+  },
+  "nationalbankkz_posts.parquet": {
+   "sha256": "5f48057c224e9796fbe3e8ccfb1f66e1db1c6238c56bb885bc98297d39effead",
+   "documents_after_window": 9,
+   "latest_utc": "2026-09-04 11:30:16+00:00"
+  },
+  "newsnurkz_news_posts.parquet": {
+   "sha256": "19a7d19dc4914c0ee1f89a62be12c7cdaef1fa3709b17b07965f94c22bd4f989",
+   "documents_after_window": 68,
+   "latest_utc": "2026-09-06 13:22:48+00:00"
+  },
+  "qarzhylyq_sauat_comments.parquet": {
+   "sha256": "dac7e46e0fbdb0345b73f4409869952ab2daa8b8fd741530e1e00be0fcb59a8d",
+   "documents_after_window": 38,
+   "latest_utc": "2026-09-08 18:20:42+00:00"
+  },
+  "qarzhylyq_sauat_posts.parquet": {
+   "sha256": "eddefafbc135a57e2a604fb7bce18f8a0b9b7ccc1cca64351d061f8cd645a3c4",
+   "documents_after_window": 10,
+   "latest_utc": "2026-09-08 10:31:22+00:00"
+  },
+  "qazaqstantv_comments.parquet": {
+   "sha256": "c113ded77b0b625c3d4a5b0d8f02ebeec1a2231860ab46c7c344343d8a1a91f0",
+   "documents_after_window": 12,
+   "latest_utc": "2026-09-06 17:52:02+00:00"
+  },
+  "qazaqstantv_posts.parquet": {
+   "sha256": "28074ba98bee8b3ab3f29d3abf7667251c1a9aa6e787baa8edbcfbc349879fd0",
+   "documents_after_window": 173,
+   "latest_utc": "2026-09-06 17:44:30+00:00"
+  },
+  "qumash_kz_comments.parquet": {
+   "sha256": "d4caf72dc7ab434bd5acb91b510522af9d8f1618b5f34182a87f13b418e05969",
+   "documents_after_window": 1027,
+   "latest_utc": "2026-09-06 23:58:31+00:00"
+  },
+  "qumash_kz_news_posts.parquet": {
+   "sha256": "4f32fb315cf8911db8cf5da8cfef60c17f66a8fdc16c228807e4ee131f318d4e",
+   "documents_after_window": 31,
+   "latest_utc": "2026-09-05 16:25:12+00:00"
+  },
+  "samrukkazynaofficial_posts.parquet": {
+   "sha256": "1c3429f6015aefa4e26dd29cec0c9bb84896be47ff67e1c395ba2818feece0d8",
+   "documents_after_window": 16,
+   "latest_utc": "2026-09-05 11:00:34+00:00"
+  },
+  "tengenomika_comments.parquet": {
+   "sha256": "9006d0febfcbbc1897fabdfce8e0a329edf9f423e9932332db5dc93f360f1aeb",
+   "documents_after_window": 16,
+   "latest_utc": "2026-09-03 14:56:44+00:00"
+  },
+  "tengenomika_posts.parquet": {
+   "sha256": "fee6f6d4e8bc5d4b6cef9e2325fe675d5fff738e99c94690a835029745addf40",
+   "documents_after_window": 30,
+   "latest_utc": "2026-09-05 11:23:30+00:00"
+  },
+  "tengri_kz_news_posts.parquet": {
+   "sha256": "81f1bcdba5438f1edde345ea646bdc992f6a57171baf2709ee868f724b8bcac3",
+   "documents_after_window": 39,
+   "latest_utc": "2026-09-06 16:50:16+00:00"
+  },
+  "tengri_live_comments.parquet": {
+   "sha256": "a736aa22d72dbdb5f79d1088baffa22bc0e60b17aa5f6b7a4d2034e925066e05",
+   "documents_after_window": 199,
+   "latest_utc": "2026-09-06 18:34:46+00:00"
+  },
+  "tengri_live_news_posts.parquet": {
+   "sha256": "7dce64dd0629f2e5081253e64ad02eeeb45f4e128de2f9ccc30ee6e52e0289c9",
+   "documents_after_window": 42,
+   "latest_utc": "2026-09-06 15:24:53+00:00"
+  },
+  "tengrinews_news_posts.parquet": {
+   "sha256": "b96afadf364a7d077e61f5f4d223c8985904cf97b7935f3a4b1a3ed3a1688abe",
+   "documents_after_window": 40,
+   "latest_utc": "2026-09-06 17:22:08+00:00"
+  },
+  "tv24kz_kaz_posts.parquet": {
+   "sha256": "9fc811a2a1ea8249f380768271ca7be5cb00e49b249184b18535e9bcf5e2d5ac",
+   "documents_after_window": 147,
+   "latest_utc": "2026-09-06 18:26:45+00:00"
+  },
+  "tv24kz_rus_posts.parquet": {
+   "sha256": "8116867feb89909e92aeff9c5bf755c3c3e6d1e2369ab57f8d3fdcf5c4009a2f",
+   "documents_after_window": 158,
+   "latest_utc": "2026-09-06 18:33:29+00:00"
+  },
+  "ulysmedia_comments.parquet": {
+   "sha256": "4f3da5e1d420f431bba263da2edb90860c7c1af0b61e4043d3e4f16bfcbc7e27",
+   "documents_after_window": 21,
+   "latest_utc": "2026-09-03 15:44:51+00:00"
+  },
+  "ulysmedia_posts.parquet": {
+   "sha256": "aa3869f1780530416a6a2f03f00085e9aee32ff1f2e52d26f2ad0e5a0d710b87",
+   "documents_after_window": 147,
+   "latest_utc": "2026-09-08 14:16:20+00:00"
+  },
+  "ulysmediatg_comments.parquet": {
+   "sha256": "3290f80c0d1cd198f1eed1c66b5d4aed96ff8653228b5c25ca2e7af2c606ddb9",
+   "documents_after_window": 1254,
+   "latest_utc": "2026-09-08 19:58:51+00:00"
+  },
+  "ulysmediatg_posts.parquet": {
+   "sha256": "4dc8825949fc56b204b9a0fa153c74065c6e2f8039f47ff3283b57dba52ff6f0",
+   "documents_after_window": 141,
+   "latest_utc": "2026-09-08 17:09:49+00:00"
+  },
+  "vlastkz_posts.parquet": {
+   "sha256": "7838bb0b5f1335da9b99ff822bb5cb525a63e0875b8d288b653a9bab906c0646",
+   "documents_after_window": 47,
+   "latest_utc": "2026-09-05 11:48:37+00:00"
+  },
+  "zakonkz_comments.parquet": {
+   "sha256": "e6fd9bf237d14fbf4a9e724190a17957b16efcb5a816ddb21ef2c1b16be5e48d",
+   "documents_after_window": 986,
+   "latest_utc": "2026-09-06 17:31:43+00:00"
+  },
+  "zakonkz_kaz_comments.parquet": {
+   "sha256": "938ce24e3cc913861f5a9b5dd270ff8927706d6338785e910300d1de20ef17ff",
+   "documents_after_window": 12,
+   "latest_utc": "2026-09-06 06:17:44+00:00"
+  },
+  "zakonkz_kaz_news_posts.parquet": {
+   "sha256": "e1573682d368334acf11dfa3a6f1b08bf14967bde68c6aa47d9950034d6394b2",
+   "documents_after_window": 146,
+   "latest_utc": "2026-09-06 18:05:10+00:00"
+  },
+  "zakonkz_news_posts.parquet": {
+   "sha256": "df2e2781ea3e30c652aaa9de20cc9536631b1243c311281c9a768ac35e23d5e9",
+   "documents_after_window": 140,
+   "latest_utc": "2026-09-06 18:45:14+00:00"
+  },
+  "ztb_qaz_news_posts.parquet": {
+   "sha256": "bc6658c688fd8643c2ca306342721b684169b62b0b8321020add3b178d4d6550",
+   "documents_after_window": 55,
+   "latest_utc": "2026-09-06 15:04:55+00:00"
+  }
+ },
+ "derived": {
+  "all_documents_v5_collection_window.parquet": {
+   "sha256": "8446f1a71c49cb1dd90ed44b3339c3da672aff5404b7c22f1e62c0a680e8a915",
+   "documents_after_window": 6926
+  },
+  "all_documents_v4_collection_window.parquet": {
+   "sha256": "6400546804c780b984e6182d76e9a5505487ca0e9124b252ffc62858ebb99cb5",
+   "documents_after_window": 2265
+  },
+  "all_documents_v3_collection_window.parquet": {
+   "sha256": "8877ba6c68fee1b6e4af671c091381d8929089486fed999e40920c9f23518067",
+   "documents_after_window": 1479
+  }
+ },
+ "total_raw": 7864,
+ "files_raw": 53
+}
