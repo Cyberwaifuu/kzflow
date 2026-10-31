@@ -17,6 +17,9 @@ _SCRIPTS = str(PROJECT_ROOT / "scripts")
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 import parquet_io as pio  # noqa: E402
+if str(PROJECT_ROOT / "tests") not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT / "tests"))
+import _untracked_data as ud  # noqa: E402
 
 OUT_DIR: Path | None = None
 FAILURES: list[str] = []
@@ -30,6 +33,8 @@ KZ = ("Қазақстан Ұлттық банкі базалық мөлшерл�
 RU = ("Национальный банк Казахстана принял решение сохранить базовую ставку без изменений. "
       "Уровень инфляции в этом году продолжает снижаться, сообщили представители банка.")
 PARALLEL_AT = (4, 11)
+KZ_IDS = ["tg_004", "tg_011"]
+MACHINE = {"os": "Darwin", "machine": "arm64", "processor": "arm"}
 IDENT = {"git_commit": "d" * 40, "git_dirty": False, "dirty_paths": [], "untracked_paths": [], "code_clean": True}
 DIRTY = {**IDENT, "git_dirty": True, "dirty_paths": ["scripts/x.py"], "code_clean": False}
 
@@ -130,7 +135,8 @@ def build(d: Path, df_n: int = 25, *, batch: int = 7, identity: dict = IDENT, en
     df = synth_v5(v5, df_n)
     es.encode_batches(v5, encode, d / "parts", batch_docs=batch, identity=identity, v5_sha=es.rs.file_sha256(v5),
                       config=config())
-    es.assemble(v5, d / "parts", d / "store.parquet", identity=identity, config=config(), require_clean=require_clean)
+    es.assemble(v5, d / "parts", d / "store.parquet", identity=identity, config=config(), require_clean=require_clean,
+                machine=MACHINE)
     return v5, d / "store.parquet", df
 
 
@@ -401,6 +407,7 @@ def e9_encode_command() -> None:
     cfg = config()
     with (mock.patch.object(es, "_encoder", fake_loader),
           mock.patch.object(es, "store_config", lambda dim=None: cfg),
+          mock.patch.object(es, "labelled_kz_ids", lambda: []),
           mock.patch.object(es, "_loaded_code", lambda smoke: {})):
         with mock.patch.object(es.rv, "run_identity", lambda: DIRTY):
             err = raises(es.encode_command, v5, d / "parts", 7, None, d / "s.json", False)
@@ -410,6 +417,148 @@ def e9_encode_command() -> None:
             err = raises(es.encode_command, v5, d / "parts", 7, None, d / "s.json", False)
         check(err is None and len(list((d / "parts").glob("part_*.parquet"))) == 4,
               f"отр. контроль: чистый код → части записаны ({err})")
+
+
+def kz_setup(d: Path) -> tuple[Path, Path, pd.DataFrame]:
+    """Части v5 и kz-половин, хранилище с половинами, файл оценок."""
+    es = _es()
+    v5 = d / "v5.parquet"
+    df = synth_v5(v5)
+    sha = es.rs.file_sha256(v5)
+    es.encode_batches(v5, fake_encode, d / "parts", batch_docs=7, identity=IDENT, v5_sha=sha, config=config())
+    es.encode_kz_halves(v5, fake_encode, d / "parts", kz_ids=KZ_IDS, identity=IDENT, v5_sha=sha, config=config())
+    store = d / "store.parquet"
+    es.assemble(v5, d / "parts", store, identity=IDENT, config=config(), kz_ids=KZ_IDS, machine=MACHINE)
+    write_scored(d / "scored.parquet", df)
+    return v5, store, df
+
+
+def e11_kz_encode() -> None:
+    print("\n[E11] kz-половины размеченных parallel: кодирование")
+    es = _es()
+    d = case_dir("e11")
+    v5 = d / "v5.parquet"
+    synth_v5(v5)
+    sha = es.rs.file_sha256(v5)
+    calls: list[list[str]] = []
+
+    def spy(texts):
+        calls.append(list(texts))
+        return fake_encode(texts)
+    kw = dict(identity=IDENT, v5_sha=sha, config=config())
+    s = es.encode_kz_halves(v5, spy, d / "parts", kz_ids=KZ_IDS, **kw)
+    check(calls == [[KZ, KZ]] and s == {"kz_halves": 2, "computed": 1, "reused": 0}, f"кодируются казахские половины (литерал) {s}")
+    t = pio.read_table(d / "parts" / es.KZ_PART)
+    check(t.column("doc_id").to_pylist() == KZ_IDS and t.column("unit").to_pylist() == ["kz", "kz"], "doc_id и unit = kz")
+    got = es.emb_matrix(t.column("emb"), DIM).astype(np.float32)
+    check(np.allclose(got, fake_encode([KZ, KZ]), atol=1e-3), "векторы = кодированию половины")
+    s = es.encode_kz_halves(v5, spy, d / "parts", kz_ids=KZ_IDS, **kw)
+    check(len(calls) == 1 and s["reused"] == 1, "повтор: часть из файла")
+    check("ValueError" in str(raises(es.encode_kz_halves, v5, spy, d / "p2", kz_ids=["tg_000"], **kw)), "документ не parallel → отказ")
+    check("ValueError" in str(raises(es.encode_kz_halves, v5, spy, d / "p3", kz_ids=["нет"], **kw)), "документа нет в v5 → отказ")
+    s = es.encode_kz_halves(v5, spy, d / "p4", kz_ids=[], **kw)
+    check(s["kz_halves"] == 0 and not list((d / "p4").glob("*")), "пустой список → части нет")
+
+
+def e12_kz_assemble() -> None:
+    print("\n[E12] kz-половины: сборка")
+    es = _es()
+    d = case_dir("e12")
+    v5, store, df = kz_setup(d)
+    ids, units, emb, md = es.load_store(store)
+    check(ids[:25] == df["doc_id"].tolist() and ids[25:] == KZ_IDS and units[25:] == ["kz", "kz"], "сначала v5 в его порядке, затем половины")
+    check(units[:25] == ["ru" if i in PARALLEL_AT else "" for i in range(25)], "основные строки как раньше (parallel → ru)")
+    check(md["rows"] == 27 and md["v5_rows"] == 25 and md["kz_halves"]["n"] == 2 and md["machine"] == MACHINE,
+          "метаданные: строки, v5, половины, машина")
+    check(np.allclose(emb[25:].astype(np.float32), fake_encode([KZ, KZ]), atol=1e-3), "векторы половин в хранилище")
+    kw = dict(identity=IDENT, config=config(), machine=MACHINE)
+    check("StaleArtifact" in str(raises(es.assemble, v5, d / "parts", d / "x.parquet", kz_ids=KZ_IDS + ["tg_000"], **kw)),
+          "другой список половин → отказ")
+    (d / "parts" / es.KZ_PART).unlink()
+    check("StaleArtifact" in str(raises(es.assemble, v5, d / "parts", d / "y.parquet", kz_ids=KZ_IDS, **kw))
+          and not (d / "y.parquet").exists(), "нет части половин → отказ, файла нет")
+
+
+def e13_kz_verify() -> None:
+    print("\n[E13] kz-половины: verify")
+    es = _es()
+    d = case_dir("e13")
+    v5, store, df = kz_setup(d)
+    model = fake_model()
+    r = es.verify(v5, store, d / "scored.parquet", model, encode=fake_encode, n_fresh=5, n_parallel=1, kz_ids=KZ_IDS)
+    names = {c["name"]: c["ok"] for c in r["checks"]}
+    check(r["all_ok"] and names.get("kz_halves") and names.get("kz_fresh_vs_store") and names.get("machine"), f"хранилище с половинами проходит {r['checks'][-1]}")
+
+    def fails(path: Path, name: str, **kw) -> bool:
+        res = es.verify(v5, path, d / "scored.parquet", model, encode=fake_encode, n_fresh=5, n_parallel=1, **kw)
+        return not res["all_ok"] and not {c["name"]: c["ok"] for c in res["checks"]}.get(name, False)
+    check(fails(store, "kz_halves", kz_ids=KZ_IDS[:1]), "ожидается другой список → провал kz_halves")
+    plain = d / "plain.parquet"
+    es.assemble(v5, d / "parts", plain, identity=IDENT, config=config(), machine=MACHINE)
+    check(fails(plain, "rows", kz_ids=KZ_IDS), "хранилище без половин при ожидаемых половинах → провал")
+    bad_unit = d / "bad_unit.parquet"
+    rewrite_store(store, bad_unit, lambda t: t.set_column(t.schema.get_field_index("unit"), "unit",
+                                                          pa.array(t.column("unit").to_pylist()[:25] + ["ru", "kz"], t.schema.field("unit").type)))
+    check(fails(bad_unit, "kz_halves", kz_ids=KZ_IDS), "неверная единица половины → провал")
+    swap = d / "swap.parquet"
+    emb = es.emb_matrix(pio.read_table(store).column("emb"), DIM).copy()
+    emb[25] = emb[0]
+    rewrite_store(store, swap, lambda t: t.set_column(t.schema.get_field_index("emb"), "emb", es.emb_array(emb.astype(np.float32), DIM)))
+    check(fails(swap, "kz_fresh_vs_store", kz_ids=KZ_IDS), "чужой вектор половины → провал контроля заново")
+    no_machine = d / "no_machine.parquet"
+    set_meta(store, no_machine, machine=None)
+    check(fails(no_machine, "machine", kz_ids=KZ_IDS), "машина не записана → провал")
+
+
+def e14_kz_consumer() -> None:
+    print("\n[E14] kz-половины: потребитель CV (sentiment_run.e5_inputs)")
+    import sentiment_run as sr
+    d = case_dir("e14")
+    v5, store, df = kz_setup(d)
+    rows = [{"doc_id_v3": i, "half": h, "unit_id": f"{i}#{h}"} for i in KZ_IDS for h in ("kz", "ru")]
+    rows.append({"doc_id_v3": "tg_000", "half": "", "unit_id": "tg_000"})
+    units = pd.DataFrame(rows)
+    inputs = sr.e5_inputs(units, store, MACHINE)
+    x = inputs(units)
+    want = fake_encode([KZ, RU, KZ, RU, unit_text(0)])
+    check(x.shape == (5, DIM) and np.allclose(x, want, atol=1e-3), "обе половины и обычный документ находятся, векторы верны")
+    check(raises(sr.e5_inputs, units, store, {**MACHINE, "os": "Windows"}) is not None, "другая машина → отказ")
+    plain = d / "plain.parquet"
+    es = _es()
+    es.assemble(v5, d / "parts", plain, identity=IDENT, config=config(), machine=MACHINE)
+    check("kz-половины" in str(raises(sr.e5_inputs, units, plain, MACHINE)), "отрицательный контроль: без половин e5_inputs отказывает")
+
+
+def e15_kz_commands() -> None:
+    print("\n[E15] kz-половины: команды и реальные метки")
+    es = _es()
+    d = case_dir("e15")
+    v5, store, df = kz_setup(d)
+    seen = {}
+    cfg = config()
+    real_assemble, real_verify = es.assemble, es.verify
+
+    def spy_assemble(*a, **k):
+        seen["assemble"] = k
+        return real_assemble(*a, **k)
+
+    def spy_verify(*a, **k):
+        seen["verify"] = k
+        return real_verify(*a, **k)
+    with mock.patch.object(es, "labelled_kz_ids", lambda: KZ_IDS), mock.patch.object(es, "assemble", spy_assemble), \
+            mock.patch.object(es, "verify", spy_verify), mock.patch.object(es.rv, "run_identity", lambda *a, **k: IDENT), \
+            mock.patch.object(es, "store_config", lambda dim=None: cfg), mock.patch.object(es, "store_machine", lambda: MACHINE), \
+            mock.patch.object(es.rs, "load_model", lambda *a, **k: fake_model()), mock.patch.object(es, "_loaded_code", lambda smoke: {}):
+        es.assemble_command(v5, d / "parts", d / "c.parquet", d / "s.json", False)
+        es.verify_command(v5, d / "c.parquet", d / "scored.parquet", d, 0, d / "v.json", False)
+    check(seen["assemble"].get("kz_ids") == KZ_IDS and seen["assemble"].get("machine") == MACHINE, "assemble_command: половины и машина переданы")
+    check(seen["verify"].get("kz_ids") == KZ_IDS, "verify_command: половины переданы")
+    if ud.requires("v5", "tests/test_embed_store.py", "E15 реальные метки", check):
+        ids = es.labelled_kz_ids()
+        check(len(ids) == 43 and ids == sorted(ids) and len(set(ids)) == 43, f"размеченных kz-половин 43 (литерал записи G): {len(ids)}")
+        lang = pio.read_table(ud.resolve(ud.UNTRACKED["v5"]), columns=["doc_id", "language"], filters=[("doc_id", "in", ids)]).to_pandas()
+        check(len(lang) == 43 and set(lang["language"]) == {"parallel"}, "все 43 в v5 и все parallel")
+    check(es.store_machine().keys() == {"os", "machine", "processor"}, "машина хранилища: те же ключи, что у e5_inputs")
 
 
 def d1_empty() -> None:
@@ -467,6 +616,11 @@ def main(out_dir: Path | None = None) -> None:
             e8_reproduce()
             e9_encode_command()
             e10_verify_defaults()
+            e11_kz_encode()
+            e12_kz_assemble()
+            e13_kz_verify()
+            e14_kz_consumer()
+            e15_kz_commands()
             d1_empty()
             d2_degenerate()
         print("\n" + "=" * 78)

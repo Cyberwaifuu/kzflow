@@ -23,6 +23,7 @@ import parquet_io as pio
 
 STORE_DIR: Path = rv.PROJECT_ROOT / "models" / "embeddings_v5"
 PARTS_DIR: Path = STORE_DIR / "parts"
+KZ_PART = "halves_kz.parquet"
 STORE_PATH: Path = STORE_DIR / "v5_e5-small_b.parquet"
 SUMMARY_DIR: Path = rv.PROJECT_ROOT / "logs" / "embed_store"
 # verify воспроизводит p модели v0 (M3 на e5), не rs.MODEL_DIR (relevance v1, M2)
@@ -130,6 +131,54 @@ def part_is_reusable(part: Path, meta: dict) -> bool:
             and all(md.get(k) == meta[k] for k in ("config", "v5_sha256", "doc_ids_sha256", "batch")))
 
 
+def labelled_kz_ids() -> list[str]:
+    """Документы с kz-половиной среди единиц CV тональности (решение G), отсортировано."""
+    import sentiment_run as sr
+
+    units = sr.build_data()[0]
+    return sorted(units.loc[units["half"] == "kz", "doc_id_v3"].astype(str).unique().tolist())
+
+
+def store_machine() -> dict:
+    """Машина хранилища в форме, которую сверяет sentiment_run.e5_inputs."""
+    import sentiment_run as sr
+
+    return sr.machine_of(sr.environment("cpu"))
+
+
+def _kz_texts(v5_path: Path, kz_ids: list[str]) -> list[str]:
+    """Казахские половины документов kz_ids (нарезка как у CV); нет документа или не parallel - ValueError."""
+    docs = pio.read_table(v5_path, columns=list(READ_COLUMNS), filters=pc.field("doc_id").isin(
+        pa.array(kz_ids, pio.read_schema(v5_path).field("doc_id").type))).to_pandas()
+    docs = docs.set_index("doc_id", drop=False)
+    missing = [i for i in kz_ids if i not in docs.index]
+    if missing:
+        raise ValueError(f"kz-половины: нет в v5 {len(missing)}, напр. {missing[:5]}")
+    docs = docs.loc[kz_ids]
+    wrong = docs.loc[docs["language"] != "parallel", "doc_id"].tolist()
+    if wrong:
+        raise ValueError(f"kz-половины: не parallel {len(wrong)}, напр. {wrong[:5]}")
+    units = rv.expand_parallel(docs.reset_index(drop=True).rename(columns=rs.V5_RENAME))
+    return units.loc[units["half"] == "kz", "text"].tolist()
+
+
+def encode_kz_halves(v5_path: Path, encode, parts_dir: Path, *, kz_ids: list[str], identity: dict, v5_sha: str,
+                     config: dict) -> dict:
+    """kz-половины -> parts_dir/halves_kz.parquet; текущая часть не пересчитывается; пустой список - части нет."""
+    if not kz_ids:
+        return {"kz_halves": 0, "computed": 0, "reused": 0}
+    parts_dir = Path(parts_dir)
+    parts_dir.mkdir(parents=True, exist_ok=True)
+    meta = {"run_identity": identity, "config": config, "v5_sha256": v5_sha, "doc_ids_sha256": rs._ids_sha(kz_ids),
+            "batch": "kz"}
+    part = parts_dir / KZ_PART
+    if part_is_reusable(part, meta):
+        return {"kz_halves": len(kz_ids), "computed": 0, "reused": 1}
+    emb = np.asarray(encode(_kz_texts(v5_path, kz_ids)), dtype=np.float32)
+    write_part(part, list(kz_ids), ["kz"] * len(kz_ids), emb, meta)
+    return {"kz_halves": len(kz_ids), "computed": 1, "reused": 0}
+
+
 def encode_batches(v5_path: Path, encode, parts_dir: Path, *, batch_docs: int = BATCH_DOCS, identity: dict,
                    v5_sha: str, config: dict, limit: int | None = None) -> dict:
     """v5 батчами по batch_docs документов -> part_<i>.parquet (doc_id, unit, emb;"""
@@ -168,12 +217,13 @@ def encode_batches(v5_path: Path, encode, parts_dir: Path, *, batch_docs: int = 
 
 # 3. Сборка хранилища
 def assemble(v5_path: Path, parts_dir: Path, out_path: Path, *, identity: dict, config: dict,
-             require_clean: bool = True) -> dict:
-    """Части -> out_path в порядке v5, атомарно. Отказ: часть другой конфигурации,"""
+             require_clean: bool = True, kz_ids=(), machine: dict | None = None) -> dict:
+    """Части -> out_path в порядке v5, затем kz-половины kz_ids, атомарно. Отказ: часть другой конфигурации,"""
     v5_sha = rs.file_sha256(v5_path)
     dim = config["dim"]
     tables, part_ids = [], []
-    for part in sorted(Path(parts_dir).glob("part_*.parquet")):
+
+    def checked(part: Path) -> pa.Table:
         t = pio.read_table(part)
         md = json.loads((t.schema.metadata or {}).get(METADATA_KEY, b"{}"))
         rec = md.get("run_identity") or {}
@@ -185,8 +235,20 @@ def assemble(v5_path: Path, parts_dir: Path, out_path: Path, *, identity: dict, 
             raise rv.StaleArtifact(f"{part.name}: записана другим коммитом или незакоммиченным кодом — пересчитать (encode)")
         if not require_clean and rec.get("git_commit") != identity.get("git_commit"):
             raise rv.StaleArtifact(f"{part.name}: записана другим коммитом — пересчитать (encode)")
-        tables.append(t.replace_schema_metadata(None))
         part_ids.append(rec)
+        return t.replace_schema_metadata(None)
+
+    for part in sorted(Path(parts_dir).glob("part_*.parquet")):
+        tables.append(checked(part))
+    kz_ids = list(kz_ids)
+    kz_table = None
+    if kz_ids:
+        part = Path(parts_dir) / KZ_PART
+        if not part.is_file():
+            raise rv.StaleArtifact(f"{part.name}: нет части kz-половин — досчитать (encode)")
+        kz_table = checked(part)
+        if kz_table.column("doc_id").to_pylist() != kz_ids or set(kz_table.column("unit").to_pylist()) != {"kz"}:
+            raise rv.StaleArtifact(f"{part.name}: другой список kz-половин — пересчитать (encode)")
     table = pa.concat_tables(tables) if tables else _table([], [], np.zeros((0, dim), np.float32), dim)
     ids = table.column("doc_id").to_pylist()
     dup = len(ids) - len(set(ids))
@@ -198,10 +260,13 @@ def assemble(v5_path: Path, parts_dir: Path, out_path: Path, *, identity: dict, 
         raise ValueError(f"нет эмбеддингов для {len(missing)} документов v5, лишних {len(extra)} — досчитать (encode)")
     pos = pd.Index(ids).get_indexer(v5_ids)
     table = table.take(pa.array(pos, pa.int64()))
+    if kz_table is not None:
+        table = pa.concat_tables([table, kz_table])
     emb16 = emb_matrix(table.column("emb"), dim)
     clean = bool(identity.get("code_clean") is True and all(r.get("code_clean") is True for r in part_ids))
-    meta = {"run_identity": identity, "config": config, "v5_sha256": v5_sha, "rows": len(v5_ids),
-            "emb_sha256": hashlib.sha256(np.ascontiguousarray(emb16).tobytes()).hexdigest(),
+    meta = {"run_identity": identity, "config": config, "v5_sha256": v5_sha, "rows": table.num_rows,
+            "v5_rows": len(v5_ids), "kz_halves": {"n": len(kz_ids), "doc_ids_sha256": rs._ids_sha(kz_ids)},
+            "machine": machine, "emb_sha256": hashlib.sha256(np.ascontiguousarray(emb16).tobytes()).hexdigest(),
             "code_clean": clean, "smoke": not require_clean, "parts": len(tables)}
     table = table.replace_schema_metadata({METADATA_KEY: json.dumps(meta, ensure_ascii=False).encode("utf-8")})
     out_path = Path(out_path)
@@ -212,7 +277,7 @@ def assemble(v5_path: Path, parts_dir: Path, out_path: Path, *, identity: dict, 
         back = pio.read_schema(tmp)
         expected = store_schema(dim)
         if (back.names != expected.names or any(back.field(f.name).type != f.type for f in expected)
-                or pio.parquet_file(tmp).metadata.num_rows != len(v5_ids)):
+                or pio.parquet_file(tmp).metadata.num_rows != meta["rows"]):
             raise ValueError("записанный файл не совпадает со схемой хранилища")
         os.replace(tmp, out_path)
     except BaseException:
@@ -273,7 +338,7 @@ def _stat(d: np.ndarray) -> dict:
 
 def verify(v5_path: Path, store_path: Path, scored_path: Path, model: rs.ScoringModel, *, encode=None,
            n_fresh: int = FRESH_N, n_parallel: int = FRESH_PARALLEL, seed: int = rcv.SEED,
-           require_clean: bool = True) -> dict:
+           require_clean: bool = True, kz_ids=()) -> dict:
     """
     Проверки хранилища; encode - функция кодирования для контроля float32 (None -
     без него). require_clean=False - смоук: незакоммиченный код не провал, но
@@ -303,7 +368,13 @@ def verify(v5_path: Path, store_path: Path, scored_path: Path, model: rs.Scoring
     v5 = pio.read_table(v5_path, columns=list(KW_COLUMNS)).to_pandas()
     ids, units = t.column("doc_id").to_pylist(), np.asarray(t.column("unit").to_pylist(), dtype=object)
     v5_ids = v5["doc_id"].astype(str).tolist()
-    add("rows", len(ids) == len(v5_ids), {"store": len(ids), "v5": len(v5_ids)})
+    kz_ids = list(kz_ids)
+    add("machine", isinstance(md.get("machine"), dict) and bool(md["machine"]), {"machine": md.get("machine")})
+    add("rows", len(ids) == len(v5_ids) + len(kz_ids), {"store": len(ids), "v5": len(v5_ids), "kz_halves": len(kz_ids)})
+    kz_got, kz_units = ids[len(v5_ids):], units[len(v5_ids):].tolist()
+    add("kz_halves", kz_got == kz_ids and set(kz_units) <= {"kz"}, {"store": len(kz_got), "expected": len(kz_ids),
+                                                                    "units": sorted(set(kz_units))})
+    ids, units, all_emb_rows = ids[:len(v5_ids)], units[:len(v5_ids)], len(kz_got)
     add("doc_id_order", ids == v5_ids, {"duplicates": len(ids) - len(set(ids)), "missing": len(set(v5_ids) - set(ids)),
                                         "extra": len(set(ids) - set(v5_ids))})
     if ids != v5_ids:
@@ -312,10 +383,11 @@ def verify(v5_path: Path, store_path: Path, scored_path: Path, model: rs.Scoring
     want_unit = np.where(lang == "parallel", PARALLEL_HALF, "")
     add("unit", bool((units == want_unit).all()), {"wrong": int((units != want_unit).sum()),
                                                    "ru_units": int((units == PARALLEL_HALF).sum())})
-    emb = emb_matrix(t.column("emb"), dim)
-    add("finite", bool(np.isfinite(emb).all()), {"nonfinite_rows": int((~np.isfinite(emb)).any(axis=1).sum())})
-    norm_dev = np.abs(np.linalg.norm(emb.astype(np.float32), axis=1) - 1.0) if len(emb) else np.zeros(0)
-    add("norms", bool((norm_dev <= NORM_TOL).all()), {"max_norm_deviation": float(norm_dev.max()) if len(emb) else None,
+    emb_all = emb_matrix(t.column("emb"), dim)
+    emb, emb_kz = emb_all[:len(ids)], emb_all[len(ids):len(ids) + all_emb_rows]
+    add("finite", bool(np.isfinite(emb_all).all()), {"nonfinite_rows": int((~np.isfinite(emb_all)).any(axis=1).sum())})
+    norm_dev = np.abs(np.linalg.norm(emb_all.astype(np.float32), axis=1) - 1.0) if len(emb_all) else np.zeros(0)
+    add("norms", bool((norm_dev <= NORM_TOL).all()), {"max_norm_deviation": float(norm_dev.max()) if len(emb_all) else None,
                                                      "tol": NORM_TOL})
     id_type = pio.read_schema(scored_path).field("doc_id").type
     sc = pio.read_table(scored_path, columns=["doc_id", "p_on_topic"],
@@ -350,6 +422,13 @@ def verify(v5_path: Path, store_path: Path, scored_path: Path, model: rs.Scoring
         d = np.abs(pf - scored[idx])
         add("fresh_p_vs_scored", bool(np.nanmax(d) <= FRESH_P_TOL), {**_stat(d[~np.isnan(d)]), "tol": FRESH_P_TOL})
         fresh = {"positions_sha256": hashlib.sha256(np.asarray(idx).tobytes()).hexdigest(), "seed": seed}
+    if encode is not None and kz_ids and len(emb_kz) == len(kz_ids):
+        f32 = np.asarray(encode(_kz_texts(v5_path, kz_ids)), dtype=np.float32)
+        stored = emb_kz.astype(np.float32)
+        bound = HALF_REL * np.abs(f32) + ABS_FLOOR
+        add("kz_fresh_vs_store", bool((np.abs(stored - f32) <= bound).all()),
+            {"n": len(kz_ids), "max_abs_diff": float(np.abs(stored - f32).max()),
+             "violations": int((np.abs(stored - f32) > bound).sum())})
     sanity = {"rows": len(ids), "by_layer": v5["actor_type"].value_counts().to_dict(),
               "by_language": v5["language"].value_counts().to_dict(),
               "null_n_keywords_self": int(v5["n_keywords_self"].isna().sum())}
@@ -399,6 +478,8 @@ def encode_command(v5_path: Path, parts_dir: Path, batch_docs: int, limit: int |
         t0 = time.time()
         stats = encode_batches(v5_path, encode, parts_dir, batch_docs=batch_docs, identity=identity, v5_sha=v5_sha,
                                config=config, limit=limit)
+        stats["kz"] = encode_kz_halves(v5_path, encode, parts_dir, kz_ids=[] if limit is not None else labelled_kz_ids(),
+                                       identity=identity, v5_sha=v5_sha, config=config)
         seconds = time.time() - t0
     per_doc = stats["seconds_computing"] / max(1, stats["docs"]) if stats["computed"] else None
     full_rows = pio.parquet_file(rv.V5_PATH).metadata.num_rows if rv.V5_PATH.is_file() else None
@@ -418,7 +499,8 @@ def encode_command(v5_path: Path, parts_dir: Path, batch_docs: int, limit: int |
 def assemble_command(v5_path: Path, parts_dir: Path, out: Path, summary_path: Path, smoke: bool) -> dict:
     identity = rv.run_identity()
     loaded_code = _loaded_code(smoke)
-    s = assemble(v5_path, parts_dir, out, identity=identity, config=store_config(), require_clean=not smoke)
+    s = assemble(v5_path, parts_dir, out, identity=identity, config=store_config(), require_clean=not smoke,
+                 kz_ids=labelled_kz_ids(), machine=store_machine())
     v5 = pio.read_table(v5_path, columns=["actor_type", "language"]).to_pandas()
     summary = {"run_identity": identity, **s, "sanity": {"rows_in_v5": len(v5), "rows_out": s["rows"],
                                                          "by_layer": v5["actor_type"].value_counts().to_dict(),
@@ -432,7 +514,8 @@ def verify_command(v5_path: Path, store: Path, scored: Path, model_dir: Path, n_
                    smoke: bool) -> dict:
     model = rs.load_model(model_dir, require_current=False)
     encode = _encoder()[1] if n_fresh > 0 else None
-    s = verify(v5_path, store, scored, model, encode=encode, n_fresh=n_fresh, require_clean=not smoke)
+    s = verify(v5_path, store, scored, model, encode=encode, n_fresh=n_fresh, require_clean=not smoke,
+               kz_ids=labelled_kz_ids())
     rv.write_summary({"run_identity": rv.run_identity(), "smoke": smoke, "store": str(store), "scored": str(scored),
                       "hf_hub_offline": os.environ.get("HF_HUB_OFFLINE"), **s}, summary_path)
     return s
