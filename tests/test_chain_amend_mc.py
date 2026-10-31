@@ -244,6 +244,9 @@ def g8_rules(a) -> None:
     check(raises(a.decide, {}) is not None, "G8 нет ячеек → отказ")
     d = a.decide(_cells(a))
     check(all(k in d["measurement"] for k in ("model_cv", "model_check", "gov_m4", "gov_m16")), "G8 ошибка модели и шум S_gov: максимумы")
+    with_floor = _cells(a)
+    with_floor["N0_L1_base"]["rates"]["floor/HC3"] = {"P1": 0.07, "P2": 0.05, "chain": 0.0, "D": 0.5}
+    check(a.decide(with_floor)["floor_variant"]["max_size"] == 0.07, "G8 размер варианта с порогом a − b записан")
 
 
 def g9_cells(a) -> None:
@@ -271,6 +274,77 @@ def g9_cells(a) -> None:
     check(a.read_part(d, cell, {"git_commit": "x", "code_clean": True}, 5) is None, "G9 другое R → заново")
 
 
+def g10_floor(a) -> None:
+    check(a.GAP_FLOOR == 0.15, "G10 порог 0.15")
+    inp = _inp(T=30, per_day=20)
+    gap = a.gap_matrix(inp)
+    i = (inp["layer"] == 1) & (inp["day"] == 4)
+    p = inp["p"][i]
+    want = (p * p).sum() / p.sum() - (p * (1 - p)).sum() / (1 - p).sum()
+    check(abs(gap[1, 4] - want) < 1e-12, "G10 a − b руками")
+    arr = np.arange(30.0).reshape(3, 10)
+    mask = np.zeros((3, 10), dtype=bool)
+    mask[0, 3] = mask[0, 4] = mask[2, 9] = True
+    got = a.apply_floor(arr, mask)
+    check(got[0, 3] == arr[0, 2] and got[0, 4] == arr[0, 2] and got[2, 9] == arr[2, 8], "G10 перенос последнего значения, и подряд")
+    check(np.array_equal(got[1], arr[1]) and got.shape == arr.shape, "G10 другие дни и слои те же, строк столько же")
+    check(arr[0, 3] == 3.0, "G10 отрицательный контроль: копия, а не правка на месте")
+    inp = _inp(T=274, per_day=4)
+    inp["floor_mask"] = a.gap_matrix(inp) < a.GAP_FLOOR
+    wk = a.weekday_shift(inp)
+    bk = a.bank(267, draws=300)
+    cs = {c["key"]: c for c in a.cells()}
+    r = a.replicate(inp, cs["N0_L1_base"], 9000, wk, bk)
+    check(set(r) == {"main", "floor"} and r["main"]["n_rows"] == r["floor"]["n_rows"] == 267, "G10 вариант в базовой ячейке, те же 267 строк")
+    check(set(a.replicate(inp, cs["N0_L1_ar05"], 9000, wk, bk)) == {"main"}, "G10 вне базы варианта нет")
+
+
+def g11_reference(a) -> None:
+    b = a.bank(267, draws=4000)
+    check(abs(b["c1"]["EWC"]["95"] - float(t.stats.t.ppf(0.975, 17))) < 0.08,
+          f"G11 EWC: один коэффициент ≈ t с ν = 17 ({b['c1']['EWC']['95']:.3f})")
+    check(b["c1"]["NW"]["95"] > float(t.stats.norm.ppf(0.975)), f"G11 fixed-b шире нормального ({b['c1']['NW']['95']:.3f})")
+    R = np.eye(7)
+    cv = {k: a.bank_cv(b[k], R) for k in ("EWC", "NW")}
+    rng = np.random.default_rng(77)
+    hits = {"EWC": 0, "NW": 0}
+    normal_hits = 0
+    normal_cv = float(np.quantile(np.abs(rng.standard_normal((20000, 7))).max(axis=1), 0.95))
+    R_N = 1500
+    for _ in range(R_N):
+        e = rng.standard_normal((267, 7))
+        m = np.sqrt(267) * e.mean(axis=0)
+        d = e - e.mean(axis=0)
+        te = np.abs(m / np.sqrt(np.diag(a.ewc_omega(d, b["nu"], b["phi"])))).max()
+        tn = np.abs(m / np.sqrt(np.diag(a.nw_omega(d, b["L"])))).max()
+        hits["EWC"] += te > cv["EWC"]
+        hits["NW"] += tn > cv["NW"]
+        normal_hits += tn > normal_cv
+    rates = {k: v / R_N for k, v in hits.items()}
+    check(all(abs(v - 0.05) < 0.02 for v in rates.values()), f"G11 размер на iid, своё критическое значение ({rates})")
+    check(normal_hits / R_N > 0.08, f"G11 отрицательный контроль: нормальное значение завышает ({normal_hits / R_N:.3f})")
+    C = np.linalg.cholesky(0.5 * np.eye(7) + 0.5)
+    check(abs(a.bank_cv(b["NW"], C @ C.T) - cv["NW"]) > 1e-3, "G11 значение зависит от корреляции лагов")
+    rng = np.random.default_rng(3)
+    X = np.column_stack([np.ones(100), rng.standard_normal((100, 3))])
+    u = rng.standard_normal(100)
+    XtXi = np.linalg.inv(X.T @ X)
+    v = X * u[:, None]
+    want = XtXi @ (100 * a.nw_omega(v, 5)) @ XtXi * (100 / 96)
+    check(np.allclose(a.alt_cov(X, u, XtXi, "NW", {"L": 5, "nu": 4, "phi": a._phi(100, 4)}), want), "G11 поправка n/(n − k): Newey–West")
+    want = XtXi @ (100 * a.ewc_omega(v, 4)) @ XtXi * (100 / 96)
+    check(np.allclose(a.alt_cov(X, u, XtXi, "EWC", {"L": 5, "nu": 4, "phi": a._phi(100, 4)}), want), "G11 поправка n/(n − k): EWC")
+    check(a.BANK_DRAWS == 5000, "G11 банк 5000, как Z у HC3")
+
+
+def g12_sesoi(a) -> None:
+    check(a.SESOI == {"P1": 0.20, "P2": 0.20}, "G12 SESOI 0.20 на обоих путях")
+    got = a.inference(_series(), np.random.default_rng(9).standard_normal((5000, 7)), a.bank(293, draws=300))["HC3"]
+    check("tost_P1" in got and "tost_P2" in got and not any("0.35" in k for k in got), "G12 TOST только при 0.20, 0.35 нет")
+    tt = a.tost_table({"N0_L1_base": {"config": "N0", "shape": "L1", "scenario": "base", "T": 274, "rates": {"main/HC3": {"tost_P1": 0.3, "tost_P2": 0.1}}}})
+    check(set(tt) == {f"{p}_{s}" for p in ("P1", "P2") for s in a.SHAPES} and tt["P1_L1"]["rates"] == {"274": 0.3}, "G12 таблица по T без 0.35")
+
+
 def main(out_dir: Path | None = None) -> None:
     FAILURES.clear()
     print("=" * 78)
@@ -281,7 +355,7 @@ def main(out_dir: Path | None = None) -> None:
     except ImportError as exc:
         check(False, f"_chain_amend_mc импортируется ({exc})")
     else:
-        for fn in (g1_base, g2_ar, g3_inference, g4_docs, g5_model, g6_exog, g7_tests, g8_rules, g9_cells):
+        for fn in (g1_base, g2_ar, g3_inference, g4_docs, g5_model, g6_exog, g7_tests, g8_rules, g9_cells, g10_floor, g11_reference, g12_sesoi):
             fn(a)
     print("\n" + "=" * 78)
     if FAILURES:

@@ -44,9 +44,10 @@ T_FEASIBLE = (335, 396, 456, 547)
 T_NEW = 122
 T_POOLED = 396
 BASE_T = cm.T
-SESOI = {"P1": (0.20, 0.35), "P2": (0.20,)}
+SESOI = {"P1": 0.20, "P2": 0.20}                # C7 в сырых единицах S; решение 2026-11-01
+GAP_FLOOR = 0.15                                # вариант: a - b ниже порога - как пустой день, перенос
 MIN_COUNT = 20
-BANK_DRAWS = 2000
+BANK_DRAWS = 5000
 BANK_SEED = 20261101
 INFERENCES = ("HC3", "EWC", "NW")
 
@@ -252,6 +253,23 @@ def doc_series(inp: dict, signal: np.ndarray, mood: np.ndarray, rng, *, sigma_mu
     return out
 
 
+def gap_matrix(inp: dict) -> np.ndarray:
+    """a - b по слой-дням (только p). / Тек p бойынша a - b."""
+    p, T = inp["p"], int(inp["day"].max()) + 1
+    key, size = inp["layer"] * T + inp["day"], 3 * T
+    sp, sp2, s1 = np.bincount(key, p, size), np.bincount(key, p * p, size), np.bincount(key, 1 - p, size)
+    return (sp2 / sp - (sp - sp2) / s1).reshape(3, T)
+
+
+def apply_floor(arr: np.ndarray, mask: np.ndarray) -> np.ndarray:
+    """Слой-дни mask - как пустые: последнее значение слоя, все строки остаются (начальные дни не заполняются)."""
+    out = arr.copy()
+    for lay, day in zip(*np.nonzero(mask)):
+        if day > 0:
+            out[lay, day] = out[lay, day - 1]
+    return out
+
+
 # 4. Вывод
 def ewc_nu(n: int) -> int:
     return int(round(0.4 * n ** (2 / 3)))
@@ -321,6 +339,14 @@ def bank_cv(pair: tuple, R: np.ndarray, alpha: float = ALPHA) -> float:
     return float(np.quantile(_bank_stats(pair, R), 1 - alpha))
 
 
+def alt_cov(X: np.ndarray, u: np.ndarray, XtXi: np.ndarray, kind: str, bk: dict) -> np.ndarray:
+    """EWC или Newey-West: XtXi (n Ω) XtXi с поправкой n/(n - k), аналогом поправки на рычаг у HC3."""
+    n, k = X.shape
+    v = X * u[:, None]
+    om = ewc_omega(v, bk["nu"], bk["phi"]) if kind == "EWC" else nw_omega(v, bk["L"])
+    return XtXi @ (n * om) @ XtXi * (n / (n - k))
+
+
 def _gmax_bank(b: np.ndarray, V: np.ndarray, idx: list[int], pair: tuple) -> tuple[bool, float]:
     Vb = V[np.ix_(idx, idx)]
     d = np.sqrt(np.diag(Vb))
@@ -388,12 +414,7 @@ def inference(series: dict, Z: np.ndarray, bk: dict, exog: np.ndarray | None = N
             Vs = [XtXi @ ((X * (Ut[:, e] ** 2)[:, None]).T @ X) @ XtXi for e in (0, 1)]
             crit = {"95": float(t.stats.norm.ppf(0.975)), "90": float(t.stats.norm.ppf(0.95))}
         else:
-            Vs = []
-            for e in (0, 1):
-                v = X * U[:, e][:, None]
-                om = ewc_omega(v, bk["nu"], bk["phi"]) if inf == "EWC" and bk["phi"].shape[1] == n else (
-                    ewc_omega(v, bk["nu"]) if inf == "EWC" else nw_omega(v, bk["L"]))
-                Vs.append(XtXi @ (n * om) @ XtXi)
+            Vs = [alt_cov(X, U[:, e], XtXi, inf, bk) for e in (0, 1)]
             crit = bk["c1"][inf]
         row: dict = {}
         for name, (e, idx) in blocks.items():
@@ -412,10 +433,8 @@ def inference(series: dict, Z: np.ndarray, bk: dict, exog: np.ndarray | None = N
         if inf == "HC3":
             p1, p2 = [float(2 * t.stats.norm.sf(abs(x))) for x in (c1 / se1, c2 / se2)]
             row["c7_holm_P1"], row["c7_holm_P2"], row["c7_holm_chain"] = holm3(p1, p2, max(p1, p2))
-        for sesoi in SESOI["P1"]:
-            row[f"tost_P1_{sesoi}"] = tost_pass(c1, se1, sesoi, crit["90"])
-        for sesoi in SESOI["P2"]:
-            row[f"tost_P2_{sesoi}"] = tost_pass(c2, se2, sesoi, crit["90"])
+        row["tost_P1"] = tost_pass(c1, se1, SESOI["P1"], crit["90"])
+        row["tost_P2"] = tost_pass(c2, se2, SESOI["P2"], crit["90"])
         row["hw90_P1"], row["hw90_P2"] = crit["90"] * se1, crit["90"] * se2
         out[inf] = row
     return out
@@ -511,6 +530,8 @@ def replicate(inp: dict, cell: dict, s: int, wk: np.ndarray | None = None, bk: d
     out = {}
     for name, arr in ds.items():
         out[name] = inference(t.as_series(arr), Z, bk, exog=step)
+    if sc == "base" and T == BASE_T and "floor_mask" in inp:
+        out["floor"] = inference(t.as_series(apply_floor(ds["main"], inp["floor_mask"])), Z, bk, exog=step)
     if sc == "weekday":
         out["dow"] = inference(t.as_series(ds["main"]), Z, bk, exog=weekday_dummies(T))
     return out
@@ -606,7 +627,9 @@ def decide(cs: dict) -> dict:
     for sc in (*MODEL_SCENARIOS, *GOV_M):
         m, w = _null_max(cs, f"main/{chosen}", (sc,))
         meas[sc] = {"max_size": m, "cell": w, "holds": m <= SIZE_MAX + 1e-12}
-    return {"inference": inf, "weekday": wd, "channel": ch, "measurement": meas, "size_max": SIZE_MAX}
+    fl, fc = _null_max(cs, f"floor/{chosen}", ("base",))
+    return {"inference": inf, "weekday": wd, "channel": ch, "measurement": meas, "size_max": SIZE_MAX,
+            "floor_variant": {"max_size": fl, "cell": fc, "floor": GAP_FLOOR}}
 
 
 def first_T(rates: dict, level: float) -> int | None:
@@ -679,6 +702,7 @@ def real_inputs() -> dict:
 
 def run_cells(inp: dict, todo: list[dict], reps: int, identity: dict, d: Path | None) -> dict:
     wk = weekday_shift(inp)
+    inp = {**inp, "floor_mask": gap_matrix(inp) < GAP_FLOOR}
     done = {}
     for cell in todo:
         if d is not None and (got := read_part(d, cell, identity, reps)) is not None:
@@ -771,13 +795,13 @@ def cmd_run(part: str) -> int:
 def tost_table(cs: dict) -> dict:
     """Доля TOST под истинным нулём (N0): путь x форма x T; первое T с долей >= 0.5 и >= 0.8."""
     out = {}
-    for lab, path, sesoi in (("P1_0.20", "P1", 0.2), ("P1_0.35", "P1", 0.35), ("P2_0.20", "P2", 0.2)):
+    for path in ("P1", "P2"):
         for s in SHAPES:
             rates = {}
             for key, c in cs.items():
                 if c["config"] == "N0" and c["shape"] == s and c["scenario"] == "base" and c["T"] >= BASE_T:
-                    rates[c["T"]] = c["rates"]["main/HC3"][f"tost_{path}_{sesoi}"]
-            out[f"{lab}_{s}"] = {"rates": {str(a): b for a, b in sorted(rates.items())}, "first_T_0.5": first_T(rates, 0.5), "first_T_0.8": first_T(rates, 0.8)}
+                    rates[c["T"]] = c["rates"]["main/HC3"][f"tost_{path}"]
+            out[f"{path}_{s}"] = {"rates": {str(a): b for a, b in sorted(rates.items())}, "first_T_0.5": first_T(rates, 0.5), "first_T_0.8": first_T(rates, 0.8)}
     return out
 
 
