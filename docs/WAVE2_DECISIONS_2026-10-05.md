@@ -4408,3 +4408,27 @@ Worktree:
 - Removed: `git worktree remove`, `git config --unset extensions.worktreeConfig`. Shared config identical to the copy saved before; no `core.sparseCheckout`, no `.git/info/sparse-checkout`; `git status` unchanged; all tracked files present.
 
 Order changed by the author: `sentiment_run.py` is not edited for the repeatability check, a script in `scripts/dev/` does it.
+
+## e5 store on the Mac; dry run; repeatability check before the CV; pinned checkout (2026-10-31)
+
+**1. Store.** Built on the Mac on CPU, on AC, at `44db1e2`, encode 19:49-20:12 (1,381 s computing, 142 parts plus the kz part), then assemble and verify. Summaries in `logs/embed_store/`.
+- `models/embeddings_v5/v5_e5-small_b.parquet`, SHA-256 `72f6f3e85af5644f1ec19aac9f591f7d48b1f9c0c873b0ce079279d7e4bb8809`, 283,136 rows: 283,093 v5 documents plus 43 kz halves. Machine in the store: Darwin, arm64, arm. It replaces the Windows store `d04af737...`, which stays in the archive.
+- `verify`, all checks passed:
+
+| check | value | tolerance |
+|---|---|---|
+| `p_on_topic` from the Mac store against the v0 scored file from Windows, 283,093 documents | max \|Δp\| 0.00099, mean 0.00005, p99 0.00036 | 0.01 |
+| documents crossing the v0 threshold 0.2387 | 16 | none set |
+| fresh encode against the store, 200 documents (10 parallel) | max diff 6.1e-05, 0 violations | half-float bound |
+| fresh `p` against the scored file, the same 200 | max \|Δp\| 1.9e-06 | 0.0001 |
+| fresh encode of the 43 kz halves against the store | max diff 5.9e-05, 0 violations | half-float bound |
+| norms | max deviation 7.6e-05 | 0.002 |
+
+**2. Dry run (§4 step 14)** at `44db1e2`, all five candidates, counters only, 84 documents in 5 folds, shortened training, each candidate twice.
+- `bilstm` on CPU, `mbert_ft` and `xlmr_ft` on MPS ran: no NaN, the second run took all 5 folds from parts.
+- `tfidf_lr` and `e5_lr` refused the subset, as in earlier dry runs: «ячейке 1|gold|blogger не с кем слиться в слое blogger» (the subset is too small for their inner folds). The input path of `e5_lr` was checked separately on the full data: `e5_inputs` gives 765 x 384, all finite, 43 kz halves found.
+- Full set: 722 documents, 765 units, 43 parallel. Work folder `logs/sentiment_v1/` removed.
+
+**3. Repeatability check, recorded before the CV checkout is fixed.** After the pinned checkout and before the first CV run: fold 0 of `xlmr_ft` and of `mbert_ft`, twice each, in separate processes, from the pinned checkout, on MPS, into a directory that `select` never reads (`scripts/dev/train_one_fold.py`, `94958ab`). The OOF of the two runs is compared bitwise. Not bitwise: stop and report; any tolerance is recorded before a rerun.
+
+**4. Pinned checkout.** A detached worktree at the commit of this record, `~/Projects/diss/cv_pinned`, with the untracked files of `data/` and `models/` (without the store parts) hard-linked from the main copy. No commit is made in it between runs; records go on `master` in the main copy.
