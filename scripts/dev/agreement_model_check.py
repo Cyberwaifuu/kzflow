@@ -70,6 +70,69 @@ def compare(f: pd.DataFrame, s: np.ndarray, pred: np.ndarray, *, B: int = ag.BOO
     return {t: against(f, s, pred, t, B) for t in ("owner", "coder2")}
 
 
+def human_mse(f: pd.DataFrame) -> float:
+    """MSE меток двух разметчиков на «оба экономика»: дискретное против дискретного."""
+    both = ((f["o_rel"] == "economic") & (f["c_rel"] == "economic")).to_numpy()
+    return ss.mse_s(f["o_sent"].to_numpy(dtype=float)[both], f["c_sent"].to_numpy(dtype=float)[both])
+
+
+def mse_references(f: pd.DataFrame, s: np.ndarray, preds: dict[str, np.ndarray]) -> dict:
+    """MSE жёстких меток -1/0/+1 и S против каждого разметчика на «оба экономика»."""
+    both = ((f["o_rel"] == "economic") & (f["c_rel"] == "economic")).to_numpy()
+    ys = {"owner": f["o_sent"].to_numpy(dtype=float), "coder2": f["c_sent"].to_numpy(dtype=float)}
+    out = {name: {t: ss.mse_s(y[both], np.asarray(pred, dtype=float)[both]) for t, y in ys.items()}
+           for name, pred in preds.items()}
+    out["S"] = {t: ss.mse_s(y[both], np.asarray(s, dtype=float)[both]) for t, y in ys.items()}
+    return out
+
+
+def paired_differences(f: pd.DataFrame, s: np.ndarray, preds: dict[str, np.ndarray], *, B: int = ag.BOOT_B) -> dict:
+    """
+    Разности «модель - человек» со вторым разметчиком: те же выборки документов для обоих членов (сид и схема
+    agreement_v13.bootstrap), подмножество пересчитывается. MSE по S - другая шкала: непрерывное против дискретного.
+    """
+    both = ((f["o_rel"] == "economic") & (f["c_rel"] == "economic")).to_numpy()
+    yo, yc = f["o_sent"].to_numpy(dtype=int), f["c_sent"].to_numpy(dtype=int)
+    s = np.asarray(s, dtype=float)
+    kappa = lambda a, b: ag.wk.cohen_kappa([int(v) for v in a], [int(v) for v in b], ag.wk.SENT_CATS)  # noqa: E731
+    out = {}
+    for name, pred in preds.items():
+        pred = np.asarray(pred, dtype=int)
+
+        def stats(j: np.ndarray) -> dict:
+            ka, kb = kappa(pred[j], yc[j]), kappa(yo[j], yc[j])
+            human = ss.mse_s(yc[j], yo[j])
+            return {"kappa_vs_coder2": None if ka is None or kb is None else ka - kb,
+                    "mse_hard_vs_coder2": ss.mse_s(yc[j], pred[j]) - human,
+                    "mse_s_vs_coder2": ss.mse_s(yc[j], s[j]) - human}
+        rng = np.random.default_rng(ag.BOOT_SEED)
+        draws: dict[str, list[float]] = {}
+        undefined: dict[str, int] = {}
+        for _ in range(B):
+            i = rng.integers(0, len(f), size=len(f))
+            for k, v in stats(i[both[i]]).items():
+                draws.setdefault(k, [])
+                undefined.setdefault(k, 0)
+                if v is None:
+                    undefined[k] += 1
+                else:
+                    draws[k].append(v)
+        point = stats(np.flatnonzero(both))
+        out[name] = {k: {"estimate": point[k], "ci": [float(x) for x in np.quantile(v, [0.025, 0.975])],
+                         "undefined_resamples": undefined[k]} for k, v in draws.items()}
+    return out
+
+
+def class_rates(y: np.ndarray, p: np.ndarray, q: np.ndarray) -> dict:
+    """Перенос в S: средние p и q, доли argmax и меток, средняя S и средняя метка; только размеченные документы."""
+    y, p, q = np.asarray(y, dtype=float), np.asarray(p, dtype=float), np.asarray(q, dtype=float)
+    return {"n": int(len(y)), "label_share_pos": float((y == 1).mean()), "label_share_neg": float((y == -1).mean()),
+            "mean_p_pos": float(p[:, 2].mean()), "mean_p_neg": float(p[:, 0].mean()),
+            "mean_q_pos": float(q[:, 2].mean()), "mean_q_neg": float(q[:, 0].mean()),
+            "argmax_q_share_pos": float((hard_label(q) == 1).mean()), "argmax_p_share_pos": float((hard_label(p) == 1).mean()),
+            "mean_S": float((p[:, 2] - p[:, 0]).mean()), "mean_label": float(y.mean())}
+
+
 def human_control(f: pd.DataFrame, recorded: dict, *, B: int = ag.BOOT_B) -> dict:
     """Записанные каппы людей тем же кодом; расхождение -> SystemExit."""
     rep = ag.kappa_report(f, B, ag.BOOT_SEED)["statistics"]
@@ -214,6 +277,16 @@ def main(argv: list[str] | None = None) -> int:
                                           **{k: shares(v[both]) for k, v in labels.items()}},
            "model": {k: compare(f, s, v) for k, v in labels.items()},
            "bootstrap": {"B": ag.BOOT_B, "seed": ag.BOOT_SEED, "weighted_seed": ag.WEIGHTED_BOOT_SEED}}
+    out["human_mse"] = human_mse(f)
+    out["mse_references"] = mse_references(f, s, labels)
+    out["paired_differences"] = paired_differences(f, s, labels)
+    oof = json.loads((checkout / "logs" / "sentiment_v1" / f"oof_{MODEL}.json").read_text(encoding="utf-8"))
+    _, docs, _, _, _ = sr.build_data()
+    if docs["doc_id_v3"].astype(str).tolist() != oof["doc_ids"]:
+        raise ValueError("документы CV ≠ OOF")
+    out["class_rates"] = {"check_owner": class_rates(f["o_sent"].to_numpy()[both], p[both], q[both]),
+                          "check_coder2": class_rates(f["c_sent"].to_numpy()[both], p[both], q[both]),
+                          "oof_722": class_rates(docs["y"].to_numpy(), np.asarray(oof["p"]), np.asarray(oof["p_dec"]))}
     assert_aggregates(out, [*ids, *items])
     rv.write_summary(out, args.out)
     print(json.dumps({k: out[k] for k in ("both_economic", "parallel_among_both_economic", "rescored_p_max_abs_diff")}))

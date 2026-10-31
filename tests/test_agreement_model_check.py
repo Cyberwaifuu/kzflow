@@ -160,6 +160,38 @@ def a9_order(t) -> None:
           "A9 происхождение провалено → модель не загружена")
 
 
+def a10_references(t) -> None:
+    f = _frame()
+    m = _both(f)
+    y_o, y_c = f["o_sent"].to_numpy(), f["c_sent"].to_numpy()
+    check(abs(t.human_mse(f) - float(np.mean((y_o[m] - y_c[m]) ** 2))) < 1e-15, "A10 MSE двух разметчиков по «оба экономика»")
+    pred = np.roll(y_c, 1)
+    got = t.mse_references(f, np.zeros(len(f)), {"q": pred})
+    check(abs(got["q"]["coder2"] - float(np.mean((pred[m] - y_c[m]) ** 2))) < 1e-15, "A10 дискретная метка против второго")
+    check(abs(got["q"]["owner"] - float(np.mean((pred[m] - y_o[m]) ** 2))) < 1e-15, "A10 дискретная метка против владельца")
+
+
+def a11_paired(t) -> None:
+    f = _frame()
+    y_c, y_o = f["c_sent"].to_numpy(), f["o_sent"].to_numpy()
+    same = t.paired_differences(f, np.zeros(len(f)), {"q": y_o}, B=B)["q"]
+    check(same["kappa_vs_coder2"]["estimate"] == 0.0 and same["kappa_vs_coder2"]["ci"] == [0.0, 0.0],
+          "A11 модель = владелец: разность κ ровно 0 на каждой выборке (те же документы)")
+    check(same["mse_hard_vs_coder2"]["ci"] == [0.0, 0.0], "A11 модель = владелец: разность MSE меток ровно 0")
+    far = t.paired_differences(f, np.zeros(len(f)), {"q": -y_c}, B=B)["q"]
+    check(far["kappa_vs_coder2"]["ci"][1] < 0, "A11 отрицательный контроль: метки наоборот — κ заметно ниже")
+    s = y_c * 1.0
+    on_s = t.paired_differences(f, s, {"q": y_c}, B=B)["q"]
+    m = _both(f)
+    want = -float(np.mean((y_o[m] - y_c[m]) ** 2))
+    check(abs(on_s["mse_s_vs_coder2"]["estimate"] - want) < 1e-15, "A11 разность по S считается от S, а не от метки")
+    # независимая (непарная) разность шире парной при сильно связанных членах
+    near = y_o.copy()
+    near[np.flatnonzero(m)[:3]] = y_c[np.flatnonzero(m)[:3]]
+    paired = t.paired_differences(f, np.zeros(len(f)), {"q": near}, B=B)["q"]["kappa_vs_coder2"]["ci"]
+    check(paired[1] - paired[0] < 0.25, f"A11 парность: узкий CI при почти той же метке ({paired[1] - paired[0]:.3f})")
+
+
 def main(out_dir: Path | None = None) -> None:
     FAILURES.clear()
     print("=" * 78)
@@ -172,7 +204,7 @@ def main(out_dir: Path | None = None) -> None:
         check(False, f"agreement_model_check импортируется ({exc})")
     else:
         for fn in (a1_reproduces, a2_perfect, a3_subset, a4_target, a5_control, a6_hard_label, a7_join, a8_aggregates,
-                   a9_order):
+                   a9_order, a10_references, a11_paired):
             fn(t)
     print("\n" + "=" * 78)
     if FAILURES:
