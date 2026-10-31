@@ -4463,3 +4463,79 @@ From the pinned checkout `~/Projects/diss/cv_pinned` at `e484b7b`, one process p
 **OOF files**, all five identical in each of these: 722 rows in `p` and in `p_dec` (3 columns), 722 distinct documents, 0 NaN, rows sum to 1, the same documents in the same order, the same folds (145, 144, 145, 144, 144), labels manifest `0fc15c5d...`, commit `e484b7b`, `code_clean` true, `git_dirty` false, not a smoke run, machine Darwin, arm64, arm, 5 temperatures, 0 folds reused. Each candidate ran all folds on one device, as in the table.
 
 **Fold 0 from the CV against the repeatability runs.** For `xlmr_ft` and `mbert_ft`, the OOF rows of fold 0 and the part file `cv_parts/<model>_fold0.json` were compared with both `onefold_<model>_fold0_r1|r2.json`: 145 documents in the same order, the same settings, 0 differing values in `p` and `p_dec`, bitwise equal, temperature equal. The same result came from the one-fold script and from the CV, in four plus two separate processes. The other folds were each trained once.
+
+## Sentiment selection: `xlmr_ft` by the fallback; limitation; two analyses fixed before any series or chain result (2026-11-01)
+
+**1. Selection.** `logs/sentiment_v1/selection.json` in the pinned checkout (not in git), SHA-256 `67f4f721068dbdf8e7d34b50f7a2cdb7cd2a0f3aca90c1b9012f7073648bd1eb`, at `e484b7b`, rule of `docs/SENTIMENT_MODEL_DESIGN_2026-10-11.md` §5, B = 1000, seed 42, 722 documents. **Selected: `xlmr_ft`, by the fallback branch.** No candidate passed G1 and G2, so `eligible` is empty, `indistinguishable` is empty and the tie-break was not applied. The flag: «no candidate passed G1/G2; selected by the primary metric among models passing G0 - decision».
+
+**Decision: `xlmr_ft`,** accepted as the output of the pre-registered fallback (lowest MSE among candidates passing G0). Choosing `e5_lr` or `mbert_ft` now would rest on a criterion defined after seeing the CV results.
+
+| candidate | MSE(S) | G0: MSE - baseline, 95 % CI (baseline 0.4477) | G1 recall +1 / -1 (min 0.50) | G2 cells failed, of 6 | calibration slope | Brier | macro-F1 | `v5_hours_estimate` |
+|---|---:|---|---|---:|---:|---:|---:|---:|
+| **`xlmr_ft`** | **0.3070** | -0.1407 [-0.1682, -0.1110] pass | 0.600 / 0.800 pass | 3 | 1.00 | 0.415 | 0.639 | 1.029 |
+| `mbert_ft` | 0.3089 | -0.1388 [-0.1724, -0.1040] pass | 0.692 / 0.695 pass | 4 | 0.90 | 0.407 | 0.655 | 1.247 |
+| `e5_lr` | 0.3174 | -0.1303 [-0.1632, -0.0976] pass | 0.554 / 0.650 pass | 1 | 0.88 | 0.439 | 0.635 | 0.00015 |
+| `tfidf_lr` | 0.3304 | -0.1173 [-0.1335, -0.1004] pass | **0.423** / 0.755 **fail** | 2 | 1.85 | 0.447 | 0.675 | 0.0269 |
+| `bilstm` | 0.3436 | -0.1041 [-0.1353, -0.0680] pass | 0.546 / 0.775 pass | 3 | 0.82 | 0.452 | 0.580 | 0.0567 |
+
+G2 cells failed: design-weighted CITL, with |CITL| > 0.05 and a 95 % CI that excludes 0.
+
+| candidate | cell | CITL | 95 % CI |
+|---|---|---:|---|
+| `xlmr_ft` | gold\|blogger | +0.120 | [0.019, 0.222] |
+| `xlmr_ft` | gold\|government | -0.108 | [-0.190, -0.037] |
+| `xlmr_ft` | wave2\|blogger | +0.094 | [0.042, 0.145] |
+| `mbert_ft` | gold\|blogger | +0.111 | [0.027, 0.208] |
+| `mbert_ft` | gold\|government | -0.100 | [-0.189, -0.018] |
+| `mbert_ft` | wave2\|blogger | +0.071 | [0.016, 0.123] |
+| `mbert_ft` | wave2\|mass | +0.099 | [0.013, 0.178] |
+| `e5_lr` | gold\|government | -0.126 | [-0.223, -0.033] |
+| `tfidf_lr` | gold\|government | -0.219 | [-0.307, -0.141] |
+| `tfidf_lr` | wave2\|government | -0.120 | [-0.156, -0.082] |
+| `bilstm` | gold\|blogger | +0.126 | [0.032, 0.227] |
+| `bilstm` | wave2\|blogger | +0.087 | [0.033, 0.136] |
+| `bilstm` | wave2\|government | +0.054 | [0.004, 0.106] |
+
+Transformer vs LSTM (reported, not deciding), paired CIs: `mbert_ft` - `bilstm` MSE [-0.068, -0.003], macro-F1 [0.038, 0.116]; `xlmr_ft` - `bilstm` MSE [-0.066, -0.008], macro-F1 [0.020, 0.100]. The figures of the selected model are optimistic: it was chosen from several on the same data.
+
+**2. Separate bootstrap CIs: descriptive, not part of the rule.** Computed read-only after the selection with `sentiment_select.paired_diff_ci` (B = 1000, seed 42, groups whole within strata); not in `selection.json` and in no file. They decide nothing.
+
+| candidate | MSE(S), 95 % CI | MSE - `xlmr_ft`, point and 95 % CI | macro-F1, 95 % CI |
+|---|---|---|---|
+| `xlmr_ft` | [0.2795, 0.3370] | - | [0.605, 0.671] |
+| `mbert_ft` | [0.2747, 0.3441] | +0.0019 [-0.0257, 0.0294] | [0.621, 0.692] |
+| `e5_lr` | [0.2848, 0.3505] | +0.0104 [-0.0191, 0.0398] | [0.599, 0.672] |
+| `tfidf_lr` | [0.3144, 0.3478] | +0.0234 [-0.0022, 0.0479] | [0.638, 0.710] |
+| `bilstm` | [0.3118, 0.3791] | +0.0366 [0.0083, 0.0664] | [0.543, 0.616] |
+
+**3. Limitation of S levels by layer.** On the labelled documents `xlmr_ft` fails G2 in three cells: S is above the labels for bloggers (+0.120 in gold, +0.094 in wave 2) and below them for government in gold (-0.108). The levels of S by layer carry this limitation wherever they are stated. No correction is applied. Its effect on the chain test has not been examined.
+
+**4. Analysis (1), fixed now: robustness by sentiment model.**
+- **What.** The chain test is also run on scores from `mbert_ft` and `e5_lr`. The main result stays on `xlmr_ft`. These runs are reported as robustness only and change neither the selection nor the main result. Each is reported with its own G2 failures from point 1.
+- **Why these two.** They pass G0 and G1, and the descriptive CI of their MSE difference from `xlmr_ft` contains 0. `tfidf_lr` also has a CI containing 0 (lower bound -0.0022); it is left out because it fails G1. This reason is stated wherever the set is named.
+- **When.** After the main chain test; it does not delay it.
+- **Code needed.** `sentiment_final.py` only, tests first, committed after the main chain test:
+  - `final` refuses any model other than the selected one. A `--robustness` option accepts only `mbert_ft` and `e5_lr`, while `selection.json` still names `xlmr_ft`, and writes to `models/sentiment_v1/robustness/<model>/`;
+  - `score --robustness` reads from that folder and writes `data/filtered/all_documents_v5_sentiment_v1_<model>.parquet` through the existing `--out`. Parts are already named by model, and their key includes the hash of the final model;
+  - nothing else changes: `sentiment_series.py build --scores ... --out-dir logs/series_v1_<model>` and `sentiment_chain.py --series-dir ... --out logs/chain_v1/chain_test_<model>.json` exist, without `--variants`. `sentiment_series` already records the model of the scores;
+  - the v5 scoring path of `e5_lr` (units of parallel documents against the store) has not been run on real data; it gets its own test before the run.
+- **No own size grids.** The subset variants needed them because their documents differ. Here only S changes. The grid reads days, layers, v1 p and `keyword_pass`, and takes μ and σ² pinned from the labels at `95f6f91`; it reads no sentiment scores (`tests/_chain_mc.py`, `tests/_chain_v1_mc.py`). A rerun for either model would have identical inputs and seeds, so it would reproduce `chain_v1.json`. The full-set size result therefore applies to all three. It carries the same limit for all three: the grid simulates Gaussian document noise, not the errors of any classifier (record of the agreement statistics), so it is not a size result under each model's own error structure.
+- **Time, estimates.** `mbert_ft`: final ~ 8 minutes (full data against about 5 minutes per fold), scoring ~ 1.25 h by its `v5_hours_estimate`. `e5_lr`: final and scoring minutes. Series and chain per model: not measured; the main runs will give the rate.
+
+**5. Analysis (2), fixed now: independent descriptive check on the agreement-v13 documents.**
+- **Population.** The 168 documents both annotators called economic, the population of the recorded κ = 0.594.
+- **Separation, confirmed.**
+  - The 300 doc_ids, read through `training_labels.agreement_doc_ids` (SHA-256 checked against the pre-registration), share 0 documents with the 722 CV documents.
+  - They share 0 with the 2,102 rows of `load_training_labels`; the 722 are a subset of those rows.
+  - The manifest lists 0 files under `data/annotation/agreement_v13/`. `load_manifest` and `load_training_labels` refuse such files and rows (record of the pre-registration, point 3).
+  - The frame excluded the 2,102 labelled documents and, by the same draw, 2,259 near-duplicates of labelled and calibration documents (draw report).
+- **So:** the final `xlmr_ft` scores from the v5 scoring are used, and the analysis is called an independent check. It is independent of the training documents and of the selection. It is not independent of the annotator on the author's side: the same person labelled the training documents. The comparison with the second annotator does not share that.
+- **Use restriction.** The pre-registration says these labels are used «only for agreement statistics, never for training or model selection». This check touches neither training nor selection. Model-against-annotator statistics are a new use, added here by the author, after the labels were frozen and before any model score on these documents exists.
+- **Statistics, each against the primary annotator's labels and against the second annotator's labels:**
+  - MSE of S against the label, macro-F1;
+  - unweighted Cohen's κ with the estimator behind 0.594: `agreement_v13.stat_pairs` subset, `cohen_kappa`, percentile `bootstrap`, B = 2000, seed 20261025, documents resampled and subsets recomputed;
+  - linear-weighted κ by the same path, next to 0.640;
+  - design-weighted κ (1/π), `weighted_kappa`, `stratified_bootstrap`, B = 2000, seed 20261027, next to 0.671.
+- **Hard label of the model.** The v5 scores file holds only the corrected probabilities. The primary hard label is argmax of q, the class-weighted output before correction: the decision used for G1 and macro-F1 in the selection. Argmax of the corrected p is reported next to it. S comes from the scores file. q comes from a short rescoring of these documents with the saved final model (`score_units`); the rescored p is compared with the file and the maximum difference is reported.
+- **Control.** Before any model figure, the script must reproduce the recorded human values through the same code path (0.594, 0.640, 0.671 and their CIs) from the frozen labels, or stop.
+- **Reading.** Parallel documents are scored by the Russian half, as in the v5 scoring; their number among the 168 is reported. The population is conditioned on both annotators calling a document economic, so it is easier on relevance than the corpus and says nothing about the relevance step. Aggregates only, no output per document. Descriptive only; it does not change the selection. `scripts/dev/`, tests first, after the v5 scoring.
