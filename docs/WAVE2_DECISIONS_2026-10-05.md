@@ -4646,3 +4646,206 @@ With the primary hard label, argmax q, the model agrees with the second annotato
 | the independent check against the second annotator's labels | the subset was selected on human agreement and is likely easier (understates error); differences from the second annotator include that annotator's own deviations (overstates model error) |
 
 Neither bounds the true error. A hard-label confusion matrix is used only for analyses that use hard labels.
+
+## Pre-series amendment, Stage 1: classification and proposal (message, 2026-11-01). Nothing is decided and no code is written
+
+Read-only. Nothing changes in the primary test until the author decides. Timing classes: (i) blocks series construction, implemented and in the grid run before series; (ii) recorded now, run after the primary test; (iii) recorded now for the dissertation, 5th trimester.
+
+**Criteria for every choice:** validity of the reported chain test; no choice informed by real data; then cost and time.
+
+### 0. What of the real scores has been seen
+
+- **No real S series, sentiment plot, aggregate of the v5 sentiment scores or real lag coefficient has been computed or seen.** `logs/series_v1` and `logs/chain_v1` do not exist in the main copy or in the pinned checkout. The only v5 scores file was written 2026-11-01 at 02:18.
+- **Earlier reports.** The earlier research report and the conference paper: their results come from a synthetic dataset, T = 200; the report lists the real series as the next stage. Both `.docx` texts were searched for result terms; the PDF was not opened.
+- **Written by the recorded scoring stage.** `all_documents_v5_sentiment_v1_summary.json` holds document counts by layer and by language, chunk counts and the count of empty S. These are counts of documents, not of scores. Output of the pre-recorded pipeline. `final.json` holds the temperature.
+- **Seen on the real scores, all overall:** row count, missing values, hashes, the minimum and maximum of p and of S.
+- **Seen on labelled documents only (not an aggregate of the corpus):**
+  - `selection.json`: OOF metrics, CITL by layer cell and by language, 2026-10-31;
+  - the agreement-document check, 168 documents, with overall means, 2026-11-01;
+  - label statistics by layer: μ and σ² of the grids, from `95f6f91`, 233 labelled documents.
+- **Could these inform a choice below?** The only two that could are the G2 cells and the label statistics, and only for item 7 and item 13. Item 7 uses them by the author's design, as validation data. Item 13 below uses none: SESOI is set in scale units and its feasibility is read from simulated SDs.
+
+### 1. Classification
+
+| # | item | status | class |
+|---|---|---|---|
+| 1 | equations, statistic, selection | covered | - |
+| 2 | standard errors under serial correlation | **gap** | (i) |
+| 3 | stationarity with a fixed reaction | partly (function exists, no reaction) | (ii) |
+| 4 | calendar, events | **gap** (`Event` exists; not in the chain test) | day-of-week cell (i); variants (ii) |
+| 5 | placebo, negative controls | **gap** | (ii) |
+| 6 | channels entering mid-window | **gap** | (ii) |
+| 7 | sentiment-model error in the grid | partly | (i) |
+| 8 | channel calibration bias, composition | partly (`host:` only) | offset cell (i); variants (ii) |
+| 9 | small denominators | partly | (ii) |
+| 10 | off-topic coverage of the training labels | **gap**: assumption not stated | (ii), statement only |
+| 11 | S_mass from comments only | **covered**: identical to the main series | none |
+| 12 | cumulative-effect test | partly (C7 computed, not tested) | grid (i); real test (ii) |
+| 13 | SESOI, TOST, MDE, Type S/M | **gap** | SESOI now; grid (i); real TOST (ii) |
+| 14 | interpretation rules | **gap** | (ii), recorded now |
+| 15 | out-of-period replication | partly | (iii); portability check in Stage 2 |
+| 16 | reliability reporting | partly | (ii) |
+| 17 | dissertation's final test | **gap** | (iii) |
+| 18 | probability gold sample | **gap** | (iii) |
+| 19 | review and codebook v1.4 | covered, date proposed | (iii), due 2026-11-14 |
+
+### 2. Items
+
+**Item 1. Covered.** `scripts/sentiment_chain.py`, `chain_tests`: «Строки S_blog и S_mass VAR(K), МНК по уравнениям на общих регрессорах (константа и лаги 1..K S_mass, S_gov, S_blog), HC3».
+- Both equations hold a constant and lags 1-7 of all three series, so **own lags are included**, on 267 rows.
+- P2: max |t| over the lags of S_blog in the S_mass equation. P1: max |t| over the lags of S_gov in the S_blog equation. D: lags of S_gov in the S_mass equation. Chain: P1 and P2 (intersection-union), `p_chain` = max(p1, p2); Holm over {chain, D}.
+- The description is confirmed: max |t|, lags 1-7, no lag selection, HC3, critical value simulated (`maxt_cv`: 1 - α quantile of max |z| under corr(V), 5,000 draws, seed `Z_SEED`). **No lag selection exists in the test,** so there is nothing to repeat inside a replication; VAR order by information criteria is a robustness report only (§11).
+- Recorded power on v1, `chain_v1.json`, `0bb0bdb`, deconvolution series, R = 1,000, calibrated:
+
+| cell | L1: P1 / P2 / chain / Holm chain | L5 | U | G |
+|---|---|---|---|---|
+| P | 0.860 / 0.566 / 0.494 / 0.432 | 0.810 / 0.506 / 0.409 / 0.333 | 0.218 / 0.089 / 0.016 / 0.007 | 0.409 / 0.168 / 0.061 / 0.032 |
+| Pf | 0.863 / 0.584 / 0.507 / 0.446 | 0.812 / 0.509 / 0.411 / 0.331 | 0.234 / 0.091 / 0.019 / 0.008 | 0.433 / 0.168 / 0.067 / 0.033 |
+| M | 0.869 / 0.522 / 0.455 / 0.337 | 0.811 / 0.519 / 0.423 / 0.313 | 0.228 / 0.080 / 0.016 / 0.008 | 0.429 / 0.124 / 0.050 / 0.023 |
+
+The message's L1 ranges are confirmed, with their source: P1 0.86-0.87, P2 0.52-0.59 and chain 0.46-0.52; the upper ends (0.593, 0.518) come from the stress cells Pf6 (record of `40dd993`). The Holm chain rate is lower than the chain rate in every cell above.
+
+**Item 2. Gap, (i).** HC3 was decided on 2026-10-13. The chain DGP has u ~ N(0, 0.15²) **iid** in S_mass and ν iid in S_blog (`dgp_chain` is called without ρ). The only persistent noise is the off-topic mood, ρ = 0.8, which the deconvolution removes when p is calibrated. **So the recorded size results do not cover residual serial correlation of the kind real daily series may have,** and the grid never measured it. The design already says this: «The classical Wald test is valid here because the simulated errors are serially uncorrelated. For real data the specification must not assume this.»
+
+| option | validity | data dependence | recorded evidence | cost |
+|---|---|---|---|---|
+| HC3 with a residual check and a **switching rule** | a pretest changes the test: its size must be simulated with the switch | decision depends on real residuals | none | grid cells + switch |
+| HAC, fixed-b (Newey-West, 1.3√T ~ 21) | built for it | none | E11 (T = 200, 300 replications): HAC Wald over 7 lags 0.173, fixed-b 0.110-0.123; no published table check | same cells |
+| EWC | built for it | none | none | same cells |
+| **Proposed: HC3 unless the grid fails it; all three computed in the same AR cells; Ljung-Box reported, no switch on real data** | 7 own lags may absorb much of the AR; to be measured | **none: decided on simulation only** | - | same cells |
+
+Consequence fixed now: HC3 stays if its P1 and P2 size is <= 0.075 in every AR cell. Otherwise the primary moves, before any series exists, to whichever of EWC or fixed-b holds size, by higher power at L1. If neither holds: HC3 stays and the result is stated as not size-controlled under serial correlation, with the maximum rate. Ljung-Box at lags 7 and 14 on both real equations is reported; a rejection flags the result and does not change the test.
+
+**Item 3. Partly, (ii).** `sentiment_estimate.stationarity` exists with a verdict (`stationary`, `unit_root`, `inconclusive`); no reaction is recorded and the chain test does not call it. Run on the three deconvolution series only after the amendment is final. Reaction fixed now: **the primary does not change.** Any verdict other than `stationary` on any series adds a Toda-Yamamoto variant (8 lags, the first 7 tested), reported next to the primary, labelled not size-controlled. Rejected: differencing on the verdict, a pretest that changes the estimand.
+
+**Item 4. Gap.** The chain test has no deterministic terms. The design notes «almost every 8-day window contains a low government weekend day». `Event` exists in `sentiment_estimate`, not in `chain_tests`.
+- **(i) cell:** a common day-of-week pattern with different phase by layer, to measure size without and with 6 dummies. Rule: dummies enter the primary only if the test without them exceeds 0.075 and the test with them does not. This is the one route by which the primary changes, and it depends on simulation only.
+- **(ii) variants:** day of week plus official holidays of Kazakhstan; plus event dummies. The list of events (National Bank base-rate decisions, other official announcements) is taken from primary sources and committed before any series exists, ~ 1 h. No event is chosen by looking at S.
+
+**Item 5. Gap, (ii).** No placebo anywhere in code or records. The grid's `doc_series_mood` has an off-topic series; production does not.
+- Lead placebo: leads 1-7 of S_gov added to the S_blog equation, and of S_blog to the S_mass equation, max |t| at the same level. Reverse directions reported descriptively. The same test on the off-topic series (p < `P_OFF`).
+- **Rule:** a rejection of a lead on a path whose main test is positive downgrades that path from «evidence of directional influence» to «association not separable from common shocks», and the chain with it. A positive off-topic test adds the same statement. Null placebos do not upgrade anything.
+
+**Item 6. Gap, (ii).** Measured on document counts only, by layer and channel:
+
+| mass-layer channel | first day | last day | documents |
+|---|---|---|---|
+| @atamekenbusiness | 2026-02-05 | 2026-08-31 | 11,291 |
+| @ForbesKaz | 2026-04-28 | 2026-08-31 | 174 |
+| @ulysmediatg | 2026-07-24 | 2026-08-31 | 5,333 |
+| @tv24kz_rus / @tv24kz_kaz | 2026-05-10 / 05-14 | 2026-05-26 | 74 / 101 |
+| @qazaqstantv | 2026-08-29 | 2026-08-29 | 1 |
+| @manualanomics | 2025-12-01 | 2026-05-25 | 159 |
+
+These 7 hold 17,133 of 211,742 mass documents (8.1 %). In the blogger and government layers every channel starts by 2025-12-04 and ends after 2026-08-26. Variants: fixed panel (mass without these 7); step dummies at the three substantial entries. Bai-Perron on the real series, diagnostic only. **Reaction:** a detected break changes nothing in the primary; it is reported, and if it coincides with a listed entry date it is named as such.
+
+**Item 7. Partly, (i).** What the grid covers: document noise √m*σ_layer*e, m = 1, in **every** layer including S_gov (σ² gov 0.2907, blogger 0.1104, mass 0.3356, labels at `95f6f91`); off-topic mood; calibration q = p and the v0 pattern.
+- **N2 is A1 = 0.35, B2 = 0, G = 0.25:** nonzero path 1, null path 2, with a direct effect. P2 there: 0.043-0.060 on v1.
+- **Correction to the message: M is A1 = 0.35, B2 = 0.20, G = 0,** the cell **without** a direct effect, the null for D. The direct effect is in the other configurations (G = 0.25).
+- **Not covered:** the sentiment model's error, and high noise in S_gov (m = 1 only).
+
+Proposed cells:
+- **Model error on the S scale,** two scenarios, as recorded in the additions above: S ~ empirical(S | human label, layer, language), from documents with a real sentiment label only. Off-topic documents (1,380, sentinel 0) are not used; off-topic sentiment in the DGP stays the mood model. On-topic y_i is drawn with E[y] = μ_layer + signal, with the neutral share of the layer's labels held fixed (an assumption of the simulation).
+- **Minimum count fixed now, before any distribution is computed: 20 documents per label in a layer x language cell.** Below it, pool over language, then over layer, and record which cells were pooled. Label counts only (no S) already show that pooling will be common: of the 722, government has 1 document labelled -1, and blogger/kz has 4 and 2 for -1 and +1.
+- **High noise in S_gov:** m_gov ∈ {4, 16} with the direct effect G = 0.25, null path 2 (N2 and the other null configurations): the false path-2 rate.
+
+Consequence fixed now: a size above 0.075 under a model-error or a gov-noise scenario cannot be cured by a switch of test. The path-2 and chain results are stated as not size-controlled under that scenario, with the maximum rate and its cell.
+
+**Item 8. Partly.** `host:blogger` and `host:news` exist, with their own size grids. Channels: @zakonkz 32.1 % and @qumash_kz 26.9 % of the mass layer, then @Zanamiviehali 9.4 %, @tengri_live 6.0 %. **The composition moves:** @zakonkz falls from 44.2 % in December to 21.4 % in August.
+- (i) one grid scenario: a fixed offset per channel, SD 0.10 (twice the G2 tolerance, a scale choice), applied to each document by its real channel, so the real composition moves it.
+- (ii) variants: equal channel weights; S demeaned within channel (the daily-series form of channel fixed effects); leave-one-out of @zakonkz and of @qumash_kz.
+
+**Item 9. Partly, (ii).** Guard: a - b <= `GAP_MIN` -> day empty, carried forward (`1c8f519`). a - b per layer-day on v1 (p only, 274 days each):
+
+| layer | min | 1 % | 5 % | median | 95 % | max | days < 0.15 | days < 0.20 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| government | 0.123 | 0.183 | 0.285 | 0.474 | 0.610 | 0.705 | 2 | 4 |
+| blogger | 0.158 | 0.240 | 0.319 | 0.451 | 0.503 | 0.533 | 0 | 1 |
+| mass | 0.135 | 0.189 | 0.254 | 0.366 | 0.440 | 0.489 | 1 | 4 |
+
+The largest amplification is 1/0.123 ~ 8. The grid runs on the same real p, so its size results already include these days. Proposal: **no new rule in the primary;** a variant treating layer-days with a - b < 0.15 as empty (3 layer-days). 0.15 is fixed here from p only.
+
+**Item 10. Gap in the statement, (ii).** The sentiment model trains on the 722 on-topic documents. The 1,380 off-topic documents carry 0 and are excluded. **So the training labels do not cover off-topic text,** yet every v5 document gets an S. Stated as an assumption of the deconvolution: sentiment error does not depend on p. It cannot be tested from the training labels. Goes in the article.
+
+**Item 11. Covered: no variant needed.** All 211,742 mass documents are comments, and all comments are in the mass layer (records of 2026-10-29). A comments-only S_mass is the main series.
+
+**Item 12. Partly.** C7 is computed for θ; no 1-df test exists. Proposal: t on C7 with HC3 for P1 and P2, chain by intersection-union; **two-sided**: the max |t| test is two-sided, and no record states a sign. Holm over the three. A first reading from recorded SDs, **approximate, not a result**: in P the z is about 1.6-1.8 for P2 and 2.6-3.2 for P1.
+- **It helps U and G** (recorded P2 0.089 and 0.168, P1 0.218 and 0.409), because the sum is the same whatever the shape.
+- **It does not target P2 at L1:** at about 0.35-0.45 it is below the recorded 0.52-0.59. The low L1 P2 stays.
+- Implemented in the grid so that size and power exist; on the real series it runs after the primary.
+
+**Item 13. Gap.** MDD80 exists for another test (design, «on the true scale»); nothing else.
+- **SESOI proposed: C7 = 0.20 on each path.** A full one-class shift upstream moves one downstream document in five by one class within 7 days. A scale unit, no statistic of real S. It equals the B2 simulated since 2026-10-19; for θ it gives 0.04.
+- Rejected: 0.10 (one in ten): the 90 % half-width from the recorded SDs is 0.14 on P1 and 0.21 on P2, so TOST could never pass.
+- **Consequence stated now:** at 0.20, TOST can pass on P1. On P2 the half-width is about equal to the SESOI, so a null on P2 will usually read «inconclusive», not «no effect». Choosing a larger SESOI to make it pass would be tuning; that is not proposed.
+- Grid: MDE curves from an effect sweep at T = 274, A1 and B2 each over {0.05, 0.10, 0.15, 0.20, 0.30, 0.40}; Type S and Type M from the same replications.
+
+**Item 14. Gap, (ii).** No interpretation rule exists for the chain. Recorded now, applied to Holm-adjusted decisions on the deconvolution series:
+
+| outcome | statement |
+|---|---|
+| chain | evidence consistent with the two-step path at this level; temporal precedence only |
+| only P1 | government leads bloggers; no evidence for the second step; TOST status of P2 given |
+| only P2 | bloggers lead the mass; first step not shown; D reported |
+| nothing | not detected, **not** evidence of absence; recorded power and TOST status given |
+| variants disagree | the primary stands as reported; the claim is called fragile and the disagreeing variants are named |
+
+Robustness label «robust» requires both: the same sign of C7 in all size-controlled variants, and significance in at least 2 of the 3 sentiment models. The 3 models share labels, so this does not cover label error.
+
+**Item 15. Partly, (iii).**
+- **Documents after 2026-08-31 exist.** Raw Telegram: 7,864 documents in 53 files, latest 2026-09-08 20:09 UTC, the tail of the collection run. `all_documents_v5_collection_window.parquet`: 6,926 dated from 2026-09-01; also in the v3 and v4 collection-window files (1,479 and 2,265). v5, its scores and every label file end on 2026-08-31.
+- **Viewed:** no record of any of them being read, labelled or scored; records hold counts only. This count was made on dates alone.
+- **Proposed window:** 2026-09-01 to 2026-12-31, T = 122 (extended T = 396), frozen `xlmr_ft` (`e435a17e...`) and relevance v1, the same 30 channels. Collected once, after 2027-01-07 (7 days for comment threads). Stopping rule: the date is fixed; no look before it; a channel that disappears is recorded and stays out. The existing September tail is not used. **The 5th-trimester date is not in the records; the author confirms that the window fits.**
+- **Portability in Stage 2:** 1,000 scored documents, seeded, stratified by layer; tolerance fixed now: max |Δp| <= 0.01, the store's tolerance.
+- **Recorded power for longer windows:** `chain_length.json`, `d9c9a517`, **v0 p**, 2026-10-19, upper bound (repeated documents, no drift). P, L1: chain 0.403 / 0.541 / 0.605 at T = 274 / 335 / 365; L5: 0.334 / 0.480 / 0.494. Nothing is recorded on v1 or for T = 122 or 396.
+
+**Item 16. Partly, (ii).** Coded: κ, linear κ, AC1 for relevance only. Not coded: Krippendorff's α, AC1 for sentiment. Event logs give labelling time for both annotators. OOF by language: CITL only; OOF by layer: G2 only; language shares by layer: in `chain_v1.json` inputs.
+
+**The W check is confirmed from `logs/relevance_v1/w_check.json`** and the record: overall recall 0.862 [0.818, 0.901], mass layer 0.805 [0.738, 0.869]; same model, sample and design weights. The article reports both with their labels. Also recorded: government 0.930 [0.870, 0.987], blogger 0.977 [0.951, 0.996].
+
+**Item 17, (iii). Proposed: (b).**
+
+| option | size | effect on the article | power at the planned T |
+|---|---:|---|---|
+| (a) replication alone, T = 122 | α | none | low; from the grid after Stage 2 |
+| **(b) extended window, committed now unconditionally** | **α, no spending** | none | highest available; from the grid after Stage 2 |
+| (c) group-sequential | α overall | **changes the pre-registered test** | article's power falls; from the grid |
+
+- **(b) keeps the final test's size without alpha spending,** because the extension and the specification do not depend on the article's result and the dissertation claims only the final test. No «significant at either look» is made. The two tests overlap and are positively dependent, so they are not two independent confirmations, and this is stated.
+- It holds only if nothing else changes after the article's result: models, channels, window and test all frozen.
+- **(c) is needed only if one claim may rest on either look.** At information 274/396 = 0.69, O'Brien-Fleming-type spending gives an interim nominal level of about 0.018 and about 0.044 at the end (analytic, normal approximation). For max |t| and the intersection-union chain the boundaries would have to come from the joint null distribution of the statistic at both looks, simulated per path; the chain inherits them by IU. It gains nothing the dissertation needs.
+- (a) is a clean out-of-sample test but has the least power. It can be reported next to (b) as a description.
+
+**Item 18, (iii).** **A DSL-type correction does not apply to the daily lag regression at a feasible size.** It needs the gold label per unit of analysis with known probability. Here that is 822 layer-days; with 2,000 documents, about 2 per layer-day, and the correction term would add noise of the order of the label error to each daily regressor, itself an errors-in-variables problem. Combining it with the relevance deconvolution is the audit's open question and stays open; both labels (relevance and sentiment) are collected so that it can be studied.
+
+**What the sample still gives:** bias and drift of the model by layer x month. Design: stratified random by layer x month x language under v1.4. Precision target: 95 % half-width 0.15 on the mean of S - y per layer x month (27 cells), using the recorded OOF MSE 0.307 (validation data) -> 52 on-topic documents per cell, 1,404 in total; at the on-topic share 0.63 of the agreement sample ~ 2,230 documents. Labelling at the recorded median 17.6 s ~ 11 h, up to ~ 20 h by the recorded ratio of actual to median time. Half-width 0.10 needs 4,970 documents, ~ 24-44 h: not proposed.
+
+**Item 19, (iii). Covered; date proposed.**
+- **Queue: 37 sentiment disagreements** of the agreement check (primary annotator 0 / second -1: 14; author +1 / second 0: 10; primary annotator 0 / second +1: 8; author -1 / second 0: 5).
+- **Keep apart:** gold v1.3 recheck, 37 changes `off_topic` -> economic; wave-2 recheck queue, 37 of 41 relevance changes; 37 new topic-only checks (21 wave 2, 16 gold).
+- **Due:** 2026-11-14 (end of the practice). **Proposed: 2026-11-10.**
+- **Confirmed from the record:** v1.4 applies to labelling done after it, which includes the sample of item 18. The training labels of the manifest and the frozen agreement labels stay final.
+
+### 3. The proposed amendment (dated 2026-11-01, not final)
+
+**Class (i), one grid run.** Base: `chain_tests`, `dgp_chain`, `doc_series_mood`, v1 p, seeds 9000-9999, R = 1,000, no CBB. Guard: the base must reproduce `chain_v1.json`, or the run stops.
+
+| scenario | item | variants |
+|---|---:|---:|
+| AR errors in the S_mass and S_blog equations, ρ ∈ {0.3, 0.6}; HC3, fixed-b and EWC in the same replications | 2 | 2 |
+| day-of-week pattern, without and with dummies | 4 | 1 |
+| model error on S: OOF/author; check/second annotator | 7 | 2 |
+| S_gov noise, m_gov ∈ {4, 16} | 7 | 2 |
+| channel offsets, SD 0.10 | 8 | 1 |
+
+- **Cells:** 8 scenarios x 10 configurations (N0, N1, N2, N1f, N2f, N1f6, N2f6, P, Pf, M) x 4 shapes = 320. MDE sweep: 12 effects x 4 shapes = 48. Item 17 at T = 396: P, N1, N2 x 4 shapes = 12, on v1. **380 cells.**
+- **Criterion:** P1 and P2 size <= 0.075 in all null cells; consequences as in items 2, 4 and 7. Reported: power, MDE, Type S/M, the C7 test.
+- **Cost, estimate:** code with tests first ~ one working day. Grid: 380,000 replications at the recorded Windows rate of 0.18 s ~ 19 h of process time, ~ 5-6.5 h wall with 3-4 parallel processes. **The rate on this Mac has not been measured;** a smoke run measures it first.
+
+**Class (ii), fixed now, run after the primary test:** items 3, 4 (variants and the event list, committed before any series), 5, 6, 8 (variants), 9, 12 (real test), 13 (TOST), 16. Item 10 and item 14 are statements fixed now. **Robustness by sentiment model** stays as recorded.
+
+**Class (iii):** items 15, 17 (b), 18, 19.
+
+**No change to the primary** unless item 2 or item 4 fails on simulation, by the rules above. No rule depends on real sentiment data. Item 11 needs nothing.
+
+**Decisions needed from the author:** the amendment as a whole; SESOI 0.20; the window of item 15 against the 5th-trimester date; (b) in item 17; 2026-11-10 in item 19. Stage 2 waits for them.
