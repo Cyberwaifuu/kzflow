@@ -4937,3 +4937,60 @@ The 22 other images were not opened one by one. `paper/sources/estimation_mc/` h
 **Guard.** The base cell N2 L1 at R = 1,000 reproduces `chain_v1.json` exactly (P1, P2, D, chain). All 40 base cells are checked again at the merge.
 
 **Speed on this Mac (smoke, R = 100 on real inputs):** per replication, base 0.017 s, AR 0.015, weekday 0.020, model error 0.025, S_gov noise 0.015, channel 0.047, T = 122 0.010, T = 396 0.023, T = 547 0.029. **Total for 492 cells at R = 1,000: 2.78 process-hours.** About 45-60 minutes with 4 parallel processes on the 4 performance cores (estimate). The grid is much cheaper than the 19 h estimated in `a09bfe6` because it computes only the deconvolution series, with no CBB, on this machine.
+
+## Pre-series amendment: checks before the grid (2026-11-01)
+
+**1. SESOI on path 1: 0.20,** the same as path 2 and on the same scale (raw S units, C7). Author's reason: neither value was recorded as a SESOI for path 1; 0.35 (A1) is the effect the power grid was built around, not the smallest effect of interest, and a larger SESOI makes an equivalence claim easier. 0.20 on both paths is the stricter and symmetric choice. **TOST at 0.35 is not reported,** and the grid no longer computes it (`3bfd85e`). This replaces point 10 of the decisions record on path 1.
+
+**Disclosure.** Before this decision the output of the guard cell N2 L1 was read: simulated rates at SESOI 0.20 and 0.35, and median 90 % half-widths (P1 0.162, P2 0.208). This cell is under a nonzero path 1 and is simulation only. Of these, only the EWC and fixed-b sizes were reported to the author. No full grid output exists.
+
+**2. The a - b floor 0.15 (relevance p only).**
+
+| layer | layer-days below 0.15, of 274 | which | minimum |
+|---|---:|---|---:|
+| government | 2 | 2026-03-07 (0.125), 2026-03-23 (0.123) | 0.123 |
+| blogger | 0 | - | 0.158 |
+| mass | 1 | 2026-08-30 (0.135) | 0.135 |
+
+- **What the rule does.** It is a **variant**; the primary keeps the `GAP_MIN` guard (1e-9), which never fires on v1. In the variant such a layer-day is treated as empty and takes the layer's previous value.
+- **How the day enters the regression.** The row stays. The carried value is the dependent variable of that day (for blogger and mass) and enters lags 1-7 of the next 7 rows. **Usable rows: 267 in each equation,** in the primary and in the variant.
+- **A difference to carry into the variant's code.** Production `carry_forward` fills only government by default (`CARRY_LAYERS`), and `chain_tests` refuses a series with empty values. The variant must pass all layers, or the mass day of 2026-08-30 stops it.
+- **The grid.** Primary: `deconv` has no guard, identical on v1 because the minimum is far above 1e-9; the base cells reproduce `chain_v1.json`. **The floor was not in the grid until now.** It is now a series in the base cells, carrying all layers, with the same 267 rows, so the variant has a measured size (`3bfd85e`).
+- **Keep 0.15, by comparison:**
+
+| option | layer-days | rows | verdict |
+|---|---:|---:|---|
+| **0.15, carried forward** | 3 of 822 | 267 | **kept:** alters few days, no rows lost |
+| 0.20, carried forward | 9 of 822 | 267 | alters three times as many days; no recorded gain |
+| 0.15, rows dropped | 3 of 822 | up to 24 fewer | breaks the positional lags |
+
+**3. What TOST tests.** **The sum of the 7 lag coefficients (C7) of the tested path:** C7_P1 is the sum over the lags of S_gov in the S_blog equation; C7_P2 over the lags of S_blog in the S_mass equation. Pass: the 90 % CI of C7, from its own SE, lies inside ±0.20. The amendment fixed SESOI as «C7 = 0.20», and the code does this.
+
+**The 0.128 behind the 0.21** is the SD of C7_P2 over replications (N0, L1, deconvolution series, `chain_v1.json`), not an HC3 SE: 1.645 x 0.128 = 0.21.
+
+| option | what equivalence means | recorded basis | verdict |
+|---|---|---|---|
+| **sum C7** | no cumulative effect of 0.20 or more | the scale of the SESOI and of B2 | **fixed** |
+| one lag | needs a lag chosen in advance; none is pre-registered | none | rejected |
+| all 7 lags within ±0.20 | no single-lag effect that large; 7 CIs, each wider relative to its effect | the SESOI was not defined per lag | rejected |
+
+**Limitation, recorded:** the main test is max |t| over lags, and TOST is on the sum. Lag coefficients of opposite sign can cancel, so a TOST pass does not exclude an effect at single lags. It is reported as «no cumulative effect of the SESOI size».
+
+**4. Critical values of EWC and fixed-b.** **Each method already used its own simulated reference distribution, combined with the max over lags;** neither the HC3 value nor normal quantiles were reused. `bank(n)`: EWC, z ~ N and a Wishart-type W from ν = 17 cosine weights, so one coefficient is t with ν degrees of freedom; fixed-b, Gaussian series of length n with the Bartlett estimator at bandwidth 21, demeaned. For each replication the bank is transformed by that replication's correlation of the lags and max |t| is taken. So the size of 0.081 and 0.087 was not a mix-up of reference distributions.
+
+Checked now by tests (G11): one coefficient gives 2.121 against t(17) 2.110; size on iid data with the own value 0.053 (EWC) and 0.054 (fixed-b); the same statistic with the normal max value 0.117 (negative control).
+
+**Two remaining unfair points, fixed before the grid (`3bfd85e`):**
+- HC3 has a leverage correction; EWC and fixed-b had no finite-sample correction. Both now have n/(n - k), the form of the earlier grids (E11). This was changed after seeing 0.081 and 0.087, on simulation only.
+- The bank had 2,000 draws against 5,000 for HC3. Now 5,000.
+
+Guard cell N2 L1, P2 size, R = 1,000: HC3 0.053 (unchanged, equal to `chain_v1.json`), **EWC 0.067, fixed-b 0.071** (were 0.081, 0.087).
+
+**5. Disagreement review: five causes.** The wave-2 record, quoted: ambiguous rule 8, second annotator's error 9, genuinely ambiguous text 4, rule gap 1, author's error 1, total 23. Confirmed. The earlier reply listed three; the instructions now use all five.
+- «Ambiguous rule»: a rule exists, but its wording allows both labels. «Rule gap»: no rule covers the case. «Second annotator's error» and «author's error»: the rule is clear and that label does not follow it. «Genuinely ambiguous text»: the rule is clear, but the text supports both readings.
+- Header of the `.md` updated. The `.csv` gains a column `cause_allowed`; the existing columns are unchanged in all 37 rows, `cause_owner` still empty.
+- New SHA-256: `.csv` `acba14c2a2ad34b0e5b127da6f10856d3fa449044211d8ee965eed95ca46c6a2` (was `62b519b1...`); `.md` `0228d4266bad9029a1381456194ec3845143fe2841f3b5fb38c42fd46453cca0` (was `2c5b5183...`). Previous versions in `backups/agreement_v13_review_2026-11-01/`.
+
+**6. Seen data: author's statement, next to the check of the decisions record, point 14.** The seminar of 2026-04-10 (presentation outside the repository) had slides titled «Preliminary results», «Topic modelling» and «Sentiment half-life». The sentiment half-life was computed on synthetic data only, and no sentiment value computed from real data (series, plot, persistence estimate or lag coefficient) was shown. The topic-modelling slide concerns topics, not sentiment. **This rests on the author's statement; the presentation was not checked here.**
+
+**7. Speed after these changes (smoke, R = 100):** base 0.030 s per replication, AR 0.019, weekday 0.027, model error 0.028, S_gov noise 0.019, channel 0.057, T = 122 0.015, T = 396 0.029, T = 547 0.037. **Total 3.65 process-hours,** about 1-1.25 h with 4 parallel processes (estimate).
