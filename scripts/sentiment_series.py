@@ -452,6 +452,7 @@ def build_command(*, relevance: Path = V1_SCORES, scores: Path = SENTIMENT_SCORE
 
 def main(argv: list[str] | None = None) -> int:
     import argparse
+    import stage_done as sd
     p = argparse.ArgumentParser(description="Дневные ряды тональности: файл α и сборка рядов")
     sub = p.add_subparsers(dest="cmd", required=True)
     a = sub.add_parser("alpha", help="файл оценок варианта α (6649ac8) из файла v1")
@@ -468,10 +469,15 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "alpha":
         meta = alpha_command(src=args.src, out=args.out)
         print(f"файл α: {args.out}; пороги по слоям {meta['threshold_p_on_topic_by_layer']}", flush=True)
+        sd.verified("series alpha", [] if Path(args.out).is_file() and pio.read_metadata(args.out).num_rows > 0
+                    else [f"нет строк в {args.out}"])
     else:
         s = build_command(relevance=args.relevance, scores=args.scores, coordinated=args.coordinated, out_dir=args.out_dir,
                           v5_path=args.v5)
         print(f"ряды: {args.out_dir}; вариантов {len(s['variants'])}; документов {s['sanity']['rows_in']}", flush=True)
+        sd.verified("series build", [f"изменён {v['file']}" for v in s["variants"].values()
+                                     if not (Path(args.out_dir) / v["file"]).is_file()
+                                     or file_sha256(Path(args.out_dir) / v["file"]) != v["sha256"]])
     return 0
 
 

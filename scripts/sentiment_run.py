@@ -14,6 +14,7 @@ from loguru import logger
 
 import integrity_manifest as im
 import relevance_v0 as rv
+import stage_done as sd
 import sentiment_cv as sc
 import sentiment_select as ss
 import training_labels as TL
@@ -321,6 +322,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
+def cv_output_problems(s: dict) -> list[str]:
+    """Проверка выхода cv: файл OOF читается, строк как в сводке, без NaN."""
+    path = Path(s["oof"])
+    if not path.is_file():
+        return [f"нет {path}"]
+    rec = json.loads(path.read_text(encoding="utf-8"))
+    problems = [] if s["oof_nan"] == 0 else [f"NaN в OOF: {s['oof_nan']}"]
+    if not (len(rec["p"]) == len(rec["p_dec"]) == len(rec["doc_ids"]) == s["oof_rows"]):
+        problems.append(f"строк в {path.name} ≠ {s['oof_rows']}")
+    return problems
+
+
 def main(argv: list[str] | None = None) -> int:
     a = parse_args(argv)
     if a.cmd != "dry-run":
@@ -330,6 +343,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "cv":
         s = cv_command(a.model, device=a.device, threads=a.threads, e5_store=a.e5_store)
         logger.info("CV {}: {} фолдов ({} из частей), OOF {}", s["model"], s["folds"], s["folds_reused"], s["oof"])
+        sd.verified(f"cv {s['model']}", cv_output_problems(s))
     elif a.cmd == "dry-run":
         dry_run(a.n_docs, [m for m in a.models.split(",") if m], device=a.device, threads=a.threads,
                 e5_store=a.e5_store, out=a.out)
@@ -338,6 +352,7 @@ def main(argv: list[str] | None = None) -> int:
         units, docs, folds, table, _ = build_data()
         rec = select_command(OUT_DIR, table, out=a.out)
         logger.info("Отбор записан: {} (машина {})", a.out, rec["machine"])
+        sd.verified("select", [] if Path(a.out).is_file() else [f"нет {a.out}"])
     return 0
 
 

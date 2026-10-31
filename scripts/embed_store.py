@@ -18,6 +18,7 @@ import relevance_cv as rcv
 import relevance_diagnostics as rdg
 import relevance_score as rs
 import relevance_v0 as rv
+import stage_done as sd
 import parquet_io as pio
 
 STORE_DIR: Path = rv.PROJECT_ROOT / "models" / "embeddings_v5"
@@ -471,14 +472,20 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "encode":
         s = encode_command(args.v5, args.parts_dir, args.batch_docs, args.limit, args.summary, args.smoke)
         logger.info("Кодирование: {}; сводка {}", s["stats"], args.summary)
+        sd.verified("e5 encode", [] if s["stats"]["docs"] == s["input_rows"] or args.limit is not None
+                    else [f"документов {s['stats']['docs']}, в v5 {s['input_rows']}"])
     elif args.cmd == "assemble":
         s = assemble_command(args.v5, args.parts_dir, args.out, args.summary, args.smoke)
         logger.info("Хранилище: {} строк → {} ({} МБ)", s["rows"], s["out"], s["size_mb"])
+        sd.verified("e5 assemble", [] if pio.read_metadata(s["out"]).num_rows == s["rows"]
+                    else [f"строк в файле ≠ {s['rows']}"])
     elif args.cmd == "verify":
         s = verify_command(args.v5, args.store, args.scored, args.model_dir, args.n_fresh, args.summary, args.smoke)
         for c in s["checks"]:
             (logger.info if c["ok"] else logger.error)("{} {}: {}", "OK  " if c["ok"] else "FAIL", c["name"], c["detail"])
         logger.info("Проверка: {}; сводка {}", "все проверки пройдены" if s["all_ok"] else "ЕСТЬ ПРОВАЛЫ", args.summary)
+        if s["all_ok"]:
+            sd.verified("e5 verify", [])
         return 0 if s["all_ok"] else 1
     return 0
 

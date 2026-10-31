@@ -13,6 +13,7 @@ from scipy import stats
 
 import config as cfg
 import integrity_manifest as im
+import stage_done as sd
 import parquet_io as pio
 
 LAG_RANGE = 7
@@ -263,6 +264,8 @@ def main(argv: list[str] | None = None) -> int:
     if a.variants:
         print(f"вариантов {len(s['variants'])}, тест не определён: "
               f"{sorted(k for k, v in s['variants'].items() if not v['defined'])}", flush=True)
+    sd.verified("chain", [] if a.out.is_file() and DECISION in json.loads(a.out.read_text(encoding="utf-8"))
+                else [f"нет решения в {a.out}"])
     return 0
 
 

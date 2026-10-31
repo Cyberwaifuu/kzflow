@@ -20,6 +20,7 @@ from loguru import logger
 
 import integrity_manifest as im
 import relevance_v0 as rv
+import stage_done as sd
 import sentiment_cv as sc
 import sentiment_run as sr
 import parquet_io as pio
@@ -370,6 +371,27 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
+def final_output_problems(s: dict) -> list[str]:
+    """Проверка выхода final: final.json читается, SHA-256 файлов модели = записанным."""
+    path = Path(s["final"])
+    if not path.is_file():
+        return [f"нет {path}"]
+    rec = json.loads(path.read_text(encoding="utf-8"))
+    return [f"изменён {f}" for f, h in rec["files"].items() if not (path.parent / f).is_file() or file_sha256(path.parent / f) != h]
+
+
+def score_output_problems(s: dict) -> list[str]:
+    """Проверка выхода score: строк как в v5 и в файле, без пустых S."""
+    out, sanity = Path(s["out"]), s["sanity"]
+    if not out.is_file():
+        return [f"нет {out}"]
+    problems = [] if sanity["null_S"] == 0 else [f"пустых S: {sanity['null_S']}"]
+    rows = pio.read_metadata(out).num_rows
+    if not (rows == sanity["rows_in"] == sanity["rows_out"]):
+        problems.append(f"строк в файле {rows}, в v5 {sanity['rows_in']}, в сводке {sanity['rows_out']}")
+    return problems
+
+
 def main(argv: list[str] | None = None) -> int:
     a = parse_args(argv)
     im.require(a.cmd)
@@ -378,9 +400,11 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "final":
         s = final_command(a.model, device=a.device, threads=a.threads, e5_store=a.e5_store)
         logger.info("Финальная модель {}: {} документов, температура {:.4f}, {}", s["model"], s["docs"], s["temperature"], s["final"])
+        sd.verified(f"final {s['model']}", final_output_problems(s))
     else:
         s = score_command(a.model, chunk=a.chunk, out=a.out, threads=a.threads)
         logger.info("Оценки v5: {} строк, части {}, {}", s["sanity"]["rows_out"], s["chunks"], s["out"])
+        sd.verified(f"score {a.model}", score_output_problems(s))
     return 0
 
 
