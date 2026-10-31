@@ -19,12 +19,12 @@ if _SCRIPTS not in sys.path:
 
 import pandas as pd  # noqa: E402
 import pyarrow as pa  # noqa: E402
-import pyarrow.parquet as pq  # noqa: E402
 from loguru import logger  # noqa: E402
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
 import annotation_helpers as H  # noqa: E402
 from _live_labelling import is_live_labelling  # noqa: E402 - тот же список, что у стража pytest
+import parquet_io as pio  # noqa: E402
 
 UI_SCRIPT = PROJECT_ROOT / "scripts" / "annotation_ui.py"
 GOLD = H.SAMPLE_PARQUET
@@ -60,7 +60,7 @@ def sha256(path: Path) -> str:
 
 
 def schema_of(path: Path) -> list[tuple[str, str]]:
-    s = pq.read_schema(path)
+    s = pio.read_schema(path)
     return [(n, str(s.field(n).type)) for n in s.names]
 
 
@@ -75,12 +75,12 @@ def tree_state(root: Path) -> dict[str, tuple[int, int]]:
 
 def make_recall_fixture(dst_dir: Path) -> Path:
     """Recall-выборка для случаев I4/I5: одно чтение живого файла, метки сброшены."""
-    table = pq.read_table(RECALL)
+    table = pio.read_table(RECALL)
     df = table.to_pandas()
     for col in H.LABEL_COLS:
         df[col] = None
     out = dst_dir / FIXTURE_NAME
-    pq.write_table(pa.Table.from_pandas(df, schema=table.schema, preserve_index=False), out)
+    pio.write_table(pa.Table.from_pandas(df, schema=table.schema, preserve_index=False), out)
     return out
 
 
@@ -199,7 +199,7 @@ def i4_helpers_round_trip(fixture: Path) -> None:
     shutil.copy2(fixture, work)
     original = work.read_bytes()
     schema0 = schema_of(work)
-    before_df = pd.read_parquet(work)
+    before_df = pio.read_parquet(work)
 
     df = H.load_dataframe(work)
     check(len(df) == 120 and H.count_labeled(df) == 0, "прочитано 120 строк, размечено 0")
@@ -215,7 +215,7 @@ def i4_helpers_round_trip(fixture: Path) -> None:
     check(backup is not None and backup.read_bytes() == original,
           "в резерве — файл ДО записи")
 
-    back = pd.read_parquet(work)
+    back = pio.read_parquet(work)
     check(H.count_labeled(back) == 2, "на диске размечено ровно 2")
     r0, r1 = back.iloc[0], back.iloc[1]
     check((int(r0["label_sentiment"]), r0["label_topic"], int(r0["label_confidence"]))
@@ -254,7 +254,7 @@ def i5_ui_on_recall_copy(fixture: Path) -> None:
         check(any("НЕ золотой набор" in msg and work.name in msg for _, msg in CAPTURED),
               "лог сессии называет файл и что это НЕ золотой набор")
         check(state(at, "ptr") == 0, "старт с первого документа (размечено 0)")
-        first_ids = [str(x) for x in pd.read_parquet(work)["doc_id"].head(3)]
+        first_ids = [str(x) for x in pio.read_parquet(work)["doc_id"].head(3)]
 
         label_in_ui(at, 0, ["off_topic"], 3)
         exceptions += [e.value for e in at.exception]
@@ -263,7 +263,7 @@ def i5_ui_on_recall_copy(fixture: Path) -> None:
         exceptions += [e.value for e in at.exception]
 
     check(not exceptions, f"без исключений в интерфейсе ({exceptions[:1]})")
-    back = pd.read_parquet(work)
+    back = pio.read_parquet(work)
     check(H.count_labeled(back) == 2, "в копии размечено ровно 2 документа")
     r0, r1 = back.iloc[0], back.iloc[1]
     check((int(r0["label_sentiment"]), r0["label_topic"], int(r0["label_confidence"]), r0["labeled_by"])

@@ -19,6 +19,7 @@ if _SCRIPTS not in sys.path:
 
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 try:
     import wave2_labelling as wl  # noqa: E402
@@ -196,11 +197,11 @@ def l6_freeze() -> None:
         frozen, record = tmp / "frozen", tmp / "frozen.json"
         full = pd.DataFrame({"doc_id": ["W2-0001", "W2-0002"], "label_sentiment": pd.array([0, 1], dtype="Int64")})
         part = full.assign(label_sentiment=pd.array([0, None], dtype="Int64"))
-        part.to_parquet(lab, index=False)
+        pio.to_parquet(part, lab, index=False)
         events.write_text('{"t": 1.0, "item": "W2-0001", "event": "save"}\n', encoding="utf-8")
         refused = raises(lambda: wl.freeze_labels(lab, events, frozen, record), SystemExit) and not record.exists()
         check(refused, "заморозка до конца волны 2 (есть неразмеченные) → отказ, ничего не записано")
-        full.to_parquet(lab, index=False)
+        pio.to_parquet(full, lab, index=False)
         rec = wl.freeze_labels(lab, events, frozen, record)
         on_disk = json.loads(record.read_text(encoding="utf-8"))
         check(rec["labels_sha256"] == hashlib.sha256(lab.read_bytes()).hexdigest() == on_disk["labels_sha256"]
@@ -235,7 +236,7 @@ def rule_dir(tmp: Path) -> Path:
 def p1_pinned() -> None:
     raw_gold = git_blob(GOLD_COMMIT, "data/annotation/sample_for_labeling.parquet")
     check(hashlib.sha256(raw_gold).hexdigest() == GOLD_SHA, "золото из git на 8edec17: SHA-256 = c25bb1e5…")
-    full = pd.read_parquet(io.BytesIO(raw_gold))
+    full = pio.read_parquet(raw_gold)
     gold = full[["doc_id", "doc_id_v3", "actor_type", "language", "text", "date", "word_count", "label_topic",
                  "label_sentiment"]]
     with tempfile.TemporaryDirectory() as tmp:
@@ -264,14 +265,13 @@ def p1_pinned() -> None:
 
         # (c) изменённая копия живого золота: все тональности -1, 20 on-topic -> off_topic; схема та же.
         import pyarrow as pa
-        import pyarrow.parquet as pq
-        table = pq.read_table(io.BytesIO(raw_gold))
+        table = pio.read_table(raw_gold)
         on = full["label_topic"].map(lambda v: "off_topic" not in json.loads(v))
         mod = full.copy()
         mod["label_sentiment"] = -1
         mod.loc[sorted(full.index[on], key=lambda i: full.at[i, "doc_id"])[:20], "label_topic"] = '["off_topic"]'
         tampered = tmp / "sample_for_labeling.parquet"
-        pq.write_table(pa.Table.from_pandas(mod, schema=table.schema, preserve_index=False), tampered)
+        pio.write_table(pa.Table.from_pandas(mod, schema=table.schema, preserve_index=False), tampered)
 
         def summaries() -> tuple[dict, dict]:
             g = wl.load_gold()

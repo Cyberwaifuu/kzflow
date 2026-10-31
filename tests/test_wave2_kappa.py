@@ -19,6 +19,7 @@ import pandas as pd  # noqa: E402
 
 import _untracked_data as ud  # noqa: E402
 import coder2_package as cp  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 MODULE = PROJECT_ROOT / "scripts" / "wave2_kappa.py"
 DECISIONS = PROJECT_ROOT / "docs" / "WAVE2_DECISIONS_2026-10-05.md"
@@ -118,7 +119,7 @@ def scenario(mod) -> dict[str, bool]:
         r[f"{case}_map_refused"] = "структура" in refusal(mod, sc, sha(sc / MAP_NAME))
     sc = case_dir("k5_columns") / "sealed"
     (sc / "backups").mkdir(parents=True)
-    m.rename(columns={"source_id": "doc_id"}).to_parquet(sc / MAP_NAME, index=False)
+    pio.to_parquet(m.rename(columns={"source_id": "doc_id"}), sc / MAP_NAME, index=False)
     (sc / MANIFEST_NAME).write_text(json.dumps({"pass2_map": MAP_NAME}), encoding="utf-8")
     r["columns_refused"] = "структура" in refusal(mod, sc, sha(sc / MAP_NAME))
     return r
@@ -356,7 +357,7 @@ def main(out_dir: Path | None = None) -> None:
     check(hashlib.sha256(blob).hexdigest() == RECORDED_LITERAL["gold"], "SHA-256 blob 8edec17 (git cat-file) = c25bb1e5…")
     try:
         gold = mod.gold_at_commit()
-        ok = len(gold) == 500 and gold.equals(pd.read_parquet(__import__("io").BytesIO(blob)))
+        ok = len(gold) == 500 and gold.equals(pio.read_parquet(blob))
     except Exception:  # noqa: BLE001 - исход проверки
         ok = False
     check(ok, "gold_at_commit(): 500 строк, те же байты, что blob 8edec17")

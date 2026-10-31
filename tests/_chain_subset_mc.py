@@ -19,6 +19,7 @@ for _p in (PROJECT_ROOT / "scripts", PROJECT_ROOT / "tests"):
 import _chain_mc as cm  # noqa: E402
 import _chain_v1_mc as cv1  # noqa: E402
 import sentiment_series as sr  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 OUT_DIR = PROJECT_ROOT / "logs" / "estimation_mc"
 CHAIN_V1 = OUT_DIR / "chain_v1.json"
@@ -137,9 +138,9 @@ def run(subsets: list[str], reps: int, smoke: bool) -> int:
         raise ValueError(f"не подмножества сетки: {bad} (не считаются: {NOT_RUN})")
     chain = clm.load_chain()
     inp = cv1.v1_inputs(clm.base_inputs(chain))
-    ids = pd.read_parquet(corr.SCORED, columns=["doc_id"])["doc_id"].to_numpy()
-    v5 = pd.read_parquet(sr.V5_PATH, columns=list(V5_COLS))
-    flags = pd.read_parquet(sr.COORDINATED, columns=["doc_id", "coordinated"])
+    ids = pio.read_parquet(corr.SCORED, columns=["doc_id"])["doc_id"].to_numpy()
+    v5 = pio.read_parquet(sr.V5_PATH, columns=list(V5_COLS))
+    flags = pio.read_parquet(sr.COORDINATED, columns=["doc_id", "coordinated"])
     masks = grid_masks(v5, flags, ids)
     head = {"run_identity": identity, "smoke": smoke, "seeds": [cm.SEED0, cm.SEED0 + reps - 1],
             "replications_per_cell": reps, "labels_from_git": {"commit": clm.PIN_COMMIT}, "size_max": SIZE_MAX,

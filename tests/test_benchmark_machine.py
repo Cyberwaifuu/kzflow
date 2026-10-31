@@ -16,6 +16,7 @@ for _p in (PROJECT_ROOT / "scripts", PROJECT_ROOT / "scripts" / "dev"):
         sys.path.insert(0, str(_p))
 
 import pandas as pd  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 FAILURES: list[str] = []
 QUIET = False
@@ -84,7 +85,7 @@ def b3_list(bm, base: Path) -> None:
     rows = [{"doc_id": f"{lay}:{i}", "actor_type": lay, "word_count": w, "text": f"text {lay} {i}"}
             for lay in ("government", "blogger", "mass") for i, w in enumerate([5, 40, 60, 80, 100, 120, 300, 90])]
     v5 = base / "v5.parquet"
-    pd.DataFrame(rows).to_parquet(v5, index=False)
+    pio.to_parquet(pd.DataFrame(rows), v5, index=False)
     out = base / "ids.json"
     rec = bm.make_list(v5, out, n=9, seed=1, words=(30, 250))
     saved = json.loads(out.read_text(encoding="utf-8"))

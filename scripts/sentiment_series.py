@@ -9,10 +9,10 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pyarrow as pa
-import pyarrow.parquet as pq
 
 import config as cfg
 import integrity_manifest as im
+import parquet_io as pio
 
 LAYERS: tuple[str, ...] = ("government", "blogger", "mass")
 SERIES_NAMES: dict[str, str] = {"government": "S_gov", "blogger": "S_blog", "mass": "S_mass"}
@@ -44,7 +44,7 @@ def relevance_meta(path: Path) -> dict:
     Метаданные оценок релевантности из parquet и их ключ (metadata_key); ключ v0 помечается
     stage = "v0"; больше одного ключа оценок в файле - ValueError (смесь не принимается).
     """
-    md = pq.read_schema(path).metadata or {}
+    md = pio.read_schema(path).metadata or {}
     found = [k for k in META_KEYS if k in md]
     if len(found) > 1:
         raise ValueError(f"{Path(path).name}: несколько ключей оценок {[k.decode() for k in found]} — смесь не принимается")
@@ -95,7 +95,7 @@ def write_alpha_scores(src: Path, out: Path, alpha: dict[str, float]) -> dict:
     if meta_src.get("metadata_key") != V1_KEY.decode():
         raise ValueError(f"{src.name}: источник α — только оценки под ключом {V1_KEY.decode()}")
     relevance_provenance(meta_src)
-    tab = pq.read_table(src, columns=["doc_id", "actor_type", "p_on_topic"])
+    tab = pio.read_table(src, columns=["doc_id", "actor_type", "p_on_topic"])
     layer = tab.column("actor_type").to_pandas()
     p = tab.column("p_on_topic").to_numpy().astype(float)
     a = layer.map({k: float(v) for k, v in alpha.items()}).to_numpy(dtype=float)
@@ -111,8 +111,8 @@ def write_alpha_scores(src: Path, out: Path, alpha: dict[str, float]) -> dict:
                       "p_on_topic": pa.array(alpha_map(p, a), pa.float64())})
     table = table.replace_schema_metadata({ALPHA_KEY: json.dumps(meta).encode()})
     tmp = out.with_name(out.name + ".tmp")
-    pq.write_table(table, tmp)
-    if not pq.read_schema(tmp).remove_metadata().equals(table.schema.remove_metadata()):
+    pio.write_table(table, tmp)
+    if not pio.read_schema(tmp).remove_metadata().equals(table.schema.remove_metadata()):
         tmp.unlink()
         raise ValueError("схема записанного файла α ≠ ожидаемой")
     os.replace(tmp, out)
@@ -379,7 +379,7 @@ def file_sha256(path: Path) -> str:
 
 def sentiment_meta(path: Path) -> dict:
     """Метаданные оценок тональности: только финальная модель (ключ sentiment_final, стадия final)."""
-    md = pq.read_schema(path).metadata or {}
+    md = pio.read_schema(path).metadata or {}
     if SENTIMENT_KEY not in md:
         raise ValueError(f"{Path(path).name}: нет метаданных {SENTIMENT_KEY.decode()} — оценки не финальной модели")
     meta = json.loads(md[SENTIMENT_KEY])
@@ -421,10 +421,10 @@ def build_command(*, relevance: Path = V1_SCORES, scores: Path = SENTIMENT_SCORE
     meta = relevance_meta(relevance)
     relevance_provenance(meta)
     smeta = sentiment_meta(scores)
-    v5 = pd.read_parquet(v5_path, columns=list(V5_COLS))
-    flags = pd.read_parquet(coordinated, columns=["doc_id", "coordinated"])
-    docs = assemble_docs(v5, pd.read_parquet(relevance, columns=["doc_id", "p_on_topic"]),
-                         pd.read_parquet(scores, columns=["doc_id", "S"]), flags)
+    v5 = pio.read_parquet(v5_path, columns=list(V5_COLS))
+    flags = pio.read_parquet(coordinated, columns=["doc_id", "coordinated"])
+    docs = assemble_docs(v5, pio.read_parquet(relevance, columns=["doc_id", "p_on_topic"]),
+                         pio.read_parquet(scores, columns=["doc_id", "S"]), flags)
     threshold = meta["threshold_p_on_topic_by_layer"] if is_alpha(meta) else float(meta["threshold_p_on_topic"])
     built = build_all(docs, meta, threshold=threshold)
     out_dir = Path(out_dir)
@@ -434,7 +434,7 @@ def build_command(*, relevance: Path = V1_SCORES, scores: Path = SENTIMENT_SCORE
         fname = f"{name.replace(':', '_')}.parquet"
         f = frame.reset_index(names="period").assign(period=lambda x: x["period"].astype(str))
         tmp = out_dir / f"{fname}.tmp"
-        f.to_parquet(tmp)
+        pio.to_parquet(f, tmp)
         os.replace(tmp, out_dir / fname)
         files[name] = {"file": fname, "sha256": file_sha256(out_dir / fname)}
     inputs = {"v5": {"file": Path(v5_path).name, "sha256": file_sha256(v5_path)},

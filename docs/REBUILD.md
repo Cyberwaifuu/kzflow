@@ -69,6 +69,7 @@ The rules are in `docs/WAVE2_DECISIONS_2026-10-05.md`: «Sentiment selection onl
 |---|---|---|
 | `v5` | data/filtered/all_documents_v5.parquet | venv\Scripts\python scripts\filter_and_annotate.py --output data/filtered/all_documents_v5.parquet |
 | `v5_scored` | data/filtered/all_documents_v5_scored.parquet | venv\Scripts\python scripts\relevance_score.py train, затем score, finalize, verify (блок команд §C3 RELEVANCE_CLASSIFIER_V0) |
+| `coordinated_v5` | data/filtered/coordinated_v5.parquet | venv\Scripts\python scripts\coordination_flag.py |
 | `hf:labse-tokenizer` | HF cache sentence-transformers/LaBSE@836121a0 (config.json, tokenizer.json, tokenizer_config.json) | venv\Scripts\python -c "from sentence_transformers import SentenceTransformer as S; S('sentence-transformers/LaBSE', revision='836121a0533e5664b21c7aacc5d22951f2b8b25b')" |
 | `hf:e5-base-tokenizer` | HF cache intfloat/multilingual-e5-base@d1287505 (config.json, tokenizer.json, tokenizer_config.json) | venv\Scripts\python -c "from sentence_transformers import SentenceTransformer as S; S('intfloat/multilingual-e5-base', revision='d128750597153bb5987e10b1c3493a34e5a4502a')" |
 | `hf:e5-small-tokenizer` | HF cache intfloat/multilingual-e5-small@614241f6 (config.json, tokenizer.json, tokenizer_config.json) | venv\Scripts\python -c "from sentence_transformers import SentenceTransformer as S; S('intfloat/multilingual-e5-small', revision='614241f622f53c4eeff9890bdc4f31cfecc418b3')" |

@@ -23,6 +23,7 @@ if str(TESTS_DIR) not in sys.path:
     sys.path.insert(0, str(TESTS_DIR))
 
 import pandas as pd  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 ENV = "SP_FULL_RUN"
 OUT_DIR: Path | None = None
@@ -151,7 +152,7 @@ def m3_read() -> None:
     ud = _ud()
     d = case_dir("m3")
     path = d / "t.parquet"
-    pd.DataFrame({"a": [1, 2, 3], "b": ["x", "y", "z"], "c": [0.1, 0.2, 0.3]}).to_parquet(path)
+    pio.to_parquet(pd.DataFrame({"a": [1, 2, 3], "b": ["x", "y", "z"], "c": [0.1, 0.2, 0.3]}), path)
     req = ud.Requirement(str(path), path.is_file, "make t")
     # where - абсолютный путь: от корня проекта он разрешается в себя же.
     with mock.patch.dict(ud.UNTRACKED, {"fake_t": req}):

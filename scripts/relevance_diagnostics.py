@@ -53,6 +53,7 @@ from loguru import logger
 
 import relevance_cv as rcv
 import relevance_v0 as rv
+import parquet_io as pio
 
 OUT_PATH: Path = rv.TRAINING_DIR / "diagnostics.json"
 GAP_PATH: Path = rv.TRAINING_DIR / "scoring_gap.json"
@@ -60,20 +61,31 @@ CALIBRATION_BINS: int = 10
 LAYERS: tuple[str, ...] = ("government", "blogger", "mass")
 REGIONS: tuple[str, ...] = ("source gold", "source recall", "Frame G", "Frame R")
 # Потребители входов, а не их источник: генератор отчёта, этот скрипт и скоринг. Их
-# версия записана в run_identity их собственных сводок (коммит HEAD, чистый код).
 NOT_INPUT_CODE: frozenset[str] = frozenset({"scripts/relevance_report.py", "scripts/relevance_diagnostics.py",
-                                            "scripts/relevance_score.py"})
+                                            "scripts/relevance_score.py", "scripts/parquet_io.py"})
 # Изменения после коммита входов, просмотренные 2026-10-22: путь -> git blob просмотренной версии (память вне
-REVIEWED_CHANGES: dict[str, str] = {"scripts/relevance_encoders.py": "4b5d6a8cdb1f9f317a174c34ae192e3021cb50d7",
+REVIEWED_CHANGES: dict[str, str] = {"scripts/relevance_encoders.py": "1271440ae30be54143b9ef06a755c753b16160df",
                                     "scripts/sentiment_finetune.py": "7ad36098c207fd91cd82e3f1c7de1ebc2ef94430",
                                     "scripts/sentiment_series.py": "09445fe9ca79468b098243feab5b5ef265f17238",
                                     # 2026-10-30, переименование комментариев этапов: AST = 27ea056, кроме
                                     # литералов (tests/test_reviewed_changes.py)
-                                    "scripts/build_annotation_sample.py": "779bbc7ed3b6354ed46417ac4618e75c350faff1",
-                                    "scripts/fetch_nationalbank_rss.py": "5f20b0f721d08d0c5602bce929f87538765b643d",
-                                    "scripts/filter_and_annotate.py": "863b85af377e983080be9ae5727cd52d358f97d0",
-                                    "scripts/parse_nationalbank_web.py": "b062919a0805a67d48979c4366d3bd05be7ed34a",
-                                    "scripts/utils.py": "e02b26f808d2abbc21d127877613a2ff0e137bef",
+                                    "scripts/build_annotation_sample.py": "2b713ce0c0b1a18ba0c576c678d9bb2108b24294",
+                                    "scripts/fetch_nationalbank_rss.py": "5e492c3154cceec9ce0f4955494cd6f3da9c28aa",
+                                    "scripts/filter_and_annotate.py": "0a3baf2e742176a6a7c6cc13cca1dd3a66dcee10",
+                                    "scripts/parse_nationalbank_web.py": "a268a361b8b8b1fd131be96cf37552f237049261",
+                                    "scripts/utils.py": "3ba97e54652cd1ba19e9157daa4cc91874fea140",
+                                    # 2026-10-31, parquet_io: только замена вызовов (tests/test_reviewed_changes.py R5),
+                                    # равенство выхода - tests/test_parquet_io.py F1
+                                    "scripts/build_wave2_sample.py": "56bbe42cd7ae52c61edd525099ef41e1788334d7",
+                                    "scripts/codeswitch_scan.py": "a453a5f794d8cc05a6264fc420ca862a66301114",
+                                    "scripts/paper_facts.py": "db52d5d83875813d35c0a6eeb50a616b96a746a9",
+                                    "scripts/parse_telegram.py": "2de55252483580b12a2291defeaffe640c449c9b",
+                                    "scripts/relevance_bilstm.py": "f5a16b520a01e4df4df6144d566fc17ffed6df5c",
+                                    "scripts/relevance_cv.py": "5a5437304317cc0324a365a831a005ee051c1161",
+                                    "scripts/relevance_v0.py": "b029abd64a8682d96788dca0e095869f98681ea0",
+                                    "scripts/wave2_kappa.py": "8f006fef5fd6809b3bad6283dcda83acfc50656d",
+                                    "scripts/wave2_labelling.py": "dcb0b1405026128a91bd9df4bbb97cf22bdf76ac",
+                                    "scripts/wave2_recheck_markers.py": "eed2a80be7f3c47083f126a3f27d145a1a4167fc",
                                     # хук разработки: поведенческая правка, на выходы конвейера не влияет
                                     "scripts/dev/pre_commit_check.py": "636ea0b180caf491cab30c3161f24c0a24427c6c"}
 
@@ -465,7 +477,6 @@ def run(out: Path, summary_dir: Path = rv.TRAINING_DIR, *, B: int = rcv.BOOTSTRA
 def run_gap(out: Path = GAP_PATH, summary_dir: Path = rv.TRAINING_DIR, scored_path: Path | None = None, *,
             B: int = rcv.BOOTSTRAP_B, seed: int = rcv.SEED) -> dict:
     """После скоринга v5: scoring_gap по OOF выбранной модели и скоринговому файлу; только чтение."""
-    import pyarrow.parquet as pq
 
     import relevance_score as rsc  # лениво: relevance_score сам импортирует этот модуль
 
@@ -481,13 +492,13 @@ def run_gap(out: Path = GAP_PATH, summary_dir: Path = rv.TRAINING_DIR, scored_pa
     ver = json.loads((summary_dir / "scoring.json").read_text(encoding="utf-8"))
     ref = json.loads((summary_dir / "diagnostics.json").read_text(encoding="utf-8"))["v5_gate"]
     scored = Path(scored_path or rsc.SCORED_PATH)
-    md = json.loads((pq.read_schema(scored).metadata or {}).get(rsc.METADATA_KEY, b"{}"))
+    md = json.loads((pio.read_schema(scored).metadata or {}).get(rsc.METADATA_KEY, b"{}"))
     check_scored(md, ver, selected=sel["selected"], variant=variant, v5_sha=rsc.file_sha256(rv.V5_PATH))
     units, _ = rcv.build_training_units()
     sample, info = rcv.build_sample(units)
     if oof["sample_unit_ids"] != sample["unit_id"].astype(str).tolist():
         raise ValueError(f"{oof_path.name}: другая выборка v5")
-    t = pq.read_table(scored, columns=["doc_id", "actor_type", "keyword_pass", "language", "p_on_topic", "in_training"])
+    t = pio.read_table(scored, columns=["doc_id", "actor_type", "keyword_pass", "language", "p_on_topic", "in_training"])
     p = t.column("p_on_topic").to_numpy(zero_copy_only=False)
     above = p.astype(np.float32) >= np.float32(md["threshold_p_on_topic"])  # правило verify
     in_tr = np.asarray(t.column("in_training").to_pylist(), dtype=bool)

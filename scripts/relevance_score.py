@@ -13,7 +13,6 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.compute as pc
-import pyarrow.parquet as pq
 from loguru import logger
 
 import filter_and_annotate as fa
@@ -21,6 +20,7 @@ import relevance_cv as rcv
 import relevance_diagnostics as rdg
 import relevance_v0 as rv
 import training_labels as TL
+import parquet_io as pio
 
 # перезаписываются). / Оқыту белгілеріндегі модель мен скоринг.
 MODEL_DIR: Path = rv.PROJECT_ROOT / "models" / "relevance_v1" / "final"
@@ -487,7 +487,7 @@ def train_m2(units: pd.DataFrame, cfg: dict, sel: dict, model_dir: Path, summary
 # 3. Скоринг батчами
 def preflight_parallel(v5_path: Path) -> list[str]:
     """doc_id parallel-документов, которые split_parallel не делит на две половины."""
-    t = pq.read_table(v5_path, columns=["doc_id", "language", "text"], filters=pc.field("language") == "parallel")
+    t = pio.read_table(v5_path, columns=["doc_id", "language", "text"], filters=pc.field("language") == "parallel")
     bad = []
     for d, txt in zip(t.column("doc_id").to_pylist(), t.column("text").to_pylist()):
         kz, ru = fa.split_parallel(txt)
@@ -525,7 +525,7 @@ def part_is_reusable(part: Path, meta: dict) -> bool:
     if not part.is_file():
         return False
     try:
-        md = json.loads((pq.read_schema(part).metadata or {})[METADATA_KEY])
+        md = json.loads((pio.read_schema(part).metadata or {})[METADATA_KEY])
     except (KeyError, ValueError, OSError, pa.ArrowException):
         return False
     return (rv.artifact_is_current(md.get("run_identity"), meta["run_identity"])
@@ -537,7 +537,7 @@ def write_part(part: Path, ids: list[str], raw: np.ndarray, p: np.ndarray, meta:
                       "p_on_topic": pa.array(p, pa.float32())})
     table = table.replace_schema_metadata({METADATA_KEY: json.dumps(meta, ensure_ascii=False).encode("utf-8")})
     tmp = part.with_name(part.name + ".tmp")
-    pq.write_table(table, tmp)
+    pio.write_table(table, tmp)
     os.replace(tmp, part)
 
 
@@ -549,7 +549,7 @@ def score_batches(v5_path: Path, model: ScoringModel, encode, parts_dir: Path, *
     """
     parts_dir = Path(parts_dir)
     parts_dir.mkdir(parents=True, exist_ok=True)
-    pf = pq.ParquetFile(v5_path)
+    pf = pio.parquet_file(v5_path)
     stats = {"batches": 0, "computed": 0, "reused": 0, "docs": 0, "seconds_computing": 0.0}
     for i, batch in enumerate(pf.iter_batches(batch_size=batch_docs, columns=list(rcv.V5_SAMPLE_COLUMNS))):
         docs = batch.to_pandas()
@@ -601,7 +601,7 @@ def finalize(v5_path: Path, parts_dir: Path, model: ScoringModel, out_path: Path
     ids: list[str] = []
     ps = []
     for part in sorted(Path(parts_dir).glob("part_*.parquet")):
-        t = pq.read_table(part)
+        t = pio.read_table(part)
         md = json.loads((t.schema.metadata or {}).get(METADATA_KEY, b"{}"))
         if md.get("model_sha256") != model.sha256:
             raise rv.StaleArtifact(f"{part.name}: другая модель — пересчитать (score)")
@@ -614,7 +614,7 @@ def finalize(v5_path: Path, parts_dir: Path, model: ScoringModel, out_path: Path
     dup = len(ids) - len(set(ids))
     if dup:
         raise ValueError(f"дубли doc_id в частях: {dup}")
-    v5 = pq.read_table(v5_path)
+    v5 = pio.read_table(v5_path)
     v5_ids = v5.column("doc_id").to_pylist()
     missing, extra = set(v5_ids) - set(ids), set(ids) - set(v5_ids)
     if missing or extra:
@@ -632,9 +632,9 @@ def finalize(v5_path: Path, parts_dir: Path, model: ScoringModel, out_path: Path
     out_path = Path(out_path)
     tmp = out_path.with_name(out_path.name + ".tmp")
     try:
-        pq.write_table(out, tmp)
-        back = pq.read_schema(tmp)
-        if (back.names != expected or pq.ParquetFile(tmp).metadata.num_rows != len(v5_ids)
+        pio.write_table(out, tmp)
+        back = pio.read_schema(tmp)
+        if (back.names != expected or pio.parquet_file(tmp).metadata.num_rows != len(v5_ids)
                 or any(back.field(f.name).type != f.type for f in NEW_FIELDS)
                 or any(back.field(n).type != v5.schema.field(n).type for n in v5.schema.names)):
             raise ValueError("записанный файл не совпадает со схемой v5 + две колонки")
@@ -681,7 +681,7 @@ def verify(v5_path: Path, scored_path: Path, model: ScoringModel, reference: dic
     def add(name: str, ok, detail) -> None:
         checks.append({"name": name, "ok": bool(ok), "detail": detail})
 
-    vs, ss = pq.read_schema(v5_path), pq.read_schema(scored_path)
+    vs, ss = pio.read_schema(v5_path), pio.read_schema(scored_path)
     new = [f.name for f in NEW_FIELDS]
     add("columns", ss.names == vs.names + new,
         {"extra": [n for n in ss.names if n not in vs.names + new], "missing": [n for n in vs.names + new if n not in ss.names]})
@@ -692,9 +692,9 @@ def verify(v5_path: Path, scored_path: Path, model: ScoringModel, reference: dic
     add("metadata", REQUIRED_META <= set(md) and md.get("calibration") == CALIBRATION_FLAG
         and md.get("model_sha256") == model.sha256 and md.get("threshold_p_on_topic") == model.threshold_p,
         {"missing": sorted(REQUIRED_META - set(md)), "commit": md.get("commit"), "code_clean": md.get("code_clean")})
-    t = pq.read_table(scored_path, columns=[c for c in ("doc_id", "actor_type", "keyword_pass", "word_count",
+    t = pio.read_table(scored_path, columns=[c for c in ("doc_id", "actor_type", "keyword_pass", "word_count",
                                                         "p_on_topic", "in_training") if c in ss.names])
-    v_ids = pq.read_table(v5_path, columns=["doc_id"]).column("doc_id").to_pylist()
+    v_ids = pio.read_table(v5_path, columns=["doc_id"]).column("doc_id").to_pylist()
     s_ids = t.column("doc_id").to_pylist()
     add("rows", len(s_ids) == len(v_ids), {"scored": len(s_ids), "v5": len(v_ids)})
     add("doc_id_set", len(set(s_ids)) == len(s_ids) and set(s_ids) == set(v_ids),
@@ -726,7 +726,7 @@ def verify(v5_path: Path, scored_path: Path, model: ScoringModel, reference: dic
 
 def smoke_subset(v5_path: Path, out_path: Path, *, n: int = 100, n_parallel: int = 5, seed: int = rcv.SEED) -> dict:
     """n строк v5 (из них до n_parallel parallel) в исходном порядке, схема и метаданные v5."""
-    t = pq.read_table(v5_path)
+    t = pio.read_table(v5_path)
     lang = np.asarray(t.column("language").to_pylist(), dtype=object)
     rng = np.random.default_rng(seed)
     par, other = np.flatnonzero(lang == "parallel"), np.flatnonzero(lang != "parallel")
@@ -738,7 +738,7 @@ def smoke_subset(v5_path: Path, out_path: Path, *, n: int = 100, n_parallel: int
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = out_path.with_name(out_path.name + ".tmp")
-    pq.write_table(sub, tmp)
+    pio.write_table(sub, tmp)
     os.replace(tmp, out_path)
     return {"rows": int(len(idx)), "parallel": int(k), "seed": seed, "source_sha256": file_sha256(v5_path)}
 
@@ -769,14 +769,14 @@ def score_command(v5_path: Path, model_dir: Path, parts_dir: Path, batch_docs: i
             return renc.encode_units(enc, enc.tokenizer, enc_name, texts, long)[0]
 
     loaded_code = rdg.assert_no_new_loaded_code(None)  # неотслеживаемый код не загружен
-    rows = pq.ParquetFile(v5_path).metadata.num_rows
+    rows = pio.parquet_file(v5_path).metadata.num_rows
     with renc.MemorySampler(interval_s=1.0) as mem:
         t0 = time.time()
         stats = score_batches(v5_path, model, encode, parts_dir, batch_docs=batch_docs, identity=identity,
                               v5_sha=v5_sha, limit=limit)
         seconds = time.time() - t0
     per_doc = stats["seconds_computing"] / max(1, stats["docs"]) if stats["computed"] else None
-    full_rows = pq.ParquetFile(rv.V5_PATH).metadata.num_rows if rv.V5_PATH.is_file() else None
+    full_rows = pio.parquet_file(rv.V5_PATH).metadata.num_rows if rv.V5_PATH.is_file() else None
     summary = {"run_identity": identity, "v5_path": str(v5_path), "input_rows": rows, "full_v5_rows": full_rows,
                "v5_sha256": v5_sha,
                "model_sha256": model.sha256, "parts_dir": str(parts_dir), "batch_docs": batch_docs, "limit": limit,

@@ -13,10 +13,10 @@ if _SCRIPTS not in sys.path:
 
 import pandas as pd  # noqa: E402
 import pyarrow as pa  # noqa: E402
-import pyarrow.parquet as pq  # noqa: E402
 from loguru import logger  # noqa: E402
 
 import annotation_helpers as ah  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 # Каталог артефактов текущего прогона. Задаётся только внутри main(), там же
 OUT_DIR: Path | None = None
@@ -52,7 +52,7 @@ def case_dir(name: str) -> Path:
 
 
 def schema_of(path: Path) -> list[tuple[str, str]]:
-    s = pq.read_schema(path)
+    s = pio.read_schema(path)
     return [(n, str(s.field(n).type)) for n in s.names]
 
 
@@ -80,7 +80,7 @@ def make_file(path: Path, *, labeled: bool) -> None:
     if labeled:
         for col in ("label_sentiment", "label_confidence"):
             df[col] = df[col].astype("int64")
-    df.to_parquet(path, index=False)
+    pio.to_parquet(df, path, index=False)
 
 
 def labeling_session(path: Path, row: int, sentiment: int) -> None:
@@ -97,13 +97,13 @@ def e1_e2_session_keeps_schema() -> None:
     path = case_dir("e1") / "labeled.parquet"
     make_file(path, labeled=True)
     before = schema_of(path)
-    before_df = pd.read_parquet(path)
+    before_df = pio.read_parquet(path)
     str_cols = [n for n, t in before if t == "large_string"]
     check(len(str_cols) >= 7, f"в исходном файле {len(str_cols)} колонок large_string")
 
     labeling_session(path, row=2, sentiment=-1)
     after = schema_of(path)
-    after_df = pd.read_parquet(path)
+    after_df = pio.read_parquet(path)
 
     check(before == after, "схема ПОБАЙТОВО та же до и после сессии разметки")
     if before != after:
@@ -143,7 +143,7 @@ def e3_repeated_sessions() -> None:
     check(drift_at is None,
           "схема не изменилась ни на одной из 10 сессий"
           + ("" if drift_at is None else f" — дрейф на сессии {drift_at}"))
-    check(len(pd.read_parquet(path)) == 6, "строки на месте после 10 сессий")
+    check(len(pio.read_parquet(path)) == 6, "строки на месте после 10 сессий")
 
 
 def e4_new_column() -> None:
@@ -152,7 +152,7 @@ def e4_new_column() -> None:
     make_file(path, labeled=True)
     before = dict(schema_of(path))
 
-    df = pd.read_parquet(path)
+    df = pio.read_parquet(path)
     df.insert(1, "doc_id_v3", df["doc_id"].astype(df["doc_id"].dtype))
     ah.atomic_save(df, path)
 
@@ -174,7 +174,7 @@ def e5_null_typed_prior() -> None:
 
     labeling_session(path, row=0, sentiment=1)
     after = dict(schema_of(path))
-    back = pd.read_parquet(path)
+    back = pio.read_parquet(path)
     check(after["label_sentiment"] != "null",
           f"после первой метки тип стал {after['label_sentiment']}, а не остался null")
     check(int(back.loc[0, "label_sentiment"]) == 1, "первая метка записана")
@@ -186,17 +186,17 @@ def e6_no_prior_file() -> None:
     path = case_dir("e6") / "brand_new.parquet"
     df = pd.DataFrame([{"doc_id": "tgpost_@a:1", "label_sentiment": None, "notes": None}])
     ah.atomic_save(df, path)
-    check(path.exists() and len(pd.read_parquet(path)) == 1, "файл создан")
+    check(path.exists() and len(pio.read_parquet(path)) == 1, "файл создан")
 
 
 def e7_incompatible_prior_falls_back() -> None:
     print("\nE7. Несовместимая прежняя схема — откат на вывод типов, но вслух")
     path = case_dir("e7") / "incompatible.parquet"
-    pd.DataFrame([{"doc_id": "a", "value": 1}]).to_parquet(path, index=False)
+    pio.to_parquet(pd.DataFrame([{"doc_id": "a", "value": 1}]), path, index=False)
     mark = len(CAPTURED)
     # Та же колонка стала текстовой - прежний int64 не подойдёт.
     ah.atomic_save(pd.DataFrame([{"doc_id": "a", "value": "теперь строка"}]), path)
-    back = pd.read_parquet(path)
+    back = pio.read_parquet(path)
     check(str(back.loc[0, "value"]) == "теперь строка", "запись всё равно выполнена")
     check(any(lvl == "WARNING" and "не подошла" in t for lvl, t in CAPTURED[mark:]),
           "о невозможности сохранить прежнюю схему сказано WARNING")
@@ -223,7 +223,7 @@ def e8_new_file_gets_gold_label_schema() -> None:
     others = {c: t for c, t in after.items() if c not in GOLD_LABEL_TYPES}
     check(others == {c: t for c, t in before.items() if c not in GOLD_LABEL_TYPES},
           "остальные колонки — побайтно прежние типы")
-    check(int(pd.read_parquet(path).loc[0, "label_sentiment"]) == 1, "метка записана")
+    check(int(pio.read_parquet(path).loc[0, "label_sentiment"]) == 1, "метка записана")
 
     fresh = case_dir("e8b") / "brand_new.parquet"
     ah.atomic_save(pd.DataFrame([{"doc_id": "a", **{c: None for c in GOLD_LABEL_TYPES}}]), fresh)
@@ -236,11 +236,11 @@ def e9_existing_nonnull_types_untouched() -> None:
     print("E9. Контроль: уже записанный тип (напр. string у recall-выборки) не переписывается")
     path = case_dir("e9") / "recall_like.parquet"
     make_file(path, labeled=True)
-    table = pq.read_table(path)
+    table = pio.read_table(path)
     text_labels = [c for c, t in GOLD_LABEL_TYPES.items() if t == "large_string"]
     schema = pa.schema([pa.field(f.name, pa.string()) if f.name in text_labels else f
                         for f in table.schema])
-    pq.write_table(table.cast(schema), path)
+    pio.write_table(table.cast(schema), path)
     before = schema_of(path)
     labeling_session(path, row=1, sentiment=-1)
     check(schema_of(path) == before, "схема файла со string-метками не изменилась")
@@ -249,7 +249,7 @@ def e9_existing_nonnull_types_untouched() -> None:
 def e10_canonical_types_match_gold_file() -> None:
     print()
     print("E10. LABEL_ARROW_TYPES совпадает со схемой золотого набора на диске")
-    gold = pq.read_schema(PROJECT_ROOT / "data" / "annotation" / "sample_for_labeling.parquet")
+    gold = pio.read_schema(PROJECT_ROOT / "data" / "annotation" / "sample_for_labeling.parquet")
     on_disk = {c: str(gold.field(c).type) for c in gold.names if c in ah.LABEL_COLS}
     in_code = {c: str(t) for c, t in ah.LABEL_ARROW_TYPES.items()}
     check(set(in_code) == set(ah.LABEL_COLS), f"типы заданы ровно для LABEL_COLS: {sorted(in_code)}")

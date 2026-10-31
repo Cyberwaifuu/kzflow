@@ -24,12 +24,12 @@ from typing import Iterable, NamedTuple
 import numpy as np
 import pandas as pd
 import pyarrow as pa
-import pyarrow.parquet as pq
 from loguru import logger
 
 import codeswitch_scan as css
 import filter_and_annotate as fa
 import relevance_v0 as rv
+import parquet_io as pio
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SCORED_PATH: Path = PROJECT_ROOT / "data" / "filtered" / "all_documents_v5_scored.parquet"
@@ -571,7 +571,7 @@ class Design:
 
 
 def scoring_metadata(path: Path) -> dict:
-    md = pq.read_schema(path).metadata or {}
+    md = pio.read_schema(path).metadata or {}
     if b"relevance_v0" not in md:
         raise ValueError(f"{path}: нет метаданных relevance_v0")
     return json.loads(md[b"relevance_v0"])
@@ -582,7 +582,7 @@ def build_design(scored_path: Path = SCORED_PATH) -> Design:
     md = scoring_metadata(scored_path)
     threshold = float(md["threshold_p_on_topic"])
     cuts = band_cuts(threshold)
-    df = pd.read_parquet(scored_path, columns=list(READ_COLUMNS))
+    df = pio.read_parquet(scored_path, columns=list(READ_COLUMNS))
     n_rows = len(df)
     if not df["doc_id"].is_unique:
         raise ValueError("doc_id не уникальны")
@@ -811,8 +811,8 @@ def write_parquet_checked(df: pd.DataFrame, path: Path, schema: pa.Schema) -> No
     """Атомарная запись с закреплённой схемой и её проверкой после записи (правило 3)."""
     table = pa.Table.from_pandas(df[schema.names], schema=schema, preserve_index=False)
     tmp = path.with_suffix(".tmp.parquet")
-    pq.write_table(table, tmp)
-    written = pq.read_schema(tmp)
+    pio.write_table(table, tmp)
+    written = pio.read_schema(tmp)
     if not written.remove_metadata().equals(schema):
         tmp.unlink(missing_ok=True)
         raise ValueError(f"{path.name}: схема после записи {written} ≠ {schema}")
@@ -826,9 +826,9 @@ def length_class(words) -> np.ndarray:
 
 def rereview_rows(scored_path: Path) -> list[dict]:
     """Список на пересмотр: оба документа - в золоте и размечены (in_training)."""
-    gold = pd.read_parquet(PROJECT_ROOT / "data" / "annotation" / "sample_for_labeling.parquet",
+    gold = pio.read_parquet(PROJECT_ROOT / "data" / "annotation" / "sample_for_labeling.parquet",
                            columns=["doc_id", "doc_id_v3"])
-    trained = set(pq.read_table(scored_path, columns=["doc_id", "in_training"],
+    trained = set(pio.read_table(scored_path, columns=["doc_id", "in_training"],
                                 filters=[("in_training", "==", True)]).column("doc_id").to_pylist())
     rows = []
     for doc_id, reason in REREVIEW:
@@ -916,7 +916,7 @@ def public_leaks(out_dir: Path) -> list[str]:
     problems = []
     key = out_dir / SAMPLE_PATH.name
     if key.exists():
-        names = pq.read_schema(key).names
+        names = pio.read_schema(key).names
         if names != PUBLIC_SAMPLE_SCHEMA.names:
             problems.append(f"{key.name}: колонки {names} ≠ {PUBLIC_SAMPLE_SCHEMA.names}")
     rep = out_dir / SAMPLING_REPORT_PATH.name
@@ -978,11 +978,11 @@ def seal_outputs(full_key: pd.DataFrame, full_report: dict, out_dir: Path, nonce
 def run_seal(out_dir: Path) -> int:
     """Запечатать уже извлечённую выборку: полный ключ и отчёт - в sealed/. / Мөрлеу."""
     sealed = out_dir / SEALED_DIRNAME
-    full_key = pd.read_parquet(sealed / FULL_SAMPLE_NAME)
+    full_key = pio.read_parquet(sealed / FULL_SAMPLE_NAME)
     full_report = json.loads((sealed / FULL_REPORT_NAME).read_text(encoding="utf-8"))
     public = out_dir / SAMPLE_PATH.name
     if public.exists():
-        old = pd.read_parquet(public)
+        old = pio.read_parquet(public)
         cols = PUBLIC_SAMPLE_SCHEMA.names
         if not old[cols].equals(full_key[cols]):
             raise SystemExit(f"{public.name} не совпадает с полным ключом по публичным колонкам — не перезаписывается")

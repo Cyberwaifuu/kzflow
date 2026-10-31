@@ -20,9 +20,9 @@ if _TESTS not in sys.path:
 
 import pandas as pd  # noqa: E402
 import pyarrow as pa  # noqa: E402
-import pyarrow.parquet as pq  # noqa: E402
 
 import _untracked_data as ud  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 try:
     import training_labels as TL  # noqa: E402
@@ -149,7 +149,7 @@ def wave2_rows() -> list[dict]:
 
 
 def write_parquet(rows: list[dict], schema: pa.Schema, path: Path) -> None:
-    pq.write_table(pa.Table.from_pylist(rows, schema=schema), path)
+    pio.write_table(pa.Table.from_pylist(rows, schema=schema), path)
 
 
 # Выгрузка меток волны 2 (решение 2026-10-21, вариант (A)): id W2, id v5, метки, labeled_at; без текста.
@@ -291,9 +291,9 @@ def refusal_cases(base: Path) -> list[tuple[str, str, Path]]:
     case("число исключённых ≠ манифесту", "wave2", lambda r, m: m["files"]["wave2"]["drift"].update(n_excluded=2))
 
     def retype(r, m):
-        t = pq.read_table(r / "gold.parquet")
+        t = pio.read_table(r / "gold.parquet")
         i = t.schema.get_field_index("label_confidence")
-        pq.write_table(t.set_column(i, pa.field("label_confidence", pa.float64()), t.column(i).cast(pa.float64())),
+        pio.write_table(t.set_column(i, pa.field("label_confidence", pa.float64()), t.column(i).cast(pa.float64())),
                        r / "gold.parquet")
         m["files"]["gold"]["sha256"] = sha(r / "gold.parquet")
     case("не тот Arrow-тип метки", "gold", retype)
@@ -335,7 +335,7 @@ def refusal_cases(base: Path) -> list[tuple[str, str, Path]]:
     case("неразмеченная строка", "gold", unlabelled)
 
     def no_key(r, m):
-        pq.write_table(pq.read_table(r / "gold.parquet").drop_columns(["doc_id_v3"]), r / "gold.parquet")
+        pio.write_table(pio.read_table(r / "gold.parquet").drop_columns(["doc_id_v3"]), r / "gold.parquet")
         m["files"]["gold"]["sha256"] = sha(r / "gold.parquet")
     case("файл меток без колонки doc_id_v3", "gold", no_key)
 
@@ -412,7 +412,7 @@ def t4_extract(mod, base: Path) -> None:
     out = root / "out" / "extract.parquet"
     out.parent.mkdir()
     mod.write_wave2_extract(out, root / "manifest.json", root=root)
-    check(pq.read_schema(out).equals(EXTRACT_SCHEMA) and pq.read_table(out).to_pylist() == extract_rows(),
+    check(pio.read_schema(out).equals(EXTRACT_SCHEMA) and pio.read_table(out).to_pylist() == extract_rows(),
           "T4 записанный файл: схема и строки = литералу")
     check(isinstance(raises(lambda: mod.write_wave2_extract(out, root / "manifest.json", root=root)), FileExistsError),
           "T4 повторная запись поверх файла — отказ")
@@ -620,7 +620,7 @@ def r1_real_git(mod) -> None:
     tracked = subprocess.run(["git", "-C", str(PROJECT_ROOT), "ls-files", "--error-unmatch", REAL_EXTRACT["path"]],
                              capture_output=True).returncode == 0
     check(tracked and ex_path.is_file() and sha(ex_path) == ex.get("sha256"), "R1 выгрузка в git, SHA-256 = манифесту")
-    check(ex_path.is_file() and pq.read_schema(ex_path).equals(EXTRACT_SCHEMA), "R1 схема выгрузки = литералу (без текста)")
+    check(ex_path.is_file() and pio.read_schema(ex_path).equals(EXTRACT_SCHEMA), "R1 схема выгрузки = литералу (без текста)")
     for key in ("gold", "recall"):
         e = files[key]
         check(sha(PROJECT_ROOT / e["path"]) == REAL[key]["sha256"], f"R1 {key}: SHA-256 рабочего файла = манифесту")
@@ -650,7 +650,7 @@ def r2_real_full(mod) -> None:
     on = df.groupby("label_source")["on_topic"].sum().to_dict()
     check(by == {"wave2": 1482, "gold": 500, "recall": 120}, f"R2 строки: {by}")
     check(on == {"gold": 247, "recall": 20, "wave2": 455}, f"R2 on-topic: {on}")
-    items = pd.read_parquet(PROJECT_ROOT / "data/annotation/wave2/sealed/wave2_items.parquet")
+    items = pio.read_parquet(PROJECT_ROOT / "data/annotation/wave2/sealed/wave2_items.parquet")
     drift_ids = set(items.loc[items["kind"] == "drift", "item_id"])
     check(len(drift_ids) == 20 and int(df["doc_id"].isin(drift_ids).sum()) == 0,
           "R2 ни одной позиции дрейфа (счётчик, без id)")

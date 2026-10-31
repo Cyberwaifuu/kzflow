@@ -11,7 +11,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pyarrow.compute as pc
-import pyarrow.parquet as pq
 from loguru import logger
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import average_precision_score
@@ -21,6 +20,7 @@ from sklearn.preprocessing import StandardScaler
 
 import relevance_v0 as rv
 import training_labels as TL
+import parquet_io as pio
 
 PARALLEL_VARIANTS: tuple[str, ...] = ("mean", "ru")
 KW_SETS: tuple[str, ...] = tuple(rv.KEYWORD_SETS)
@@ -282,14 +282,14 @@ def poststratified_share(flags, cells, cell_n: dict) -> float:
 
 
 def v5_sample(exclude) -> tuple[pd.DataFrame, dict]:
-    meta = pq.read_table(rv.V5_PATH, columns=["doc_id", "actor_type", "keyword_pass", "language"]).to_pandas()
+    meta = pio.read_table(rv.V5_PATH, columns=["doc_id", "actor_type", "keyword_pass", "language"]).to_pandas()
     meta["cell"] = [cell_of(a, k) for a, k in zip(meta["actor_type"], meta["keyword_pass"])]
     pool = meta[~meta["doc_id"].isin(set(exclude))]
     cell_docs = pool["cell"].value_counts().astype(int).to_dict()
     cell_units = (pool["cell"].value_counts() + pool[pool["language"] == "parallel"]["cell"].value_counts()
                   .reindex(pool["cell"].unique(), fill_value=0)).astype(int).to_dict()
     picked = stratified_pick(meta[["doc_id", "cell"]], V5_SAMPLE_PER_CELL, V5_SAMPLE_SEED, exclude)
-    docs = pq.read_table(rv.V5_PATH, columns=list(V5_SAMPLE_COLUMNS),
+    docs = pio.read_table(rv.V5_PATH, columns=list(V5_SAMPLE_COLUMNS),
                          filters=pc.field("doc_id").isin(picked["doc_id"].tolist())).to_pandas()
     docs = docs.merge(picked, on="doc_id").sort_values(["cell", "doc_id"]).reset_index(drop=True)
     docs = docs.rename(columns={"doc_id": "doc_id_v3", "language": "lang_v5", "source": "doc_type"})

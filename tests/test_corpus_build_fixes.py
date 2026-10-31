@@ -17,6 +17,7 @@ from loguru import logger  # noqa: E402
 
 import config as cfg  # noqa: E402
 import filter_and_annotate as fa  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 # Каталог артефактов текущего прогона: его задаёт только main() и возвращает
 # прежнее значение в finally. None вне прогона.
@@ -104,32 +105,32 @@ def build_input(d: Path) -> Path:
         # Без ключевых слов - отсеивается фильтром.
         post(10, "@alpha", "2026-03-10T10:00:00+00:00", "Сегодня хорошая погода в городе"),
     ]
-    pd.DataFrame(posts, columns=POST_COLS).to_parquet(src / "alpha_posts.parquet", index=False)
-    pd.DataFrame(
+    pio.to_parquet(pd.DataFrame(posts, columns=POST_COLS), src / "alpha_posts.parquet", index=False)
+    pio.to_parquet(pd.DataFrame(
         [post(6, "@beta", "2026-03-07T08:30:00+00:00", "Цены на газ выросли за месяц")],
         columns=POST_COLS,
-    ).to_parquet(src / "beta_posts.parquet", index=False)
+    ), src / "beta_posts.parquet", index=False)
 
     # Новостной канал - только справочник тем для комментариев.
-    pd.DataFrame(
+    pio.to_parquet(pd.DataFrame(
         [post(100, "@qumash", "2026-03-08T10:00:00+00:00",
               "Правительство обсудило тарифы и инфляцию", actor="news_source", replies=2)],
         columns=POST_COLS,
-    ).to_parquet(src / "qumash_news_posts.parquet", index=False)
+    ), src / "qumash_news_posts.parquet", index=False)
 
     # Один и тот же текст комментария в двух разных каналах -> оба должны выжить (C4).
     same = "Согласен, цены растут каждый месяц"
-    pd.DataFrame(
+    pio.to_parquet(pd.DataFrame(
         [
             comment(201, 100, "@qumash", "2026-03-08T11:00:00+00:00", same),
             comment(202, 100, "@qumash", "2026-03-08T11:05:00+00:00", "Тарифы это грабёж честное слово"),
         ],
         columns=COMMENT_COLS,
-    ).to_parquet(src / "qumash_comments.parquet", index=False)
-    pd.DataFrame(
+    ), src / "qumash_comments.parquet", index=False)
+    pio.to_parquet(pd.DataFrame(
         [comment(301, 999, "@beta", "2026-03-08T12:00:00+00:00", same)],
         columns=COMMENT_COLS,
-    ).to_parquet(src / "beta_comments.parquet", index=False)
+    ), src / "beta_comments.parquet", index=False)
     return src
 
 
@@ -225,7 +226,7 @@ def c3_shared_keyword_counted_once() -> None:
     out = d / "out" / "all_documents_v3.parquet"
     report = run_build(src, out)
 
-    corpus = pd.read_parquet(out)
+    corpus = pio.read_parquet(out)
     top = dict(report["top_keywords"])
     docs_with = sum(
         1 for ru_l, kz_l in zip(corpus["matched_keywords_ru"], corpus["matched_keywords_kz"])
@@ -253,7 +254,7 @@ def c4_dedup_semantics() -> None:
     src = build_input(d)
     out = d / "out" / "all_documents_v3.parquet"
     report = run_build(src, out)
-    corpus = pd.read_parquet(out)
+    corpus = pio.read_parquet(out)
 
     same = "Согласен, цены растут каждый месяц"
     twins = corpus[corpus["text"] == same]
@@ -290,7 +291,7 @@ def c5_astana_day() -> None:
     src = build_input(d)
     out = d / "out" / "all_documents_v3.parquet"
     report = run_build(src, out)
-    corpus = pd.read_parquet(out)
+    corpus = pio.read_parquet(out)
 
     evening = corpus[corpus["date"] == "2026-03-05T20:30:00+00:00"]
     check(len(evening) == 1, "вечерний документ в корпусе")
@@ -349,7 +350,7 @@ def c7_truncation() -> None:
     out = d / "out" / "all_documents_v3.parquet"
     m = mark()
     report = run_build(src, out)
-    corpus = pd.read_parquet(out)
+    corpus = pio.read_parquet(out)
 
     check("char_length_original" in corpus.columns, "в схеме есть char_length_original")
     long_doc = corpus[corpus["char_length_original"] > fa.MAX_CHARS]
@@ -396,9 +397,9 @@ def c8_unparseable_dates() -> None:
     check(any(lvl == "WARNING" and "НЕПАРСИМЫХ ДАТ" in t for lvl, t in since(m)),
           "о непарсимых датах сказано в логе")
 
-    corpus = pd.read_parquet(out)
+    corpus = pio.read_parquet(out)
     check(not corpus["date"].isin(["не-дата"]).any(), "документ с битой датой не попал в корпус")
-    full = pd.read_parquet(fa.derive_output_paths(out)[1])
+    full = pio.read_parquet(fa.derive_output_paths(out)[1])
     check(full["date"].isin(["не-дата"]).any(), "но он сохранён в файле окна сбора")
     bad = full[full["date"] == "не-дата"]
     check(bool(len(bad)) and pd.isna(bad.iloc[0]["local_day"]),
@@ -431,13 +432,13 @@ def c9_run_identity_and_rationale() -> None:
         [post(500, "@alpha", "2026-03-11T10:00:00+00:00", "Инфляция и курс тенге")],
         columns=POST_COLS,
     )
-    extra.to_parquet(src / "zeta_posts.parquet", index=False)
+    pio.to_parquet(extra, src / "zeta_posts.parquet", index=False)
     _, fp_changed = fa.input_inventory(sorted(src.glob("*.parquet")))
     check(fp_changed != ident["input_fingerprint"], "изменился вход → изменился отпечаток")
     (src / "zeta_posts.parquet").unlink()
 
     # Корпус тоже привязан к прогону.
-    corpus = pd.read_parquet(out)
+    corpus = pio.read_parquet(out)
     check("build_run_id" in corpus.columns, "в корпусе есть колонка build_run_id")
     check(set(corpus["build_run_id"]) == {ident["run_id"]},
           "все строки корпуса помечены run_id этого прогона")
@@ -522,7 +523,7 @@ def c11_local_day_membership() -> None:
     out = d / "out" / "all_documents_v3.parquet"
     m = mark()
     report = run_build(src, out)
-    corpus = pd.read_parquet(out)
+    corpus = pio.read_parquet(out)
     got = set(corpus["date"])
 
     check("2025-11-30T19:30:00+00:00" in got,
@@ -571,7 +572,7 @@ def c12_keyword_families() -> None:
     src = build_input(d)
     out = d / "out" / "all_documents_v3.parquet"
     report = run_build(src, out)
-    corpus = pd.read_parquet(out)
+    corpus = pio.read_parquet(out)
 
     # Счёт по документам: семейство обязано равняться числу документов, где
     # встретился хоть один его ключ, а не сумме счётчиков ключей.

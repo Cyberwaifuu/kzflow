@@ -14,6 +14,7 @@ if str(PROJECT_ROOT / "scripts") not in sys.path:
 
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 FAILURES: list[str] = []
 QUIET = False
@@ -246,7 +247,6 @@ def u6_counters(sr) -> None:
 
 def u7_e5_store(sr) -> None:
     import pyarrow as pa
-    import pyarrow.parquet as pq
     _, units, docs, folds = lr_setup(sr)
     d = Path(tempfile.mkdtemp(prefix="srun_e5_"))
     keys = [(r.doc_id_v3, r.half) for r in units.itertuples()]
@@ -257,7 +257,7 @@ def u7_e5_store(sr) -> None:
         t = pa.table({"doc_id": [k for k, _ in rows], "unit": [h for _, h in rows],
                       "emb": pa.array(emb, pa.list_(pa.float16(), 4))})
         md = {"rows": len(rows)} if machine is None else {"rows": len(rows), "machine": machine}
-        pq.write_table(t.replace_schema_metadata({b"embedding_store": json.dumps(md).encode()}), d / name)
+        pio.write_table(t.replace_schema_metadata({b"embedding_store": json.dumps(md).encode()}), d / name)
         return d / name
     fn = sr.e5_inputs(units, store("ok.parquet", MACHINE), MACHINE)
     X = fn(units.iloc[:5])

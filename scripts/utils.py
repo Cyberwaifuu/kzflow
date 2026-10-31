@@ -15,6 +15,7 @@ import pandas as pd
 from loguru import logger
 
 import config as cfg
+import parquet_io as pio
 
 
 # Логирование / Логтау
@@ -103,7 +104,7 @@ def load_existing_ids(parquet_path: Path) -> set[int]:
     if not parquet_path.exists():
         return set()
     try:
-        df = pd.read_parquet(parquet_path, columns=["id"])
+        df = pio.read_parquet(parquet_path, columns=["id"])
         return set(int(x) for x in df["id"].dropna().tolist())
     except Exception as exc:  # битый файл не должен ронять сбор / бұзылған файл құламасын
         logger.error(
@@ -121,8 +122,8 @@ def load_existing_ids(parquet_path: Path) -> set[int]:
 def _rowcount_on_disk(parquet_path: Path, columns: list[str]) -> int:
     """Перечитать записанный файл и вернуть число строк."""
     if columns:
-        return len(pd.read_parquet(parquet_path, columns=[columns[0]]))
-    return len(pd.read_parquet(parquet_path))
+        return len(pio.read_parquet(parquet_path, columns=[columns[0]]))
+    return len(pio.read_parquet(parquet_path))
 
 
 def quarantine_unreadable(parquet_path: Path, reason: str) -> Path:
@@ -182,7 +183,7 @@ def atomic_write_parquet(
     )
     keep_tmp = False
     try:
-        df.to_parquet(tmp, index=False)
+        pio.to_parquet(df, tmp, index=False)
 
         # (1) Проверяем temp до подмены: цель ещё цела, откатываться не нужно.
         # (1) Ауыстырудан бұрын temp тексеріледі: мақсат файл әлі бүтін.
@@ -312,7 +313,7 @@ def save_records(
     combined = new_df
     if parquet_path.exists():
         try:
-            old_df = pd.read_parquet(parquet_path)
+            old_df = pio.read_parquet(parquet_path)
         except Exception as exc:
             # Сливать в файл, который не прочитан, нельзя: что в нём - неизвестно.
             quarantine_unreadable(parquet_path, f"{type(exc).__name__}: {exc}")

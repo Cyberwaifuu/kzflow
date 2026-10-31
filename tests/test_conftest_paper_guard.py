@@ -16,7 +16,6 @@ OUT_DIR: Path | None = None
 WRITER = textwrap.dedent('''
     from pathlib import Path
     import pyarrow as pa
-    import pyarrow.parquet as pq
 
     ROOT = Path(__file__).resolve().parent.parent
 
@@ -27,7 +26,8 @@ WRITER = textwrap.dedent('''
         (ROOT / "paper" / "leak.txt").write_text("x", encoding="utf-8")
 
     def test_writes_paper_parquet():
-        pq.write_table(pa.table({"a": [1]}), str(ROOT / "paper" / "leak.parquet"))
+        with pa.OSFile(str(ROOT / "paper" / "leak.parquet"), "wb") as native:
+            native.write(b"x")
 
     def test_writes_tmp(tmp_path):
         (tmp_path / "ok.txt").write_text("x", encoding="utf-8")

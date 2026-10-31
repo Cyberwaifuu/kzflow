@@ -21,6 +21,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 for _p in (PROJECT_ROOT / "scripts", PROJECT_ROOT / "tests"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
+import parquet_io as pio  # noqa: E402
 
 OUT_DIR = PROJECT_ROOT / "logs" / "estimation_mc"
 SCORED = PROJECT_ROOT / "data" / "filtered" / "all_documents_v5_scored.parquet"
@@ -33,7 +34,7 @@ TRUE = {"b1": 0.25, "own": 0.0}            # β2 - из ячейки
 def inputs() -> dict:
     """n_t по слоям и дням (Σ p_on_topic v0) и σ² меток по слоям; сводка для отчёта."""
     import relevance_cv as rcv
-    d = pd.read_parquet(SCORED, columns=["actor_type", "local_day", "p_on_topic"])
+    d = pio.read_parquet(SCORED, columns=["actor_type", "local_day", "p_on_topic"])
     days = pd.date_range("2025-12-01", "2026-08-31", freq="D")
     d["local_day"] = pd.to_datetime(d["local_day"])
     if len(days) != T or not d["local_day"].isin(days).all():

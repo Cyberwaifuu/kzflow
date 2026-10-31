@@ -4,12 +4,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
 import pandas as pd
-import pyarrow.parquet as pq
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ENV_VAR = "SP_FULL_RUN"
@@ -71,6 +71,8 @@ UNTRACKED: dict[str, Requirement] = {
     "v5_scored": _file("data/filtered/all_documents_v5_scored.parquet",
                        "venv\\Scripts\\python scripts\\relevance_score.py train, затем score, "
                        "finalize, verify (блок команд §C3 RELEVANCE_CLASSIFIER_V0)"),
+    "coordinated_v5": _file("data/filtered/coordinated_v5.parquet",
+                            "venv\\Scripts\\python scripts\\coordination_flag.py"),
     "hf:labse-tokenizer": _hf(*_LABSE, _TOKENIZER_FILES, _st_download(*_LABSE)),
     "hf:e5-base-tokenizer": _hf(*_E5_BASE, _TOKENIZER_FILES, _st_download(*_E5_BASE)),
     "hf:e5-small-tokenizer": _hf(*_E5_SMALL, _TOKENIZER_FILES, _st_download(*_E5_SMALL)),
@@ -151,7 +153,12 @@ def read_untracked_parquet(name: str, columns, filters=None) -> pd.DataFrame:
     """
     if not columns:
         raise ValueError(f"{name}: нужен явный список колонок")
-    return pq.read_table(resolve(UNTRACKED[name]), columns=list(columns), filters=filters).to_pandas()
+    # Лениво: conftest копирует этот файл во временные проекты без scripts/.
+    if str(PROJECT_ROOT / "scripts") not in sys.path:
+        sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+    import parquet_io as pio
+
+    return pio.read_table(resolve(UNTRACKED[name]), columns=list(columns), filters=filters).to_pandas()
 
 
 def tally(text: str) -> dict[str, int]:

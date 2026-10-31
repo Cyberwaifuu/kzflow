@@ -11,12 +11,12 @@ from unittest import mock
 import numpy as np
 import pandas as pd
 import pyarrow as pa
-import pyarrow.parquet as pq
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _SCRIPTS = str(PROJECT_ROOT / "scripts")
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
+import parquet_io as pio  # noqa: E402
 
 OUT_DIR: Path | None = None
 FAILURES: list[str] = []
@@ -79,7 +79,7 @@ def synth_v5(path: Path, n: int = 25, *, tag: str = "") -> pd.DataFrame:
             ("doc_id", str), ("source", str), ("actor_type", str), ("language", str), ("text", str),
             ("word_count", "int64"), ("n_keywords_self", "int64"), ("parent_keyword_pass", "boolean"),
             ("keyword_pass", bool), ("build_run_id", str))})
-    pq.write_table(pa.Table.from_pandas(df, preserve_index=False), path)
+    pio.write_table(pa.Table.from_pandas(df, preserve_index=False), path)
     return df
 
 
@@ -120,7 +120,7 @@ def write_scored(path: Path, df: pd.DataFrame, drop: int | None = None) -> None:
     ids = df["doc_id"].astype(str).tolist()
     if drop is not None:
         ids, p = ids[:drop] + ids[drop + 1:], np.delete(p, drop)
-    pq.write_table(pa.table({"doc_id": pa.array(ids, pa.large_string()), "p_on_topic": pa.array(p, pa.float32())}), path)
+    pio.write_table(pa.table({"doc_id": pa.array(ids, pa.large_string()), "p_on_topic": pa.array(p, pa.float32())}), path)
 
 
 def build(d: Path, df_n: int = 25, *, batch: int = 7, identity: dict = IDENT, encode=fake_encode,
@@ -135,21 +135,21 @@ def build(d: Path, df_n: int = 25, *, batch: int = 7, identity: dict = IDENT, en
 
 
 def rewrite_store(src: Path, dst: Path, fn) -> None:
-    t = pq.read_table(src)
+    t = pio.read_table(src)
     md = t.schema.metadata
-    pq.write_table(fn(t).replace_schema_metadata(md), dst)
+    pio.write_table(fn(t).replace_schema_metadata(md), dst)
 
 
 def set_meta(src: Path, dst: Path, **over) -> None:
     es = _es()
-    t = pq.read_table(src)
+    t = pio.read_table(src)
     md = json.loads(t.schema.metadata[es.METADATA_KEY])
     for k, v in over.items():
         if k == "config":
             md["config"] = {**md["config"], **v}
         else:
             md[k] = v
-    pq.write_table(t.replace_schema_metadata({es.METADATA_KEY: json.dumps(md).encode("utf-8")}), dst)
+    pio.write_table(t.replace_schema_metadata({es.METADATA_KEY: json.dumps(md).encode("utf-8")}), dst)
 
 
 def e1_end_to_end() -> None:
@@ -167,7 +167,7 @@ def e1_end_to_end() -> None:
     want = fake_encode([unit_text(i) for i in range(len(df))]).astype(np.float16)
     check(emb.dtype == np.float16 and emb.shape == (len(df), DIM) and np.array_equal(emb, want),
           "emb = float16(энкодер(текст единицы)) поэлементно")
-    sch = pq.read_schema(store)
+    sch = pio.read_schema(store)
     check(str(sch.field("emb").type) == f"fixed_size_list<element: halffloat>[{DIM}]"
           and sch.field("doc_id").type == pa.large_string(), f"типы колонок ({sch.field('emb').type})")
     import hashlib
@@ -233,7 +233,7 @@ def e3_assemble_guards() -> None:
     check(raises(es.assemble, v5, dirty, out, identity=DIRTY, config=config()) is not None,
           "часть незакоммиченного кода → отказ по умолчанию")
     err = raises(es.assemble, v5, dirty, d / "smoke.parquet", identity=DIRTY, config=config(), require_clean=False)
-    check(err is None and json.loads(pq.read_schema(d / "smoke.parquet").metadata[es.METADATA_KEY])["code_clean"] is False,
+    check(err is None and json.loads(pio.read_schema(d / "smoke.parquet").metadata[es.METADATA_KEY])["code_clean"] is False,
           f"смоук собирается и помечен code_clean = false ({err})")
     check(raises(es.load_store, d / "smoke.parquet") is not None and raises(es.load_store, d / "smoke.parquet",
                                                                            require_clean=False) is None,
@@ -274,7 +274,7 @@ def e5_atomic() -> None:
         Path(where).write_bytes(b"partial")
         raise OSError("диск")
 
-    with mock.patch.object(es.pq, "write_table", broken):
+    with mock.patch.object(es.pio, "write_table", broken):
         err = raises(es.assemble, v5, d / "parts", d / "store.parquet", identity=IDENT, config=config())
     check(err is not None and not (d / "store.parquet").exists() and not (d / "store.parquet.tmp").exists(),
           f"сбой записи → нет файла и временного файла ({err})")
@@ -418,7 +418,7 @@ def d1_empty() -> None:
     d = case_dir("d1")
     err = raises(build, d, 0)
     store = d / "store.parquet"
-    check(err is None and store.exists() and pq.read_table(store).num_rows == 0
+    check(err is None and store.exists() and pio.read_table(store).num_rows == 0
           and not list((d / "parts").glob("part_*")), f"0 строк, частей нет, не падение ({err})")
     if store.exists():
         write_scored(d / "scored.parquet", synth_v5(d / "v5.parquet", 0))

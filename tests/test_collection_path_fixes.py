@@ -16,12 +16,12 @@ if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 
 import pandas as pd  # noqa: E402
-import pyarrow.parquet as pq  # noqa: E402
 from loguru import logger  # noqa: E402
 
 import config as cfg  # noqa: E402
 import parse_telegram as pt  # noqa: E402
 import utils as u  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 # Каталог артефактов: задаёт main() на время прогона / main() прогон уақытына орнатады.
 OUT_DIR: Path | None = None
@@ -352,14 +352,14 @@ def b3_thread_repair_selection() -> None:
     comments_path = d / "qumash_kz_comments.parquet"
 
     # 15836 - реальный обрезанный тред: 508 ответов, сохранено 196.
-    pd.DataFrame([
+    pio.to_parquet(pd.DataFrame([
         {"id": 15836, "channel": "@qumash_kz", "date": "2026-08-12", "text": "a",
          "actor_type": "news_source", "views": 1, "forwards": 0, "replies_count": 508},
         {"id": 15402, "channel": "@qumash_kz", "date": "2026-06-24", "text": "b",
          "actor_type": "news_source", "views": 1, "forwards": 0, "replies_count": 5},
         {"id": 15000, "channel": "@qumash_kz", "date": "2026-06-01", "text": "c",
          "actor_type": "news_source", "views": 1, "forwards": 0, "replies_count": 0},
-    ]).to_parquet(posts_path, index=False)
+    ]), posts_path, index=False)
 
     rows = [{"id": 900000 + i, "parent_post_id": 15836, "channel": "@qumash_kz",
              "date": "2026-08-12", "text": "t", "actor_type": "mass", "user_hash": "h"}
@@ -367,7 +367,7 @@ def b3_thread_repair_selection() -> None:
     rows += [{"id": 800000 + i, "parent_post_id": 15402, "channel": "@qumash_kz",
               "date": "2026-06-24", "text": "t", "actor_type": "mass", "user_hash": "h"}
              for i in range(5)]
-    pd.DataFrame(rows).to_parquet(comments_path, index=False)
+    pio.to_parquet(pd.DataFrame(rows), comments_path, index=False)
 
     # Повторный прогон: новых постов нет (все в skip_ids).
     targets, n_new, n_repair = pt.select_posts_for_comments(
@@ -405,12 +405,12 @@ def b4_null_ids() -> None:
     d = case_dir("b4")
     path = d / "nulls.parquet"
     cols = ["id", "text", "date"]
-    pd.DataFrame([
+    pio.to_parquet(pd.DataFrame([
         {"id": 1, "text": "keep", "date": "2026-03-01"},
         {"id": None, "text": "lost_A", "date": "2026-03-01"},
         {"id": None, "text": "lost_B", "date": "2026-03-01"},
         {"id": None, "text": "lost_C", "date": "2026-03-01"},
-    ]).to_parquet(path, index=False)
+    ]), path, index=False)
 
     m = mark()
     df = u.save_records([{"id": 5, "text": "new", "date": "2026-03-02"}], path, cols)
@@ -419,7 +419,7 @@ def b4_null_ids() -> None:
     warn = [text for lvl, text in since(m) if lvl == "WARNING" and "ПУСТЫМ id" in text]
     check(bool(warn), "есть WARNING про пустой id")
     check(bool(warn) and "3 строк" in warn[0], "WARNING называет количество: 3")
-    check(len(pd.read_parquet(path)) == 2, "на диске тоже 2 строки — сверка сошлась")
+    check(len(pio.read_parquet(path)) == 2, "на диске тоже 2 строки — сверка сошлась")
 
 
 # B5. Пустой прогон не удаляет колонки с диска
@@ -427,24 +427,24 @@ def b5_empty_run_keeps_columns() -> None:
     print("\nB5. Пустой save_records сохраняет колонки и типы с диска (находка 5)")
     d = case_dir("b5")
     path = d / "comments.parquet"
-    pd.DataFrame([
+    pio.to_parquet(pd.DataFrame([
         {"id": 1, "channel": "@a", "date": "2026-03-01", "text": "t1",
          "actor_type": "mass", "user_hash": "h1", "parent_post_id": 7},
         {"id": 2, "channel": "@a", "date": "2026-03-01", "text": "t2",
          "actor_type": "mass", "user_hash": "h2", "parent_post_id": 8},
-    ]).to_parquet(path, index=False)
-    before = pq.read_schema(path)
+    ]), path, index=False)
+    before = pio.read_schema(path)
 
     # Схема вызывающего уже, чем файл (как после правки cfg.*_COLUMNS),
     # и прогон не собрал ни одной записи.
     narrow = ["id", "channel", "date", "text", "actor_type"]
     m = mark()
     u.save_records([], path, narrow)
-    after = pq.read_schema(path)
+    after = pio.read_schema(path)
 
     for col in ("user_hash", "parent_post_id"):
         check(col in after.names, f"колонка {col} пережила пустой прогон")
-    check(len(pd.read_parquet(path)) == 2, "обе строки на месте")
+    check(len(pio.read_parquet(path)) == 2, "обе строки на месте")
     check(before.names == after.names, "порядок колонок не изменился")
     check(
         [str(t) for t in before.types] == [str(t) for t in after.types],
@@ -459,7 +459,7 @@ def b5_empty_run_keeps_columns() -> None:
         path,
         narrow,
     )
-    back = pd.read_parquet(path)
+    back = pio.read_parquet(path)
     check(
         "user_hash" in back.columns and len(back) == 3,
         "и при непустом прогоне: 3 строки, колонки целы",

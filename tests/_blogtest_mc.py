@@ -21,6 +21,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 for _p in (PROJECT_ROOT / "scripts", PROJECT_ROOT / "tests"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
+import parquet_io as pio  # noqa: E402
 
 OUT_DIR = PROJECT_ROOT / "logs" / "estimation_mc"
 SEED0 = 8000
@@ -53,7 +54,7 @@ def inputs() -> dict:
     import _correction_mc as cm
     import _dilution_mc as dm
     inp = dm.inputs()
-    d = pd.read_parquet(cm.SCORED, columns=["actor_type", "language", "p_on_topic", "keyword_pass"])
+    d = pio.read_parquet(cm.SCORED, columns=["actor_type", "language", "p_on_topic", "keyword_pass"])
     inp["info"]["by_layer_language"] = {f"{a}/{lang}": int(n) for (a, lang), n
                                        in d.groupby(["actor_type", "language"], dropna=False).size().items()}
     inp["info"]["nulls"] = {c: int(d[c].isna().sum()) for c in d.columns}

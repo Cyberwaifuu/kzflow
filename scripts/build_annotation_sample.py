@@ -17,6 +17,7 @@ from loguru import logger
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config as cfg  # noqa: E402
 from annotation_helpers import make_session_backup  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 
 class AnnotationOverwriteError(RuntimeError):
@@ -91,7 +92,7 @@ def load_eligible(in_path: Path, *, day_basis: str = DEFAULT_DAY_BASIS) -> tuple
     """Читает корпус и оставляет годных кандидатов для разметки."""
     if day_basis not in DAY_BASES:
         raise ValueError(f"day_basis={day_basis!r}: допустимо {DAY_BASES}")
-    df = pd.read_parquet(in_path)
+    df = pio.read_parquet(in_path)
     n_input = len(df)
     logger.info("Корпус прочитан: {} документов из {}", n_input, in_path)
 
@@ -362,7 +363,7 @@ def build_report(sample: pd.DataFrame, meta: dict, diag: dict, elig: pd.DataFram
     }
 
     # mixed: всего в корпусе vs годных vs включено.
-    mixed_total = int((pd.read_parquet(in_path, columns=["language"])["language"] == "mixed").sum())
+    mixed_total = int((pio.read_parquet(in_path, columns=["language"])["language"] == "mixed").sum())
     mixed_eligible = int((elig["language"] == "mixed").sum())
     mixed_included = int((sample["language"] == "mixed").sum())
 
@@ -473,7 +474,7 @@ def check_output_safe(output: Path, *, force: bool) -> None:
         return
 
     try:
-        existing = pd.read_parquet(output)
+        existing = pio.read_parquet(output)
     except Exception as exc:  # noqa: BLE001
         raise AnnotationOverwriteError(
             f"{output} существует, но не читается ({type(exc).__name__}: {exc}). "
@@ -550,7 +551,7 @@ def run(
     if backup is not None:
         logger.info("Резервная копия прежнего файла: {}", backup)
 
-    sample.to_parquet(output, index=False)
+    pio.to_parquet(sample, output, index=False)
     logger.info("Выборка сохранена: {} ({} строк)", output, len(sample))
 
     report = build_report(sample, meta, diag, elig, input_path, target_size, seed,

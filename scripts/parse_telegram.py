@@ -33,6 +33,7 @@ from utils import (  # noqa: E402
     save_records,
     setup_logging,
 )
+import parquet_io as pio  # noqa: E402
 
 
 # Стартовые проверки конфигурации
@@ -927,7 +928,7 @@ def load_comment_counts(comments_path: Path) -> dict[int, int]:
     if not comments_path.exists():
         return {}
     try:
-        df = pd.read_parquet(comments_path, columns=["parent_post_id"])
+        df = pio.read_parquet(comments_path, columns=["parent_post_id"])
     except Exception as exc:
         logger.error(
             f"НЕ ПРОЧИТАН {comments_path.name}: {exc}. Считаю, что комментариев на "
@@ -968,7 +969,7 @@ def select_posts_for_comments(
     n_repair = 0
     if posts_path.exists():
         try:
-            disk = pd.read_parquet(posts_path, columns=["id", "replies_count"])
+            disk = pio.read_parquet(posts_path, columns=["id", "replies_count"])
         except Exception as exc:
             logger.error(
                 f"НЕ ПРОЧИТАН {posts_path.name}: {exc}. Ранее собранные ветки в этом "
@@ -1495,7 +1496,7 @@ def show_heads(results: list[dict[str, Any]]) -> None:
     for res in results:
         for kind, path in (("POSTS", res["posts_path"]), ("COMMENTS", res["comments_path"])):
             try:
-                df = pd.read_parquet(path)
+                df = pio.read_parquet(path)
                 preview = df.head().to_string(max_colwidth=60)
                 logger.info(f"\n=== {res['handle']} {kind} ({len(df)} строк) — {path.name} ===\n{preview}\n")
             except Exception as exc:

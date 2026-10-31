@@ -26,13 +26,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pyarrow as pa
-import pyarrow.parquet as pq
 
 import annotation_helpers as H
 import build_wave2_sample as bws
 import relevance_v0 as rv
 import wave2_labelling as wl
 from utils import atomic_write_json
+import parquet_io as pio
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE_PATH: Path = Path(__file__).resolve().parent / "coder2_tool.html"
@@ -768,7 +768,7 @@ def copy_pdf(pdf: Path, target_dir: Path, replace: bool) -> tuple[str, str]:
 def write_map(mapping: pd.DataFrame, path: Path) -> None:
     """Соответствие K2 -> W2 -> документ в sealed/: один раз; повтор - только тот же."""
     if path.exists():
-        if not pd.read_parquet(path).equals(mapping.reset_index(drop=True)):
+        if not pio.read_parquet(path).equals(mapping.reset_index(drop=True)):
             raise SystemExit(f"{path.name}: уже есть другое соответствие K2")
         return
     bws.write_parquet_checked(mapping.reset_index(drop=True), path, MAP_SCHEMA)
@@ -818,7 +818,7 @@ def calibration_item_ids(out_dir: Path) -> list[str]:
 def kappa_with_replacements(out_dir: Path, kappa: dict, labelling: pd.DataFrame, items: pd.DataFrame
                             ) -> tuple[list[str], list[tuple[str, str]], dict]:
     """Список каппы после правила замены и независимая проверка каждой замены (счётчики)."""
-    key = pd.read_parquet(out_dir / bws.SAMPLE_PATH.name, columns=["doc_id", "order"])
+    key = pio.read_parquet(out_dir / bws.SAMPLE_PATH.name, columns=["doc_id", "order"])
     w2 = items[items["kind"] == "wave2"]
     lab = labelling.set_index("doc_id").loc[w2["item_id"]]
     flags = unsuitable(lab["text"].tolist(), lab["notes"].tolist())
@@ -845,8 +845,8 @@ def run_kappa(out_dir: Path, pdf: Path, replace: bool, glossary_path: Path = GLO
     sealed_dir = out_dir / bws.SEALED_DIRNAME
     prereg = json.loads((out_dir / bws.PREREG_PATH.name).read_text(encoding="utf-8"))
     kappa = read_sealed(out_dir, bws.KAPPA_SEALED_NAME, "doc_ids", "kappa")
-    labelling = pd.read_parquet(out_dir / "labelling" / wl.LABELLING_NAME)
-    items = pd.read_parquet(sealed_dir / wl.ITEMS_SEALED_NAME)
+    labelling = pio.read_parquet(out_dir / "labelling" / wl.LABELLING_NAME)
+    items = pio.read_parquet(sealed_dir / wl.ITEMS_SEALED_NAME)
     glossary = glossary_snapshot(glossary_path)
     snapshot_at = datetime.now().astimezone().isoformat(timespec="seconds")
     final_ids, pairs, replace_checks = kappa_with_replacements(out_dir, kappa, labelling, items)
@@ -856,7 +856,7 @@ def run_kappa(out_dir: Path, pdf: Path, replace: bool, glossary_path: Path = GLO
     block = extract_block(page, "items")
     pos = items.set_index("item_id").loc[mapping["item_id"], "position"].to_numpy()
     first = labelling.set_index("doc_id").loc[mapping["item_id"]]
-    lang = pq.read_table(wl.V5_PATH, columns=["doc_id", "language", "source"],
+    lang = pio.read_table(wl.V5_PATH, columns=["doc_id", "language", "source"],
                          filters=[("doc_id", "in", mapping["source_id"].tolist())]).to_pandas().set_index("doc_id")
     lang = lang.loc[mapping["source_id"]]
     is_comment = np.array([it["is_comment"] for it in pkg])
@@ -935,8 +935,8 @@ def run_calibration_draw(out_dir: Path, skips: dict[str, str], uncovered: dict[s
     метками основного разметчика и пишет запись отбора (W2-id, договорённость, пропуски с причинами).
     """
     kappa = read_sealed(out_dir, bws.KAPPA_SEALED_NAME, "doc_ids", "kappa")
-    labelling = pd.read_parquet(out_dir / "labelling" / wl.LABELLING_NAME)
-    items = pd.read_parquet(out_dir / bws.SEALED_DIRNAME / wl.ITEMS_SEALED_NAME)
+    labelling = pio.read_parquet(out_dir / "labelling" / wl.LABELLING_NAME)
+    items = pio.read_parquet(out_dir / bws.SEALED_DIRNAME / wl.ITEMS_SEALED_NAME)
     uncovered = uncovered or {}
     pool = wave2_calibration_pool(labelling, items, set(kappa["doc_ids"]))
     chosen = select_wave2_calibration(pool, set(skips), uncovered=set(uncovered))
@@ -974,8 +974,8 @@ def parse_keep(values: list[str]) -> dict[str, str]:
 def run_calibration_redraw(out_dir: Path, keep: dict[str, str], n: int, seed: int) -> int:
     """Оставить выбранные документы и перетянуть n случайных слотов из on-topic пула;"""
     kappa = read_sealed(out_dir, bws.KAPPA_SEALED_NAME, "doc_ids", "kappa")
-    labelling = pd.read_parquet(out_dir / "labelling" / wl.LABELLING_NAME)
-    items = pd.read_parquet(out_dir / bws.SEALED_DIRNAME / wl.ITEMS_SEALED_NAME)
+    labelling = pio.read_parquet(out_dir / "labelling" / wl.LABELLING_NAME)
+    items = pio.read_parquet(out_dir / bws.SEALED_DIRNAME / wl.ITEMS_SEALED_NAME)
     pool = wave2_calibration_pool(labelling, items, set(kappa["doc_ids"]))
     chosen = redraw_on_topic(pool, keep, n, seed)
     check_wave2_calibration([d for _, d in chosen], labelling, items, set(kappa["doc_ids"]))
@@ -1004,8 +1004,8 @@ def run_calibration_redraw(out_dir: Path, keep: dict[str, str], n: int, seed: in
 def run_calibration_overlap(out_dir: Path) -> int:
     """Пересечение сюжетов каждого документа калибровки с текстами каппы: только счётчики по слотам."""
     kappa = read_sealed(out_dir, bws.KAPPA_SEALED_NAME, "doc_ids", "kappa")
-    labelling = pd.read_parquet(out_dir / "labelling" / wl.LABELLING_NAME)
-    items = pd.read_parquet(out_dir / bws.SEALED_DIRNAME / wl.ITEMS_SEALED_NAME)
+    labelling = pio.read_parquet(out_dir / "labelling" / wl.LABELLING_NAME)
+    items = pio.read_parquet(out_dir / bws.SEALED_DIRNAME / wl.ITEMS_SEALED_NAME)
     rows, _ = kappa_rows(labelling, items, kappa["doc_ids"])
     texts = rows["text"].tolist()
     own = labelling.set_index("doc_id")["text"]
@@ -1026,8 +1026,8 @@ def run_calibration(out_dir: Path, pdf: Path, replace: bool) -> int:
     решения 2026-10-16/17; без снимка глоссария); манифест рядом. Прежняя
     """
     kappa = read_sealed(out_dir, bws.KAPPA_SEALED_NAME, "doc_ids", "kappa")
-    labelling = pd.read_parquet(out_dir / "labelling" / wl.LABELLING_NAME)
-    items = pd.read_parquet(out_dir / bws.SEALED_DIRNAME / wl.ITEMS_SEALED_NAME)
+    labelling = pio.read_parquet(out_dir / "labelling" / wl.LABELLING_NAME)
+    items = pio.read_parquet(out_dir / bws.SEALED_DIRNAME / wl.ITEMS_SEALED_NAME)
     draw_path, answers_path = out_dir / CALIB_DRAW_NAME, out_dir / CALIB_ANSWERS_NAME
     draw = json.loads(draw_path.read_text(encoding="utf-8"))
     answers = json.loads(answers_path.read_text(encoding="utf-8"))["answers"]

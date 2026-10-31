@@ -17,6 +17,7 @@ import relevance_v0 as rv
 import sentiment_cv as sc
 import sentiment_select as ss
 import training_labels as TL
+import parquet_io as pio
 
 OUT_DIR: Path = rv.PROJECT_ROOT / "logs" / "sentiment_v1"
 PARTS_DIR: Path = OUT_DIR / "cv_parts"
@@ -141,12 +142,11 @@ class FoldParts:
 # 3. Кандидаты / Кандидаттар
 def e5_inputs(units: pd.DataFrame, store_path: Path, machine: dict):
     """Векторы единиц из хранилища эмбеддингов (doc_id, unit "" или "ru"). Хранилище другой машины или без"""
-    import pyarrow.parquet as pq
 
-    md = json.loads((pq.read_schema(store_path).metadata or {}).get(b"embedding_store", b"{}"))
+    md = json.loads((pio.read_schema(store_path).metadata or {}).get(b"embedding_store", b"{}"))
     if md.get("machine") != machine:
         raise ValueError(f"хранилище {Path(store_path).name}: машина {md.get('machine')} ≠ {machine} (решение 3)")
-    t = pq.read_table(store_path, columns=["doc_id", "unit", "emb"],
+    t = pio.read_table(store_path, columns=["doc_id", "unit", "emb"],
                       filters=[("doc_id", "in", sorted(set(units["doc_id_v3"].astype(str))))]).to_pandas()
     vec = {(d, u): np.asarray(e, dtype=np.float32) for d, u, e in zip(t["doc_id"], t["unit"], t["emb"])}
     key = [(d, h) for d, h in zip(units["doc_id_v3"].astype(str), units["half"])]

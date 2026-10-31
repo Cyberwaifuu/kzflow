@@ -10,7 +10,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pyarrow.compute as pc
-import pyarrow.parquet as pq
 import torch
 from loguru import logger
 from sklearn.model_selection import StratifiedGroupKFold
@@ -20,6 +19,7 @@ from torch.nn.utils.rnn import pack_padded_sequence, pad_packed_sequence
 import relevance_cv as rcv
 import relevance_encoders as renc
 import relevance_v0 as rv
+import parquet_io as pio
 
 EMB_TENSOR: str = "roberta.embeddings.word_embeddings.weight"
 EMB_DTYPE = torch.float16
@@ -348,9 +348,9 @@ def oov_command(out: Path, per_layer: int = OOV_PER_LAYER) -> dict:
     tok = load_tokenizer()
     units = rcv.training_units()
     labelled_vocab = {t for s in tokenize(tok, units["text"].tolist()) for t in s}
-    meta = pq.read_table(rv.V5_PATH, columns=["doc_id", "actor_type", "language"]).to_pandas()
+    meta = pio.read_table(rv.V5_PATH, columns=["doc_id", "actor_type", "language"]).to_pandas()
     picked = meta.sample(frac=1.0, random_state=SEED).groupby("actor_type").head(per_layer)
-    texts = pq.read_table(rv.V5_PATH, columns=["doc_id", "text"],
+    texts = pio.read_table(rv.V5_PATH, columns=["doc_id", "text"],
                           filters=pc.field("doc_id").isin(picked["doc_id"].tolist())).to_pandas()
     sample = renc.units_of(picked.merge(texts, on="doc_id", how="left"))
     sample_seqs = tokenize(tok, sample["text"].fillna("").tolist())

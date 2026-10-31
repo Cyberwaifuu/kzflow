@@ -17,7 +17,6 @@ from urllib.robotparser import RobotFileParser
 
 import pandas as pd
 import pyarrow as pa
-import pyarrow.parquet as pq
 import requests
 from bs4 import BeautifulSoup
 from loguru import logger
@@ -27,6 +26,7 @@ from loguru import logger
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config as cfg  # noqa: E402
 import filter_and_annotate as fa  # noqa: E402  (переиспользуем фильтр/язык/дедуп)
+import parquet_io as pio  # noqa: E402
 
 # Пути проекта / Жоба жолдары
 SCRIPTS_DIR: Path = Path(__file__).resolve().parent
@@ -210,7 +210,7 @@ def atomic_to_parquet(df: pd.DataFrame, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = _tmp_path(path)
     try:
-        df.to_parquet(tmp, index=False)
+        pio.to_parquet(df, tmp, index=False)
         os.replace(tmp, path)
     except BaseException:
         _cleanup_tmp(tmp)
@@ -222,12 +222,12 @@ def atomic_write_v2(df: pd.DataFrame) -> None:
     Атомарная запись v2 строго по arrow-схеме замороженного v1 (включая large_string и
     pandas-метаданные). Приведение к схеме исключает дрейф типов при записи: например,
     """
-    v1_schema = pq.read_schema(V1_FROZEN)
+    v1_schema = pio.read_schema(V1_FROZEN)
     table = pa.Table.from_pandas(df, schema=v1_schema, preserve_index=False)
     OUT_V2.parent.mkdir(parents=True, exist_ok=True)
     tmp = _tmp_path(OUT_V2)
     try:
-        pq.write_table(table, tmp)
+        pio.write_table(table, tmp)
         os.replace(tmp, OUT_V2)
     except BaseException:
         _cleanup_tmp(tmp)
@@ -279,7 +279,7 @@ def merge_raw_layer(new_df: pd.DataFrame, path: Path) -> dict:
     old_df: pd.DataFrame | None = None
     if path.exists():
         try:
-            old_df = pd.read_parquet(path)
+            old_df = pio.read_parquet(path)
         except Exception as exc:  # noqa: BLE001
             quarantine_unreadable(path, f"{type(exc).__name__}: {exc}")
             stats["quarantined_unreadable"] = True
@@ -358,7 +358,7 @@ def merge_raw_layer(new_df: pd.DataFrame, path: Path) -> dict:
     atomic_to_parquet(merged, path)
     # Контрольное перечитывание: запись обязана быть проверена по файлу, а не по
     # кадру в памяти. Жазылғанды файлдан қайта оқып тексереміз.
-    n_disk = len(pd.read_parquet(path, columns=["source_id"]))
+    n_disk = len(pio.read_parquet(path, columns=["source_id"]))
     if n_disk != stats["total_rows"]:
         raise RuntimeError(
             f"{path}: после записи на диске {n_disk} строк вместо {stats['total_rows']}"
@@ -1120,14 +1120,14 @@ def merge_and_report(
     v1_hash_after = v1_hash_before
     if do_merge:
         atomic_write_v2(merged_candidate)
-        merged_df = pd.read_parquet(OUT_V2)   # перечитываем ровно как записано (схема v1)
+        merged_df = pio.read_parquet(OUT_V2)   # перечитываем ровно как записано (схема v1)
         v1_hash_after = file_sha256(V1_FROZEN)
         logger.success("Слияние записано: {} = {} (база) + {} (новые) → {}",
                        len(merged_df), len(base), len(new_df), OUT_V2.name)
         if v1_hash_after != v1_hash_before:
             raise RuntimeError("ЦЕЛОСТНОСТЬ v1 НАРУШЕНА! sha256 изменился: прерываю.")
-        if not pq.read_schema(OUT_V2).remove_metadata().equals(
-                pq.read_schema(V1_FROZEN).remove_metadata()):
+        if not pio.read_schema(OUT_V2).remove_metadata().equals(
+                pio.read_schema(V1_FROZEN).remove_metadata()):
             raise RuntimeError("Схема v2 (arrow) отличается от v1: прерываю.")
         logger.success("v1 неизменен (sha256 совпал) и схема v2 ≡ v1 ✓ ({}…)", v1_hash_before[:16])
     else:

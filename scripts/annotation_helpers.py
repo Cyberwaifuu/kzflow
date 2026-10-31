@@ -10,8 +10,8 @@ from typing import Any, Optional
 
 import pandas as pd
 import pyarrow as pa
-import pyarrow.parquet as pq
 from loguru import logger
+import parquet_io as pio
 
 # Пути проекта / Жоба жолдары
 # Считаем относительно расположения файла, чтобы не зависеть от cwd
@@ -252,7 +252,7 @@ def is_gold_sample(path: Path) -> bool:
 # Загрузка
 def load_dataframe(path: Path) -> pd.DataFrame:
     """Читает выборку один раз. Поля разметки приводим к object - единый тип,"""
-    df = pd.read_parquet(path)
+    df = pio.read_parquet(path)
     df = df.reset_index(drop=True)
     for col in LABEL_COLS + WAVE2_LABEL_COLS + AGREEMENT_LABEL_COLS:
         if col in df.columns:
@@ -274,7 +274,7 @@ def _pinned_schema(out: pd.DataFrame, path: Path) -> "pa.Schema | None":
     prev = None
     if path.exists():
         try:
-            prev = pq.read_schema(path)
+            prev = pio.read_schema(path)
         except Exception as exc:  # noqa: BLE001
             logger.warning(
                 "Не прочитал схему {}: {}. Пишу с выводом типов. / Схема оқылмады.",
@@ -319,7 +319,7 @@ def merge_labels_from_disk(df: pd.DataFrame, path: Path) -> tuple[pd.DataFrame, 
         return df, stats
 
     try:
-        disk = pd.read_parquet(path)
+        disk = pio.read_parquet(path)
     except Exception as exc:  # noqa: BLE001
         # Читать не смогли - сливать не с чем. Но и молча писать поверх нельзя:
         aside = path.with_name(f"{path.name}.unreadable_{os.getpid()}_{uuid.uuid4().hex[:8]}")
@@ -431,7 +431,7 @@ def atomic_save(df: pd.DataFrame, path: Path) -> pd.DataFrame:
                 )
         if table is None:
             table = pa.Table.from_pandas(out, preserve_index=False)
-        pq.write_table(table, tmp)
+        pio.write_table(table, tmp)
         os.replace(tmp, path)
     except BaseException:
         try:

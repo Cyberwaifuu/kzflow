@@ -381,7 +381,7 @@ def s9_write_and_refusals() -> None:
     df.loc[0] = ["x", 1]
     schema = w2.pa.schema([("a", w2.pa.string()), ("n", w2.pa.int64())])
     w2.write_parquet_checked(df, tmp / "ok.parquet", schema)
-    check(w2.pq.read_schema(tmp / "ok.parquet").remove_metadata().equals(schema), "запись: схема после записи = закреплённой")
+    check(w2.pio.read_schema(tmp / "ok.parquet").remove_metadata().equals(schema), "запись: схема после записи = закреплённой")
     wrong = w2.pa.schema([("a", w2.pa.string()), ("n", w2.pa.string())])
     check(raises_any(w2.write_parquet_checked, df, tmp / "bad.parquet", wrong)
           and not (tmp / "bad.parquet").exists() and not (tmp / "bad.tmp.parquet").exists(),
@@ -411,7 +411,7 @@ def s10_seal() -> None:
     tmp = Path(tempfile.mkdtemp(prefix="wave2_seal_"))
     nonce = "ab" * 32
     prereg = w2.seal_outputs(units, full_report, tmp, nonce=nonce)
-    key = w2.pq.read_table(tmp / w2.SAMPLE_PATH.name).to_pandas()
+    key = w2.pio.read_table(tmp / w2.SAMPLE_PATH.name).to_pandas()
     check(list(key.columns) == ["doc_id", "stratum", "N_h", "n_h", "pi", "weight", "order"] and len(key) == len(units)
           and sorted(key["order"]) == list(range(len(units))),
           f"ключ для git: только doc_id, stratum, N_h, n_h, pi, weight, order; {len(key)} строк; порядок — перестановка")
@@ -425,7 +425,7 @@ def s10_seal() -> None:
     check(raises_any(w2.seal_outputs, units, full_report, tmp), "повторная регистрация каппы → отказ")
     # Отрицательные контроли: каждая утечка или подмена видна.
     leak = Path(tempfile.mkdtemp(prefix="wave2_leak_"))
-    w2.pq.write_table(w2.pa.Table.from_pandas(units, preserve_index=False), leak / w2.SAMPLE_PATH.name)
+    w2.pio.write_table(w2.pa.Table.from_pandas(units, preserve_index=False), leak / w2.SAMPLE_PATH.name)
     (leak / w2.SAMPLING_REPORT_PATH.name).write_text(_json.dumps(full_report), encoding="utf-8")
     found = w2.public_leaks(leak)
     check(any("колонки" in f for f in found) and any("лишние поля" in f for f in found)

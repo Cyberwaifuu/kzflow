@@ -20,6 +20,7 @@ from lingua import Language, LanguageDetectorBuilder
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config as cfg  # noqa: E402
 from utils import atomic_write_json, atomic_write_parquet  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 
 class UnreadableInputError(RuntimeError):
@@ -386,7 +387,7 @@ def safe_read_parquet(
 ) -> pd.DataFrame | None:
     """Чтение с регистрацией сбоя / оқу, ақаулықты тіркеп отырып."""
     try:
-        return pd.read_parquet(path)
+        return pio.read_parquet(path)
     except Exception as exc:  # noqa: BLE001 - намеренно широкий перехват
         logger.error(
             "НЕ ПРОЧИТАН {} ({}): {}. Прогон будет остановлен до записи. / "
@@ -439,7 +440,7 @@ def input_inventory(files: list[Path]) -> tuple[list[dict], str]:
     for path in files:
         kind = classify_file(path.name)
         try:
-            rows = len(pd.read_parquet(path, columns=["id"]))
+            rows = len(pio.read_parquet(path, columns=["id"]))
         except Exception as exc:  # noqa: BLE001
             rows = -1
             logger.warning("Опись: не смог сосчитать строки в {}: {}", path.name, exc)

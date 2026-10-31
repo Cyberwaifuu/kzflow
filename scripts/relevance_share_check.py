@@ -25,10 +25,10 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
-import pyarrow.parquet as pq
 
 import relevance_cv as rcv
 import relevance_v0 as rv
+import parquet_io as pio
 
 REFERENCE_PATH: Path = rv.TRAINING_DIR / "share_reference.json"
 CHECK_PATH: Path = rv.TRAINING_DIR / "share_check.json"
@@ -56,7 +56,7 @@ def frame_ids(v0_scored: Path = V0_SCORED, design_json: Path = DESIGN_JSON) -> p
     """Рамка W: doc_id и слой; число всего и по слоям ≠ записанному в design.json - ValueError."""
     design = json.loads(Path(design_json).read_text(encoding="utf-8"))
     nd = {p["doc_id"] for p in design["near_duplicates"]}
-    v0 = pq.read_table(v0_scored, columns=["doc_id", "actor_type", "in_training"]).to_pandas()
+    v0 = pio.read_table(v0_scored, columns=["doc_id", "actor_type", "in_training"]).to_pandas()
     f = v0[~v0["in_training"].astype(bool) & ~v0["doc_id"].isin(nd)][["doc_id", "actor_type"]].reset_index(drop=True)
     by_layer = {k: int(v) for k, v in f["actor_type"].value_counts().items()}
     if len(f) != design["counts"]["frame"] or by_layer != {k: int(v) for k, v in design["sanity"]["frame_by_layer"].items()}:
@@ -107,10 +107,10 @@ def run_check(scored_path: Path, reference_path: Path, v0_scored: Path = V0_SCOR
     f = frame_ids(v0_scored, design_json)
     if ids_sha256(f["doc_id"]) != ref["frame_ids_sha256"]:
         raise ValueError("рамка W не та, по которой записан эталон")
-    md = pq.read_schema(scored_path).metadata or {}
+    md = pio.read_schema(scored_path).metadata or {}
     if V1_KEY not in md:
         raise ValueError(f"{Path(scored_path).name}: нет метаданных {V1_KEY.decode()}")
-    s = pq.read_table(scored_path, columns=["doc_id", "p_on_topic"]).to_pandas().set_index("doc_id")["p_on_topic"]
+    s = pio.read_table(scored_path, columns=["doc_id", "p_on_topic"]).to_pandas().set_index("doc_id")["p_on_topic"]
     p = s.reindex(f["doc_id"]).to_numpy(dtype=np.float64)
     if np.isnan(p).any():
         raise ValueError(f"у {int(np.isnan(p).sum())} документов рамки нет p_on_topic")

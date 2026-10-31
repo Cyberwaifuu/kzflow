@@ -16,7 +16,7 @@ if _SCRIPTS not in sys.path:
 
 import pandas as pd  # noqa: E402
 import pyarrow as pa  # noqa: E402
-import pyarrow.parquet as pq  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 try:
     import coder2_import as ci  # noqa: E402
@@ -107,8 +107,8 @@ def i1_good() -> None:
         out = Path(tmp) / "out" / "kappa_coder2.parquet"
         blocked = raises(lambda: ci.run_import(exp, pkg, out, frozen_ok=lambda: False), SystemExit) and not out.exists()
         report = ci.run_import(exp, pkg, out, frozen_ok=lambda: True)
-        frame = pd.read_parquet(out)
-        schema = pq.read_schema(out)
+        frame = pio.read_parquet(out)
+        schema = pio.read_schema(out)
     check(blocked, "метки владельца не заморожены → импорт отказывает до чтения экспорта, файл не записан")
     check([(f.name, str(f.type)) for f in schema] == SCHEMA_LITERAL, f"Arrow-схема = литералу: {schema.names}")
     check(frame["doc_id"].tolist() == [it["id"] for it in items], "строки в порядке пакета, id K2-NNN")

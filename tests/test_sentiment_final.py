@@ -18,10 +18,10 @@ for _p in (PROJECT_ROOT / "scripts", PROJECT_ROOT / "tests"):
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import pyarrow as pa  # noqa: E402
-import pyarrow.parquet as pq  # noqa: E402
 
 import relevance_v0 as rv  # noqa: E402
 import sentiment_cv as sc  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 MODULE = PROJECT_ROOT / "scripts" / "sentiment_final.py"
 CV_BEFORE = "19f4133"          # последний коммит sentiment_cv.py до рефакторинга 2026-10-29
@@ -280,12 +280,12 @@ def g_score(m, chk) -> None:
         tmp = Path(tmp)
         kw = setup_final(m, tmp, docs, units)
         m.final_command("tfidf_lr", builder=b, **kw)
-        v5.to_parquet(tmp / "v5.parquet")
+        pio.to_parquet(v5, tmp / "v5.parquet")
         skw = dict(final_dir=kw["final_dir"], parts_dir=tmp / "parts", v5_path=tmp / "v5.parquet", builder=b,
                    identity=IDENT, env=kw["env"], changed=[], chunk=6)
         out = tmp / "scores.parquet"
         s1 = m.score_command("tfidf_lr", out=out, **skw)
-        tab = pq.read_table(out)
+        tab = pio.read_table(out)
         want = pa.schema([("doc_id", pa.string()), ("actor_type", pa.string()), ("p_neg", pa.float64()),
                           ("p_neu", pa.float64()), ("p_pos", pa.float64()), ("S", pa.float64())])
         chk(tab.schema.remove_metadata().equals(want), f"схема Arrow: {tab.schema.remove_metadata()}")
@@ -299,7 +299,7 @@ def g_score(m, chk) -> None:
         p_ru, _ = m.score_units(b, loaded, one, [par["doc_id"]])
         chk(np.array_equal(d.loc[d["doc_id"] == par["doc_id"], ["p_neg", "p_neu", "p_pos"]].to_numpy(), p_ru),
             "parallel — по ru-половине")
-        meta = json.loads(pq.read_schema(out).metadata[m.META_KEY])
+        meta = json.loads(pio.read_schema(out).metadata[m.META_KEY])
         chk(meta["stage"] == "final" and meta["model"] == "tfidf_lr" and meta["oof_commit"] == "c" * 40
             and meta["device"] == "cpu" and meta["machine"] == MACHINE and len(meta["final_sha256"]) == 64,
             "метаданные sentiment_final: стадия, модель, коммит OOF, устройство, машина, SHA-256 final.json")
@@ -307,7 +307,7 @@ def g_score(m, chk) -> None:
             and sum(s1["sanity"]["by_layer"].values()) == len(v5) and set(s1["sanity"]["by_language"]) == {"ru", "kz", "parallel"}
             and s1["chunks"] == {"total": 7, "reused": 0, "computed": 7}, f"сводка: строки, пустые, слои, языки, части {s1['chunks']}")
         s2 = m.score_command("tfidf_lr", out=tmp / "scores2.parquet", **skw)
-        chk(s2["chunks"]["reused"] == 7 and pq.read_table(tmp / "scores2.parquet").equals(tab),
+        chk(s2["chunks"]["reused"] == 7 and pio.read_table(tmp / "scores2.parquet").equals(tab),
             "повторный запуск: все части переиспользованы, тот же результат")
         docs2, units2 = synth(seed=6)
         kw2 = setup_final(m, tmp / "b", docs2, units2)

@@ -12,7 +12,6 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.compute as pc
-import pyarrow.parquet as pq
 from loguru import logger
 from sklearn.compose import ColumnTransformer
 from sklearn.feature_extraction.text import TfidfVectorizer
@@ -22,6 +21,7 @@ from sklearn.preprocessing import FunctionTransformer
 import annotation_helpers as ah
 import build_annotation_sample as bas
 import filter_and_annotate as fa
+import parquet_io as pio
 
 # 0. Пути и константы
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
@@ -135,7 +135,7 @@ MODEL_CONFIG: dict[str, dict] = {
 # 1. Разметка
 def read_labelled(path: Path) -> pa.Table:
     """Файл разметки, приведённый к LABEL_ARROW_TYPES; результат проверяется. Нет"""
-    tbl = pq.read_table(path)
+    tbl = pio.read_table(path)
     missing = [c for c in ah.LABEL_ARROW_TYPES if c not in tbl.schema.names]
     if missing:
         raise ValueError(f"{path.name}: нет колонок разметки {missing}")
@@ -185,9 +185,9 @@ def join_v5(labels: pd.DataFrame, *, v5_path: Path = V5_PATH, key: str = "doc_id
     """
     # Множество значений - с типом колонки v5: пустой список иначе получает тип null.
     # Мәндер жиыны v5 бағанының типімен.
-    id_type = pq.read_schema(v5_path).field("doc_id").type
+    id_type = pio.read_schema(v5_path).field("doc_id").type
     ids = pa.array(labels[key].astype(str).tolist(), type=id_type)
-    v5 = pq.read_table(v5_path, columns=list(V5_COLUMNS),
+    v5 = pio.read_table(v5_path, columns=list(V5_COLUMNS),
                        filters=pc.field("doc_id").isin(ids)).to_pandas()
     v5 = v5.rename(columns={"doc_id": "_v5_doc_id", **V5_RENAME})
     if v5["_v5_doc_id"].duplicated().any():

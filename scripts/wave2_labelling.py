@@ -21,13 +21,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pyarrow as pa
-import pyarrow.parquet as pq
 from loguru import logger
 
 import annotation_helpers as H
 import build_wave2_sample as bws
 import config as cfg
 import relevance_v0 as rv
+import parquet_io as pio
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 GOLD_PATH: Path = H.SAMPLE_PARQUET          # рабочий файл; правило дрейфа его не читает (load_gold)
@@ -283,7 +283,7 @@ def seal_drift(items: pd.DataFrame, out_dir: Path, nonce: str | None = None) -> 
     sealed.mkdir(parents=True, exist_ok=True)
     (sealed / DRIFT_SEALED_NAME).write_text(json.dumps({"nonce": nonce, "scheme": DRIFT_SCHEME, "lines": lines},
                                                        ensure_ascii=False, indent=2), encoding="utf-8")
-    items.to_parquet(sealed / ITEMS_SEALED_NAME, index=False)
+    pio.to_parquet(items, sealed / ITEMS_SEALED_NAME, index=False)
     prereg["drift"] = {"sha256": sha, "n": len(lines), "scheme": DRIFT_SCHEME,
                        "sealed_file": f"{bws.SEALED_DIRNAME}/{DRIFT_SEALED_NAME}",
                        "rule": "docs/WAVE2_DECISIONS_2026-10-05.md", "seeds": {"selection": DRIFT_SEED,
@@ -321,7 +321,7 @@ def load_gold() -> pd.DataFrame:
     raw = _git_blob(GOLD_COMMIT, GOLD_GIT_PATH)
     if hashlib.sha256(raw).hexdigest() != GOLD_SHA256:
         raise PinnedInputError("золото: SHA-256 blob ≠ закреплённому")
-    return pd.read_parquet(io.BytesIO(raw), columns=GOLD_COLUMNS)
+    return pio.read_parquet(raw, columns=GOLD_COLUMNS)
 
 
 def run_build(date_mode: str, out_dir: Path, smoke: bool) -> int:
@@ -331,8 +331,8 @@ def run_build(date_mode: str, out_dir: Path, smoke: bool) -> int:
         raise SystemExit("--smoke пишет только во временный каталог (--out-dir)")
     if not smoke and not identity["code_clean"]:
         raise SystemExit(f"код не закоммичен: {identity['dirty_paths'] + identity['untracked_paths']}")
-    key = pd.read_parquet(bws.WAVE2_DIR / bws.SAMPLE_PATH.name, columns=["doc_id", "order"])
-    wave2_rows = pq.read_table(V5_PATH, columns=["doc_id", "text", "date", "word_count", "source"],
+    key = pio.read_parquet(bws.WAVE2_DIR / bws.SAMPLE_PATH.name, columns=["doc_id", "order"])
+    wave2_rows = pio.read_table(V5_PATH, columns=["doc_id", "text", "date", "word_count", "source"],
                                filters=[("doc_id", "in", key["doc_id"].tolist())]).to_pandas()
     gold = load_gold()
     touched = drift_touched(gold, listed_gold_ids())
@@ -353,12 +353,12 @@ def run_pass2(coder: str, out_dir: Path) -> int:
     if not re.fullmatch(r"[a-z0-9_]+", coder):
         raise SystemExit("--coder: латиница в нижнем регистре, цифры, «_»")
     sealed = out_dir / bws.SEALED_DIRNAME
-    labelling = pd.read_parquet(out_dir / "labelling" / LABELLING_NAME)
-    items = pd.read_parquet(sealed / ITEMS_SEALED_NAME)
+    labelling = pio.read_parquet(out_dir / "labelling" / LABELLING_NAME)
+    items = pio.read_parquet(sealed / ITEMS_SEALED_NAME)
     kappa = json.loads((sealed / bws.KAPPA_SEALED_NAME).read_text(encoding="utf-8"))["doc_ids"]
     rows, mapping = kappa_pass2(labelling, items, kappa)
     write_labelling(rows, out_dir / "labelling" / f"wave2_kappa_pass2_{coder}.parquet")
-    mapping.to_parquet(sealed / PASS2_MAP_NAME.format(coder=coder), index=False)
+    pio.to_parquet(mapping, sealed / PASS2_MAP_NAME.format(coder=coder), index=False)
     logger.success("Второй проход каппы для {}: {} документов", coder, len(rows))
     return 0
 
@@ -381,7 +381,7 @@ def freeze_labels(labelling_path: Path = LABELLING_DIR / LABELLING_NAME,
                   events_path: Path = LABELLING_DIR / "wave2_for_labeling.events.jsonl",
                   frozen_dir: Path = LABELLING_DIR / FROZEN_DIRNAME, record_path: Path = FROZEN_RECORD_PATH) -> dict:
     """Снимок меток: копии файла разметки и журнала событий (один раз) и запись их SHA-256."""
-    labels = pd.read_parquet(labelling_path, columns=["doc_id", "label_sentiment"])
+    labels = pio.read_parquet(labelling_path, columns=["doc_id", "label_sentiment"])
     left = int(labels["label_sentiment"].isna().sum())
     if left or labels.empty:
         raise SystemExit(f"волна 2 не закончена (не размечено {left}) — снимок только после неё")

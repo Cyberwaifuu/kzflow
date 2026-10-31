@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import config as cfg  # noqa: E402
 import filter_and_annotate as fa  # noqa: E402  (переиспользуем функции фильтра)
 import utils  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 # Пути проекта / Жоба жолдары
 SCRIPTS_DIR: Path = Path(__file__).resolve().parent
@@ -125,7 +126,7 @@ def merge_rss_raw_layer(new_df: pd.DataFrame, path: Path) -> dict:
     old_df: pd.DataFrame | None = None
     if path.exists():
         try:
-            old_df = pd.read_parquet(path)
+            old_df = pio.read_parquet(path)
         except Exception as exc:  # noqa: BLE001
             utils.quarantine_unreadable(path, f"{type(exc).__name__}: {exc}")
             stats["quarantined_unreadable"] = True

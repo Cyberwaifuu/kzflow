@@ -14,9 +14,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pyarrow as pa
-import pyarrow.parquet as pq
 
 import config as cfg
+import parquet_io as pio
 
 V5_PATH: Path = cfg.DATA_DIR / "filtered" / "all_documents_v5.parquet"
 OUT_PATH: Path = cfg.DATA_DIR / "filtered" / "coordinated_v5.parquet"
@@ -155,7 +155,7 @@ def run(v5_path: Path = V5_PATH, out: Path = OUT_PATH) -> dict:
     """Флаг для всех комментариев v5 -> parquet (doc_id, coordinated) и сводка рядом (только агрегаты)."""
     import relevance_v0 as rv
     t0 = time.time()
-    v5 = pd.read_parquet(v5_path, columns=["doc_id", "source", "text", "date", "raw_metadata"])
+    v5 = pio.read_parquet(v5_path, columns=["doc_id", "source", "text", "date", "raw_metadata"])
     com = v5[v5["source"] == "telegram_comment"].reset_index(drop=True)
     users = com["raw_metadata"].map(lambda s: json.loads(s).get("user_hash") if isinstance(s, str) else None)
     if users.isna().any():
@@ -166,7 +166,7 @@ def run(v5_path: Path = V5_PATH, out: Path = OUT_PATH) -> dict:
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(out.name + ".tmp")
-    pq.write_table(table, tmp)
+    pio.write_table(table, tmp)
     os.replace(tmp, out)
     summary = {"run_identity": rv.run_identity(), "out": str(out),
                "params": {"min_chars": MIN_CHARS, "threshold": THRESHOLD, "window_hours": WINDOW_HOURS,

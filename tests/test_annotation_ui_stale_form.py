@@ -20,6 +20,7 @@ import pandas as pd  # noqa: E402
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
 import annotation_helpers as H  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 UI_SCRIPT = PROJECT_ROOT / "scripts" / "annotation_ui.py"
 RECALL = H.ANNOTATION_DIR / "filter_rejected_sample_2026-09-10.parquet"
@@ -85,7 +86,7 @@ def make_fixture(d: Path) -> tuple[Path, Path, int, int]:
     """Копия выборки отказов и список из двух документов A, B с разными метками (первая такая пара)."""
     data = d / "recall_copy.parquet"
     shutil.copyfile(RECALL, data)
-    df = pd.read_parquet(data)
+    df = pio.read_parquet(data)
     a = 0
     b = next(i for i in range(1, len(df)) if labels(df, i) != labels(df, a))
     order = d / "order.csv"
@@ -115,7 +116,7 @@ def stale_form_of(at: AppTest, model: dict, doc_id: str) -> None:
 
 def s1_stale_save(script: Path, d: Path) -> bool:
     data, order, a, b = make_fixture(d)
-    df0 = pd.read_parquet(data)
+    df0 = pio.read_parquet(data)
     a_id, b_id = str(df0.loc[a, "doc_id"]), str(df0.loc[b, "doc_id"])
     ok = True
     with ui_env(data, order, d / "logs"):
@@ -125,7 +126,7 @@ def s1_stale_save(script: Path, d: Path) -> bool:
         ok &= state(at, "ptr") == 1
         stale_form_of(at, a_model, a_id)
         at.button(key="nav_save").click().run()
-        df1 = pd.read_parquet(data)
+        df1 = pio.read_parquet(data)
         kept = labels(df1, b) == labels(df0, b)
         ok &= kept
         check(kept, f"S1 форма A при B на экране: метки B на диске не изменились ({labels(df0, b)} → {labels(df1, b)})")
@@ -136,7 +137,7 @@ def s1_stale_save(script: Path, d: Path) -> bool:
         ok &= refilled
         check(refilled, "S1 после отказа форма заново заполнена значениями B (w_form_doc = B)")
         at.button(key="nav_save").click().run()
-        df2 = pd.read_parquet(data)
+        df2 = pio.read_parquet(data)
         saved = progress_of(order).get(b_id, {}).get("action") == "saved" and labels(df2, b) == labels(df0, b)
         ok &= saved
         check(saved, "S1 следующий обычный щелчок сохраняет B с его метками")
@@ -145,7 +146,7 @@ def s1_stale_save(script: Path, d: Path) -> bool:
 
 def s2_not_rendered(script: Path, d: Path) -> bool:
     data, order, a, _b = make_fixture(d)
-    a_id = str(pd.read_parquet(data).loc[a, "doc_id"])
+    a_id = str(pio.read_parquet(data).loc[a, "doc_id"])
     ok = True
     with ui_env(data, order, d / "logs"):
         at = open_ui(script)
@@ -164,7 +165,7 @@ def s2_not_rendered(script: Path, d: Path) -> bool:
 
 def s3_unchanged(script: Path, d: Path) -> bool:
     data, order, a, _b = make_fixture(d)
-    a_id = str(pd.read_parquet(data).loc[a, "doc_id"])
+    a_id = str(pio.read_parquet(data).loc[a, "doc_id"])
     with ui_env(data, order, d / "logs"):
         at = open_ui(script)
         try:

@@ -16,10 +16,10 @@ if _SCRIPTS not in sys.path:
 
 import pandas as pd  # noqa: E402
 import pyarrow as pa  # noqa: E402
-import pyarrow.parquet as pq  # noqa: E402
 from loguru import logger  # noqa: E402
 
 import filter_and_annotate as fa  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 CORPUS_V4 = PROJECT_ROOT / "data" / "filtered" / "all_documents_v4.parquet"
 
@@ -82,7 +82,7 @@ def comment(cid, parent, channel, date, text):
 
 
 def write(rows: list[dict], cols: list[str], path: Path) -> None:
-    pd.DataFrame(rows, columns=cols).to_parquet(path, index=False)
+    pio.to_parquet(pd.DataFrame(rows, columns=cols), path, index=False)
 
 
 def build_input(d: Path) -> Path:
@@ -133,7 +133,7 @@ def as_opt(value) -> bool | None:
 
 
 def new_field_types(path: Path) -> dict[str, pa.DataType]:
-    schema = pq.read_schema(path)
+    schema = pio.read_schema(path)
     return {name: schema.field(name).type for name, _ in NEW_FIELDS if name in schema.names}
 
 
@@ -142,7 +142,7 @@ def k1_evidence_columns() -> None:
     d = case_dir("k1")
     out = d / "out" / "corpus.parquet"
     run_build(build_input(d), out)
-    corpus = pd.read_parquet(out).set_index("source_id")
+    corpus = pio.read_parquet(out).set_index("source_id")
 
     check(set(corpus.index) == set(EXPECTED),
           f"в корпусе ровно 13 ожидаемых документов окна (получено {sorted(corpus.index)})")
@@ -169,7 +169,7 @@ def k2_nothing_lost() -> None:
     d = case_dir("k2")
     out = d / "out" / "corpus.parquet"
     report = run_build(build_input(d), out)
-    full = pd.read_parquet(fa.derive_output_paths(out)[1])
+    full = pio.read_parquet(fa.derive_output_paths(out)[1])
 
     # 16 контент-строк: 5 + 2 поста, 6 + 3 комментария (news-посты - справочник).
     check(report["total_raw"] == 16, f"прочитано 16 контент-документов (получено {report['total_raw']})")
@@ -192,11 +192,11 @@ def k3_schema() -> None:
     d = case_dir("k3")
     out = d / "out" / "corpus.parquet"
     run_build(build_input(d), out)
-    v4 = [(f.name, f.type) for f in pq.read_schema(CORPUS_V4)]
+    v4 = [(f.name, f.type) for f in pio.read_schema(CORPUS_V4)]
     at = [n for n, _ in v4].index("matched_keywords_kz") + 1
     want = v4[:at] + NEW_FIELDS + v4[at:]
     for label, path in (("корпус", out), ("окно сбора", fa.derive_output_paths(out)[1])):
-        got = [(f.name, f.type) for f in pq.read_schema(path)]
+        got = [(f.name, f.type) for f in pio.read_schema(path)]
         check(got == want, f"{label}: поля и типы = v4 + {[n for n, _ in NEW_FIELDS]}")
 
 
@@ -212,7 +212,7 @@ def k4_degenerate() -> None:
           POST_COLS, src / "gov_posts.parquet")
     out = d / "out" / "corpus.parquet"
     run_build(src, out)
-    corpus = pd.read_parquet(out)
+    corpus = pio.read_parquet(out)
     check(len(corpus) == 2, f"только посты: оба в корпусе (получено {len(corpus)})")
     check(new_field_types(out) == want,
           f"только посты: parent_keyword_pass весь пустой, но тип bool ({new_field_types(out)})")
@@ -228,7 +228,7 @@ def k4_degenerate() -> None:
           COMMENT_COLS, src / "news_comments.parquet")
     out = d / "out" / "corpus.parquet"
     run_build(src, out)
-    corpus = pd.read_parquet(out)
+    corpus = pio.read_parquet(out)
     check(len(corpus) == 2 and not corpus["keyword_pass"].astype(bool).any()
           if "keyword_pass" in corpus.columns else False,
           f"все без ключей: корпус не пуст, 2 документа, keyword_pass везде False (строк {len(corpus)})")
@@ -238,7 +238,7 @@ def k4_degenerate() -> None:
     src.mkdir()
     out = d / "out" / "corpus.parquet"
     report = run_build(src, out)
-    check(report["after_analysis_window"] == 0 and len(pd.read_parquet(out)) == 0,
+    check(report["after_analysis_window"] == 0 and len(pio.read_parquet(out)) == 0,
           "пустой каталог: прогон проходит, корпус пуст")
     check(new_field_types(out) == want, f"пустой каталог: типы новых колонок заданы ({new_field_types(out)})")
 
@@ -249,7 +249,7 @@ def k4_degenerate() -> None:
           COMMENT_COLS, src / "news_comments.parquet")
     out = d / "out" / "corpus.parquet"
     run_build(src, out)
-    corpus = pd.read_parquet(out)
+    corpus = pio.read_parquet(out)
     check(len(corpus) == 1 and "keyword_pass" in corpus.columns
           and not bool(corpus.iloc[0]["keyword_pass"])
           and as_opt(corpus.iloc[0]["parent_keyword_pass"]) is None,
@@ -301,7 +301,7 @@ def k6_kept_reason() -> None:
     d = case_dir("k6")
     out = d / "out" / "corpus.parquet"
     run_build(build_input(d), out)
-    corpus = pd.read_parquet(out).set_index("source_id")
+    corpus = pio.read_parquet(out).set_index("source_id")
     got = {sid: json.loads(corpus.loc[sid, "raw_metadata"]).get("kept_reason")
            for sid in EXPECTED if sid in corpus.index}
     want = {sid: exp[3] for sid, exp in EXPECTED.items()}

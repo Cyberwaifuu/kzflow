@@ -12,13 +12,13 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.compute as pc
-import pyarrow.parquet as pq
 from loguru import logger
 
 import relevance_cv as rcv
 import relevance_diagnostics as rdg
 import relevance_score as rs
 import relevance_v0 as rv
+import parquet_io as pio
 
 STORE_DIR: Path = rv.PROJECT_ROOT / "models" / "embeddings_v5"
 PARTS_DIR: Path = STORE_DIR / "parts"
@@ -109,12 +109,12 @@ def write_part(part: Path, ids: list[str], units: list[str], emb: np.ndarray, me
     table = _table(ids, units, emb, dim)
     table = table.replace_schema_metadata({METADATA_KEY: json.dumps(meta, ensure_ascii=False).encode("utf-8")})
     tmp = part.with_name(part.name + ".tmp")
-    pq.write_table(table, tmp)
+    pio.write_table(table, tmp)
     os.replace(tmp, part)
 
 
 def _part_meta(path: Path) -> dict:
-    return json.loads((pq.read_schema(path).metadata or {})[METADATA_KEY])
+    return json.loads((pio.read_schema(path).metadata or {})[METADATA_KEY])
 
 
 def part_is_reusable(part: Path, meta: dict) -> bool:
@@ -134,7 +134,7 @@ def encode_batches(v5_path: Path, encode, parts_dir: Path, *, batch_docs: int = 
     """v5 батчами по batch_docs документов -> part_<i>.parquet (doc_id, unit, emb;"""
     parts_dir = Path(parts_dir)
     parts_dir.mkdir(parents=True, exist_ok=True)
-    pf = pq.ParquetFile(v5_path)
+    pf = pio.parquet_file(v5_path)
     stats = {"batches": 0, "computed": 0, "reused": 0, "docs": 0, "parallel_ru_units": 0, "seconds_computing": 0.0}
     for i, batch in enumerate(pf.iter_batches(batch_size=batch_docs, columns=list(READ_COLUMNS))):
         docs = batch.to_pandas()
@@ -173,7 +173,7 @@ def assemble(v5_path: Path, parts_dir: Path, out_path: Path, *, identity: dict, 
     dim = config["dim"]
     tables, part_ids = [], []
     for part in sorted(Path(parts_dir).glob("part_*.parquet")):
-        t = pq.read_table(part)
+        t = pio.read_table(part)
         md = json.loads((t.schema.metadata or {}).get(METADATA_KEY, b"{}"))
         rec = md.get("run_identity") or {}
         if md.get("config") != config:
@@ -191,7 +191,7 @@ def assemble(v5_path: Path, parts_dir: Path, out_path: Path, *, identity: dict, 
     dup = len(ids) - len(set(ids))
     if dup:
         raise ValueError(f"дубли doc_id в частях: {dup}")
-    v5_ids = pq.read_table(v5_path, columns=["doc_id"]).column("doc_id").to_pylist()
+    v5_ids = pio.read_table(v5_path, columns=["doc_id"]).column("doc_id").to_pylist()
     missing, extra = set(v5_ids) - set(ids), set(ids) - set(v5_ids)
     if missing or extra:
         raise ValueError(f"нет эмбеддингов для {len(missing)} документов v5, лишних {len(extra)} — досчитать (encode)")
@@ -207,11 +207,11 @@ def assemble(v5_path: Path, parts_dir: Path, out_path: Path, *, identity: dict, 
     out_path.parent.mkdir(parents=True, exist_ok=True)
     tmp = out_path.with_name(out_path.name + ".tmp")
     try:
-        pq.write_table(table, tmp)
-        back = pq.read_schema(tmp)
+        pio.write_table(table, tmp)
+        back = pio.read_schema(tmp)
         expected = store_schema(dim)
         if (back.names != expected.names or any(back.field(f.name).type != f.type for f in expected)
-                or pq.ParquetFile(tmp).metadata.num_rows != len(v5_ids)):
+                or pio.parquet_file(tmp).metadata.num_rows != len(v5_ids)):
             raise ValueError("записанный файл не совпадает со схемой хранилища")
         os.replace(tmp, out_path)
     except BaseException:
@@ -224,7 +224,7 @@ def assemble(v5_path: Path, parts_dir: Path, out_path: Path, *, identity: dict, 
 def load_store(path: Path, *, require_clean: bool = True, config: dict | None = None
                ) -> tuple[list[str], list[str], np.ndarray, dict]:
     """(doc_id, unit, эмбеддинги float16 [n, dim], метаданные). Хранилище смоука или"""
-    t = pq.read_table(path)
+    t = pio.read_table(path)
     md = json.loads((t.schema.metadata or {}).get(METADATA_KEY, b"{}"))
     if require_clean and md.get("code_clean") is not True:
         raise rv.StaleArtifact(f"{Path(path).name}: хранилище смоука или незакоммиченного кода")
@@ -282,7 +282,7 @@ def verify(v5_path: Path, store_path: Path, scored_path: Path, model: rs.Scoring
     def add(name: str, ok, detail) -> None:
         checks.append({"name": name, "ok": bool(ok), "detail": detail})
 
-    ss = pq.read_schema(store_path)
+    ss = pio.read_schema(store_path)
     md = json.loads((ss.metadata or {}).get(METADATA_KEY, b"{}"))
     cfg = md.get("config") or {}
     dim = cfg.get("dim")
@@ -298,8 +298,8 @@ def verify(v5_path: Path, store_path: Path, scored_path: Path, model: rs.Scoring
     add("config_vs_model", got == want, {"store": got, "model": want})
     if expected is None:
         return {"checks": checks, "all_ok": False, "store_metadata": md}
-    t = pq.read_table(store_path)
-    v5 = pq.read_table(v5_path, columns=list(KW_COLUMNS)).to_pandas()
+    t = pio.read_table(store_path)
+    v5 = pio.read_table(v5_path, columns=list(KW_COLUMNS)).to_pandas()
     ids, units = t.column("doc_id").to_pylist(), np.asarray(t.column("unit").to_pylist(), dtype=object)
     v5_ids = v5["doc_id"].astype(str).tolist()
     add("rows", len(ids) == len(v5_ids), {"store": len(ids), "v5": len(v5_ids)})
@@ -316,8 +316,8 @@ def verify(v5_path: Path, store_path: Path, scored_path: Path, model: rs.Scoring
     norm_dev = np.abs(np.linalg.norm(emb.astype(np.float32), axis=1) - 1.0) if len(emb) else np.zeros(0)
     add("norms", bool((norm_dev <= NORM_TOL).all()), {"max_norm_deviation": float(norm_dev.max()) if len(emb) else None,
                                                      "tol": NORM_TOL})
-    id_type = pq.read_schema(scored_path).field("doc_id").type
-    sc = pq.read_table(scored_path, columns=["doc_id", "p_on_topic"],
+    id_type = pio.read_schema(scored_path).field("doc_id").type
+    sc = pio.read_table(scored_path, columns=["doc_id", "p_on_topic"],
                        filters=pc.field("doc_id").isin(pa.array(ids, id_type))).to_pandas()
     sc_p = sc.set_index("doc_id")["p_on_topic"].reindex(ids)
     add("scored_docs", not sc_p.isna().any(), {"missing_in_scored": int(sc_p.isna().sum())})
@@ -335,8 +335,8 @@ def verify(v5_path: Path, store_path: Path, scored_path: Path, model: rs.Scoring
     if encode is not None and n_fresh > 0 and len(ids):
         idx = fresh_sample(lang, n_fresh, n_parallel, seed)
         pick = [ids[i] for i in idx]
-        docs = pq.read_table(v5_path, columns=list(READ_COLUMNS),
-                             filters=pc.field("doc_id").isin(pa.array(pick, pq.read_schema(v5_path).field("doc_id").type))
+        docs = pio.read_table(v5_path, columns=list(READ_COLUMNS),
+                             filters=pc.field("doc_id").isin(pa.array(pick, pio.read_schema(v5_path).field("doc_id").type))
                              ).to_pandas().set_index("doc_id").reindex(pick).reset_index()
         texts, _ = doc_units(docs)
         f32 = np.asarray(encode(texts), dtype=np.float32)
@@ -393,14 +393,14 @@ def encode_command(v5_path: Path, parts_dir: Path, batch_docs: int, limit: int |
     if enc.get_embedding_dimension() != config["dim"]:
         raise ValueError(f"размерность энкодера {enc.get_embedding_dimension()} ≠ hidden_size {config['dim']}")
     loaded_code = _loaded_code(smoke)
-    rows = pq.ParquetFile(v5_path).metadata.num_rows
+    rows = pio.parquet_file(v5_path).metadata.num_rows
     with renc.MemorySampler(interval_s=1.0) as mem:
         t0 = time.time()
         stats = encode_batches(v5_path, encode, parts_dir, batch_docs=batch_docs, identity=identity, v5_sha=v5_sha,
                                config=config, limit=limit)
         seconds = time.time() - t0
     per_doc = stats["seconds_computing"] / max(1, stats["docs"]) if stats["computed"] else None
-    full_rows = pq.ParquetFile(rv.V5_PATH).metadata.num_rows if rv.V5_PATH.is_file() else None
+    full_rows = pio.parquet_file(rv.V5_PATH).metadata.num_rows if rv.V5_PATH.is_file() else None
     summary = {"run_identity": identity, "smoke": smoke, "hf_hub_offline": os.environ.get("HF_HUB_OFFLINE"),
                "v5_path": str(v5_path), "input_rows": rows, "full_v5_rows": full_rows, "v5_sha256": v5_sha,
                "config": config, "parts_dir": str(parts_dir), "batch_docs": batch_docs, "limit": limit,
@@ -418,7 +418,7 @@ def assemble_command(v5_path: Path, parts_dir: Path, out: Path, summary_path: Pa
     identity = rv.run_identity()
     loaded_code = _loaded_code(smoke)
     s = assemble(v5_path, parts_dir, out, identity=identity, config=store_config(), require_clean=not smoke)
-    v5 = pq.read_table(v5_path, columns=["actor_type", "language"]).to_pandas()
+    v5 = pio.read_table(v5_path, columns=["actor_type", "language"]).to_pandas()
     summary = {"run_identity": identity, **s, "sanity": {"rows_in_v5": len(v5), "rows_out": s["rows"],
                                                          "by_layer": v5["actor_type"].value_counts().to_dict(),
                                                          "by_language": v5["language"].value_counts().to_dict()},

@@ -15,7 +15,7 @@ for _p in (PROJECT_ROOT / "scripts", PROJECT_ROOT / "tests"):
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import pyarrow as pa  # noqa: E402
-import pyarrow.parquet as pq  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 MODULE = PROJECT_ROOT / "scripts" / "sentiment_series.py"
 ALPHA = {"government": -0.0691, "blogger": -0.2978, "mass": 0.3297}   # 6649ac8
@@ -72,26 +72,26 @@ def write_inputs(d: Path, v5: pd.DataFrame, *, seed: int = 5, sent_meta: dict | 
     import relevance_score as rs
     rng = np.random.default_rng(seed)
     n = len(v5)
-    v5.to_parquet(d / "v5.parquet")
+    pio.to_parquet(v5, d / "v5.parquet")
     rel = pa.table({"doc_id": v5["doc_id"].tolist(), "actor_type": v5["actor_type"].tolist(),
                     "p_on_topic": pa.array(rng.uniform(0.01, 0.99, n).astype(np.float32), pa.float32())})
     md = {"stage": rs.STAGE, "calibration": rs.CALIBRATION_FLAG, "usage": rs.USAGE, "threshold_p_on_topic": T_V1}
-    pq.write_table(rel.replace_schema_metadata({rs.METADATA_KEY: json.dumps(md).encode()}), d / "v1.parquet")
+    pio.write_table(rel.replace_schema_metadata({rs.METADATA_KEY: json.dumps(md).encode()}), d / "v1.parquet")
     p = rng.dirichlet([1, 1, 1], n)
     sc = pa.table({"doc_id": v5["doc_id"].tolist(), "actor_type": v5["actor_type"].tolist(),
                    "p_neg": p[:, 0], "p_neu": p[:, 1], "p_pos": p[:, 2], "S": p[:, 2] - p[:, 0]})
     meta = sent_meta if sent_meta is not None else {"stage": "final", "model": "tfidf_lr", "oof_commit": "c" * 40}
-    pq.write_table(sc.replace_schema_metadata({b"sentiment_final": json.dumps(meta).encode()}), d / "scores.parquet")
+    pio.write_table(sc.replace_schema_metadata({b"sentiment_final": json.dumps(meta).encode()}), d / "scores.parquet")
     com = v5[v5["source"] == "telegram_comment"]
-    pd.DataFrame({"doc_id": com["doc_id"].to_numpy(), "coordinated": (np.arange(len(com)) % 9 == 0)}).to_parquet(d / "flags.parquet")
+    pio.to_parquet(pd.DataFrame({"doc_id": com["doc_id"].to_numpy(), "coordinated": (np.arange(len(com)) % 9 == 0)}), d / "flags.parquet")
     return dict(relevance=d / "v1.parquet", scores=d / "scores.parquet", coordinated=d / "flags.parquet", v5_path=d / "v5.parquet")
 
 
 def docs_of(d: Path) -> pd.DataFrame:
-    v5 = pd.read_parquet(d / "v5.parquet")
-    rel = pd.read_parquet(d / "v1.parquet")
-    s = pd.read_parquet(d / "scores.parquet")
-    fl = pd.read_parquet(d / "flags.parquet").set_index("doc_id")["coordinated"]
+    v5 = pio.read_parquet(d / "v5.parquet")
+    rel = pio.read_parquet(d / "v1.parquet")
+    s = pio.read_parquet(d / "scores.parquet")
+    fl = pio.read_parquet(d / "flags.parquet").set_index("doc_id")["coordinated"]
     return v5.assign(p_on_topic=rel["p_on_topic"].astype(float).to_numpy(), S=s["S"].to_numpy(),
                      coordinated=v5["doc_id"].map(fl).fillna(False).astype(bool).to_numpy(),
                      charity=charity_of(v5)).drop(columns="text")
@@ -107,7 +107,7 @@ def g_build(m, chk) -> None:
         ref = m.build_all(docs_of(d), m.relevance_meta(kw["relevance"]), threshold=T_V1)
         same = True
         for name, frame in ref.items():
-            got = pd.read_parquet(out / f"{name.replace(':', '_')}.parquet")
+            got = pio.read_parquet(out / f"{name.replace(':', '_')}.parquet")
             want = frame.reset_index(names="period").assign(period=lambda f: f["period"].astype(str))
             same &= got.equals(want)
         chk(same and set(s["variants"]) == set(ref), f"файл каждого варианта = build_all на тех же документах ({len(ref)} вариантов)")
@@ -137,23 +137,23 @@ def g_refusals(m, chk) -> None:
             kw = write_inputs(d, v5, sent_meta=meta)
             chk(raises(m.build_command, out_dir=d / "o1", **kw), f"оценки тональности {what} — отказ")
         kw = write_inputs(d, v5)
-        t = pq.read_table(kw["scores"])
-        pq.write_table(t.replace_schema_metadata({}), d / "nometa.parquet")
+        t = pio.read_table(kw["scores"])
+        pio.write_table(t.replace_schema_metadata({}), d / "nometa.parquet")
         chk(raises(m.build_command, out_dir=d / "o2", **{**kw, "scores": d / "nometa.parquet"}), "оценки без метаданных sentiment_final — отказ")
-        rel = pq.read_table(kw["relevance"])
-        pq.write_table(rel.replace_schema_metadata({b"relevance_v0": json.dumps({"calibration": "v0_single_map_platt"}).encode()}),
+        rel = pio.read_table(kw["relevance"])
+        pio.write_table(rel.replace_schema_metadata({b"relevance_v0": json.dumps({"calibration": "v0_single_map_platt"}).encode()}),
                        d / "v0.parquet")
         chk(raises(m.build_command, out_dir=d / "o3", **{**kw, "relevance": d / "v0.parquet"}), "релевантность v0 — отказ")
-        s = pq.read_table(kw["scores"])
+        s = pio.read_table(kw["scores"])
         meta = s.schema.metadata
         for what, tab in (("нет документа", s.slice(1)), ("лишний документ", pa.concat_tables([s, s.slice(0, 1).set_column(
                 0, "doc_id", pa.array(["zz"]))])), ("дубль", pa.concat_tables([s, s.slice(0, 1)]))):
-            pq.write_table(tab.replace_schema_metadata(meta), d / "bad.parquet")
+            pio.write_table(tab.replace_schema_metadata(meta), d / "bad.parquet")
             chk(raises(m.build_command, out_dir=d / "o4", **{**kw, "scores": d / "bad.parquet"}), f"оценки: {what} — отказ")
-        fl = pd.read_parquet(kw["coordinated"])
+        fl = pio.read_parquet(kw["coordinated"])
         post = v5[v5["source"] == "telegram_post"]["doc_id"].iloc[0]
         for what, f in (("нет комментария", fl.iloc[1:]), ("флаг у поста", pd.concat([fl, pd.DataFrame({"doc_id": [post], "coordinated": [False]})]))):
-            f.to_parquet(d / "badfl.parquet")
+            pio.to_parquet(f, d / "badfl.parquet")
             chk(raises(m.build_command, out_dir=d / "o5", **{**kw, "coordinated": d / "badfl.parquet"}),
                 f"флаг coordinated: {what} — отказ")
 
@@ -189,9 +189,9 @@ def g_chain(m, chk) -> None:
             "тест цепочки читает собранный каталог: deconvolution.parquet, 267 строк")
         chk("variants" not in s, "без --variants — только решения и основной ряд (каталог α — как записано)")
         bad = d / "series" / "deconvolution_no_coordinated.parquet"
-        f = pd.read_parquet(bad)
+        f = pio.read_parquet(bad)
         f.loc[5, "S_mass"] = np.nan
-        f.to_parquet(bad)
+        pio.to_parquet(f, bad)
         v = ch.run(d / "series", d / "chain_v.json", variants=True)
         summ = json.loads((d / "series" / "series_summary.json").read_text(encoding="utf-8"))
         names = {k for k in summ["variants"] if k.startswith("deconvolution:")} | {"hard_threshold"}

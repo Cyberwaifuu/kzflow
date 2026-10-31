@@ -14,7 +14,7 @@ for _p in (PROJECT_ROOT / "scripts", PROJECT_ROOT / "tests"):
 
 import pandas as pd  # noqa: E402
 import pyarrow as pa  # noqa: E402
-import pyarrow.parquet as pq  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 MODULE = PROJECT_ROOT / "scripts" / "coordination_flag.py"
 FAILURES: list[str] = []
@@ -131,9 +131,9 @@ def v5_frame() -> pd.DataFrame:
 def g_command(m, chk) -> None:
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
-        v5_frame().to_parquet(d / "v5.parquet")
+        pio.to_parquet(v5_frame(), d / "v5.parquet")
         s = m.run(d / "v5.parquet", d / "flags.parquet")
-        tab = pq.read_table(d / "flags.parquet")
+        tab = pio.read_table(d / "flags.parquet")
         want = pa.schema([("doc_id", pa.string()), ("coordinated", pa.bool_())])
         chk(tab.schema.remove_metadata().equals(want), f"схема: {tab.schema.remove_metadata()}")
         f = tab.to_pandas()

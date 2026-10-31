@@ -13,12 +13,12 @@ from unittest import mock
 import numpy as np
 import pandas as pd
 import pyarrow as pa
-import pyarrow.parquet as pq
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _SCRIPTS = str(PROJECT_ROOT / "scripts")
 if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
+import parquet_io as pio  # noqa: E402
 
 OUT_DIR: Path | None = None
 FAILURES: list[str] = []
@@ -69,7 +69,7 @@ def synth_v5(path: Path, n: int = 25, *, tag: str = "") -> pd.DataFrame:
             ("doc_id", str), ("source", str), ("actor_type", str), ("language", str), ("text", str),
             ("word_count", "int64"), ("n_keywords_self", "int64"), ("parent_keyword_pass", "boolean"),
             ("keyword_pass", bool), ("build_run_id", str), ("raw_metadata", str))})
-    pq.write_table(pa.Table.from_pandas(df, preserve_index=False), path)
+    pio.write_table(pa.Table.from_pandas(df, preserve_index=False), path)
     return df
 
 
@@ -119,7 +119,7 @@ def s1_end_to_end() -> None:
     v5 = d / "v5.parquet"
     df = synth_v5(v5)
     stats, fin, out = run_all(d, v5, fake_model())
-    t, v = pq.read_table(out), pq.read_table(v5)
+    t, v = pio.read_table(out), pio.read_table(v5)
     check(stats["batches"] == 4 and stats["computed"] == 4 and stats["docs"] == 25, f"батчи: {stats}")
     check(t.num_rows == v.num_rows and t.column("doc_id").to_pylist() == v.column("doc_id").to_pylist(),
           "строки и doc_id = v5, тот же порядок")
@@ -165,7 +165,7 @@ def s2_resume() -> None:
     v5b = d2 / "v5.parquet"
     synth_v5(v5b)
     _, _, ref = run_all(d2, v5b, fake_model())
-    a, b = pq.read_table(d / "scored.parquet"), pq.read_table(ref)
+    a, b = pio.read_table(d / "scored.parquet"), pio.read_table(ref)
     ids = a.column("doc_id").to_pylist()
     check(a.column("p_on_topic").equals(b.column("p_on_topic")) and len(ids) == len(set(ids)) == 25,
           "итог = прогон без обрыва; нет дублей и пропусков")
@@ -227,16 +227,16 @@ def s5_atomic() -> None:
     synth_v5(v5)
     sha = rs.file_sha256(v5)
     rs.score_batches(v5, fake_model(), fake_encode, d / "parts", batch_docs=7, identity=IDENT, v5_sha=sha)
-    orig = rs.pq.write_table
+    orig = rs.pio.write_table
 
     def broken(table, where, **kw):
         Path(where).write_bytes(b"half")
         raise OSError("диск")
-    rs.pq.write_table = broken
+    rs.pio.write_table = broken
     try:
         err = raises(rs.finalize, v5, d / "parts", fake_model(), d / "scored.parquet", identity=IDENT)
     finally:
-        rs.pq.write_table = orig
+        rs.pio.write_table = orig
     leftovers = sorted(p.name for p in d.iterdir() if p.name.startswith("scored"))
     check(err is not None and leftovers == [], f"сбой записи → ни итогового, ни временного файла ({leftovers})")
 
@@ -248,7 +248,7 @@ def s6_verify() -> None:
     v5 = d / "v5.parquet"
     synth_v5(v5)
     _, _, out = run_all(d, v5, fake_model())
-    t = pq.read_table(out)
+    t = pio.read_table(out)
     non = ~np.asarray(t.column("in_training").to_pylist())
     above = t.column("p_on_topic").to_numpy() >= np.float32(fake_model().threshold_p)
     layer = np.asarray(t.column("actor_type").to_pylist())
@@ -263,7 +263,7 @@ def s6_verify() -> None:
 
     def failed(table: pa.Table, reference=ref) -> set[str]:
         bad = d / "bad.parquet"
-        pq.write_table(table, bad)
+        pio.write_table(table, bad)
         r = rs.verify(v5, bad, fake_model(), reference)
         return {c["name"] for c in r["checks"] if not c["ok"]}
     check("rows" in failed(t.slice(1)), "отр. контроль: пропала строка → rows")
@@ -304,7 +304,7 @@ def s8_subset() -> None:
     v5 = d / "v5.parquet"
     df = synth_v5(v5)
     info = rs.smoke_subset(v5, d / "sub.parquet", n=10, n_parallel=0, seed=1)
-    t, v = pq.read_table(d / "sub.parquet"), pq.read_table(v5)
+    t, v = pio.read_table(d / "sub.parquet"), pio.read_table(v5)
     ids = t.column("doc_id").to_pylist()
     pos = [df["doc_id"].tolist().index(i) for i in ids]
     check(t.num_rows == 10 and pos == sorted(pos) and t.schema.equals(v.schema, check_metadata=True)
@@ -320,7 +320,7 @@ def s9_preflight() -> None:
     check(rs.preflight_parallel(v5) == [], "нет parallel → пусто")
     df.loc[3, "language"] = "parallel"
     df.loc[3, "text"] = "Только русский текст без казахской половины, совсем."
-    pq.write_table(pa.Table.from_pandas(df, preserve_index=False), v5)
+    pio.write_table(pa.Table.from_pandas(df, preserve_index=False), v5)
     check(rs.preflight_parallel(v5) == ["tg_003"], "отр. контроль: неделимый parallel → в списке")
 
 
@@ -413,7 +413,7 @@ def s12_model_hash() -> None:
     (mdir / "model.json").write_text(json.dumps(info), encoding="utf-8")
     m2 = rs.load_model(mdir, IDENT)
     again = rs.score_batches(v5, m2, fake_encode, d / "parts", batch_docs=7, identity=IDENT, v5_sha=sha)
-    md = json.loads(pq.read_schema(d / "parts" / "part_00000.parquet").metadata[rs.METADATA_KEY])
+    md = json.loads(pio.read_schema(d / "parts" / "part_00000.parquet").metadata[rs.METADATA_KEY])
     check(m2.sha256 != m1.sha256 and again["computed"] == 4 and md["model_sha256"] == m2.sha256,
           f"изменена только калибровка → другой хэш, все части пересчитаны {again}")
 
@@ -471,7 +471,7 @@ def s13_m2_scoring() -> None:
     check(m.kind == "m2" and m.head is None and m.state is not None, f"load_model: модель M2 ({m.kind})")
     encode = rs.m2_unit_scorer(rs.m2_network(m, emb), FakeTok(), m.kw)
     _, fin, out = run_all(d, v5, m, encode=encode)
-    t = pq.read_table(out)
+    t = pio.read_table(out)
     p = t.column("p_on_topic").to_numpy()
     check(np.max(np.abs(p - m2_expected_p(net, df))) < 1e-6, "p = сеть теста (токены, ключевые признаки, сигмоида, Platt)")
     meta = json.loads(t.schema.metadata[rs.METADATA_KEY])
@@ -630,7 +630,7 @@ def d1_empty() -> None:
     v5 = d / "v5.parquet"
     synth_v5(v5, n=0)
     err = raises(run_all, d, v5, fake_model())
-    t = pq.read_table(d / "scored.parquet") if (d / "scored.parquet").exists() else None
+    t = pio.read_table(d / "scored.parquet") if (d / "scored.parquet").exists() else None
     check(err is None and t is not None and t.num_rows == 0 and t.schema.names[-2:] == ["p_on_topic", "in_training"],
           f"0 строк, две новые колонки, не падение ({err})")
 

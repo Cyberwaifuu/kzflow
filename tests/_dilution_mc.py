@@ -21,6 +21,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 for _p in (PROJECT_ROOT / "scripts", PROJECT_ROOT / "tests"):
     if str(_p) not in sys.path:
         sys.path.insert(0, str(_p))
+import parquet_io as pio  # noqa: E402
 
 OUT_DIR = PROJECT_ROOT / "logs" / "estimation_mc"
 SEED0 = 8000
@@ -34,7 +35,7 @@ VARIANTS = ("true", "plain", "deconv", "thr", "ctrl", "ctrl_s")
 def inputs() -> dict:
     import _correction_mc as cm
     inp = cm.inputs()
-    kp = pd.read_parquet(cm.SCORED, columns=["keyword_pass"])["keyword_pass"].astype(bool).to_numpy()
+    kp = pio.read_parquet(cm.SCORED, columns=["keyword_pass"])["keyword_pass"].astype(bool).to_numpy()
     inp["keyword_pass"] = kp
     inp["info"]["keyword_pass_share"] = float(kp.mean())
     return inp

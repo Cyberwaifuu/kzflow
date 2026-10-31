@@ -18,8 +18,8 @@ if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 
 import pandas as pd  # noqa: E402
-import pyarrow.parquet as pq  # noqa: E402
 from loguru import logger  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 RESULTS: list[tuple[str, bool, str]] = []
 
@@ -194,11 +194,11 @@ def case_d2_raw_layer(w, tmp: Path) -> None:
     wide = pd.DataFrame([_raw_row("100", "2026-02-05"), _raw_row("101", "2026-03-05"),
                          _raw_row("102", "2026-04-05")])
     w.merge_raw_layer(wide, path)
-    check("D2 первый прогон записал 3 строки", len(pd.read_parquet(path)) == 3)
+    check("D2 первый прогон записал 3 строки", len(pio.read_parquet(path)) == 3)
 
     narrow = pd.DataFrame([_raw_row("102", "2026-04-05"), _raw_row("103", "2026-04-09")])
     stats = w.merge_raw_layer(narrow, path)
-    after = pd.read_parquet(path)
+    after = pio.read_parquet(path)
     check("D2a узкий прогон НЕ ужал файл (было 3, стало 4)", len(after) == 4,
           f"строк={len(after)}, перенесено={stats['carried_over']}, новых={stats['added']}")
     check("D2a старые строки вне нового окна сохранены",
@@ -207,11 +207,11 @@ def case_d2_raw_layer(w, tmp: Path) -> None:
           list(after["source_id"].astype(str)).count("102") == 1)
 
     # (b) колонка, лежавшая на диске, не исчезает из-за более узкого набора колонок
-    legacy = pd.read_parquet(path)
+    legacy = pio.read_parquet(path)
     legacy["legacy_note"] = "важное поле из прошлой версии"
     w.atomic_to_parquet(legacy, path)
     w.merge_raw_layer(pd.DataFrame([_raw_row("104", "2026-04-11")]), path)
-    after2 = pd.read_parquet(path)
+    after2 = pio.read_parquet(path)
     check("D2b колонка с диска пережила слияние (не повторили находку 5)",
           "legacy_note" in after2.columns, str(list(after2.columns))[-80:])
     check("D2b её значения у старых строк целы",
@@ -246,13 +246,13 @@ def case_d3_rss_layer(r, tmp: Path) -> None:
     run1 = pd.DataFrame([_rss_row("https://n.kz/a/1", "2026-03-01"),
                          _rss_row("https://n.kz/a/2", "2026-03-02")])
     r.merge_rss_raw_layer(run1, path)
-    check("D3 первый прогон записал 2 записи", len(pd.read_parquet(path)) == 2)
+    check("D3 первый прогон записал 2 записи", len(pio.read_parquet(path)) == 2)
 
     # Фид «прокрутился»: запись 1 из него выпала и больше нигде не доступна.
     run2 = pd.DataFrame([_rss_row("https://n.kz/a/2", "2026-03-02"),
                          _rss_row("https://n.kz/a/3", "2026-03-03")])
     r.merge_rss_raw_layer(run2, path)
-    after = pd.read_parquet(path)
+    after = pio.read_parquet(path)
     links = set(after["link"])
     check("D3a выпавшая из фида запись сохранена", "https://n.kz/a/1" in links)
     check("D3a новая запись добавлена", "https://n.kz/a/3" in links)
@@ -262,7 +262,7 @@ def case_d3_rss_layer(r, tmp: Path) -> None:
     empty = pd.DataFrame(columns=list(run1.columns))
     with LogCapture() as cap:
         stats = r.merge_rss_raw_layer(empty, path)
-    after2 = pd.read_parquet(path)
+    after2 = pio.read_parquet(path)
     check("D3b пустой фид НЕ стёр накопленное", len(after2) == 3, f"строк={len(after2)}")
     check("D3b и об этом сказано ERROR'ом", cap.any_contains("ERROR", "НЕ трогаю"))
     check("D3b флаг в статистике", stats["skipped_empty_feed"] is True)
@@ -434,7 +434,7 @@ def _label(df: pd.DataFrame, pos: int, sent: int, who: str, ts: str) -> None:
 def case_d7_concurrent_sessions(H, tmp: Path) -> None:
     print("\nD7 — две вкладки разметки не теряют метки (находка 22)")
     path = tmp / "sample.parquet"
-    _sample_frame().to_parquet(path, index=False)
+    pio.to_parquet(_sample_frame(), path, index=False)
 
     # обе сессии читают один и тот же файл
     tab_a = H.load_dataframe(path)
@@ -446,7 +446,7 @@ def case_d7_concurrent_sessions(H, tmp: Path) -> None:
     _label(tab_b, 1, 1, "sabina", "2026-09-06T10:05:00")
     written_b = H.atomic_save(tab_b, path)
 
-    disk = pd.read_parquet(path)
+    disk = pio.read_parquet(path)
     check("D7a метка первой вкладки пережила запись второй",
           H.to_int_or_none(disk.loc[0, "label_sentiment"]) == -1,
           f"на диске d0={disk.loc[0, 'label_sentiment']!r}")
@@ -463,7 +463,7 @@ def case_d7_concurrent_sessions(H, tmp: Path) -> None:
     H.atomic_save(tab_c, path)
     tab_d.at[2, "notes"] = "[ПРОПУЩЕН 2026-09-06T11:01:00]"   # sentiment остаётся None
     H.atomic_save(tab_d, path)
-    disk2 = pd.read_parquet(path)
+    disk2 = pio.read_parquet(path)
     check("D7b пропуск не затёр чужую метку",
           H.to_int_or_none(disk2.loc[2, "label_sentiment"]) == 0,
           f"d2={disk2.loc[2, 'label_sentiment']!r}")
@@ -475,13 +475,13 @@ def case_d7_concurrent_sessions(H, tmp: Path) -> None:
     tab_f = H.load_dataframe(path)
     _label(tab_f, 3, -1, "sabina", "2026-09-06T09:00:00")     # Заведомо старее
     H.atomic_save(tab_f, path)
-    disk3 = pd.read_parquet(path)
+    disk3 = pio.read_parquet(path)
     check("D7c более поздняя метка не перезаписана более ранней",
           H.to_int_or_none(disk3.loc[3, "label_sentiment"]) == 1,
           f"d3={disk3.loc[3, 'label_sentiment']!r} by {disk3.loc[3, 'labeled_by']!r}")
 
     # (d) другой набор doc_id -> запись отменяется, золотой набор цел.
-    labeled_before = int(pd.read_parquet(path)["label_sentiment"].notna().sum())
+    labeled_before = int(pio.read_parquet(path)["label_sentiment"].notna().sum())
     other = _sample_frame(4)
     other["doc_id"] = [f"z{i}" for i in range(4)]
     raised = False
@@ -492,7 +492,7 @@ def case_d7_concurrent_sessions(H, tmp: Path) -> None:
             raised = True
     check("D7d чужая выборка → запись ОТМЕНЕНА исключением", raised)
     check("D7d и об этом сказано ERROR", cap.any_contains("ERROR", "ОТКАЗ ЗАПИСИ"))
-    disk_after = pd.read_parquet(path)
+    disk_after = pio.read_parquet(path)
     check("D7d файл на диске не тронут: doc_id прежние",
           list(disk_after["doc_id"])[:2] == ["d0", "d1"], str(list(disk_after["doc_id"])[:3]))
     check("D7d и метки целы", int(disk_after["label_sentiment"].notna().sum()) == labeled_before,
@@ -524,16 +524,16 @@ def case_d7_schema_still_pinned(H, tmp: Path) -> None:
             fields.append(pa.field(name, pa.large_string()))
     tbl = pa.Table.from_pandas(H._frame_for_disk(frame), schema=pa.schema(fields),
                                preserve_index=False)
-    pq.write_table(tbl, path)
-    before = {f.name: str(f.type) for f in pq.read_schema(path)}
+    pio.write_table(tbl, path)
+    before = {f.name: str(f.type) for f in pio.read_schema(path)}
 
     df = H.load_dataframe(path)
     _label(df, 1, -1, "sabina", "2026-09-06T10:10:00")
     H.atomic_save(df, path)
-    after = {f.name: str(f.type) for f in pq.read_schema(path)}
+    after = {f.name: str(f.type) for f in pio.read_schema(path)}
     drift = {k: (before[k], after[k]) for k in before if before[k] != after.get(k)}
     check("D7f схема не поплыла после сохранения со слиянием", drift == {}, str(drift))
-    check("D7f метки на месте", int(pd.read_parquet(path)["label_sentiment"].notna().sum()) == 2)
+    check("D7f метки на месте", int(pio.read_parquet(path)["label_sentiment"].notna().sum()) == 2)
 
 
 
@@ -545,32 +545,32 @@ def case_d_self_inflicted(w, r, H, tmp: Path) -> None:
 
     # (1) RSS: пустой ключ link не должен вытеснять все прежние безключевые строки
     p = tmp / "rss_key.parquet"
-    pd.DataFrame([_rss_row("", "2026-03-01"), _rss_row("", "2026-03-02"),
-                  _rss_row("https://n/1", "2026-03-03")]).to_parquet(p, index=False)
+    pio.to_parquet(pd.DataFrame([_rss_row("", "2026-03-01"), _rss_row("", "2026-03-02"),
+                  _rss_row("https://n/1", "2026-03-03")]), p, index=False)
     with LogCapture():
         r.merge_rss_raw_layer(pd.DataFrame([_rss_row("", "2026-03-09")]), p)
-    after = pd.read_parquet(p)
+    after = pio.read_parquet(p)
     check("D*1 строки с пустым link не схлопнулись (было 3 + 1 новая = 4)",
           len(after) == 4, f"строк={len(after)}")
 
     # (2) web: то же самое для пустого source_id
     p2 = tmp / "web_key.parquet"
-    pd.DataFrame([_raw_row("", "2026-02-01"), _raw_row("", "2026-02-02"),
-                  _raw_row("55", "2026-02-03")]).to_parquet(p2, index=False)
+    pio.to_parquet(pd.DataFrame([_raw_row("", "2026-02-01"), _raw_row("", "2026-02-02"),
+                  _raw_row("55", "2026-02-03")]), p2, index=False)
     with LogCapture():
         w.merge_raw_layer(pd.DataFrame([_raw_row("", "2026-02-09")]), p2)
-    after2 = pd.read_parquet(p2)
+    after2 = pio.read_parquet(p2)
     check("D*2 строки с пустым source_id не схлопнулись", len(after2) == 4, f"строк={len(after2)}")
 
     # (3) web: пустой прогон не переписывает файл и не двигает типы
     p3 = tmp / "web_empty.parquet"
     base = pd.DataFrame([_raw_row("1", "2026-03-01")])
-    base.to_parquet(p3, index=False)
-    t_before = {f.name: str(f.type) for f in pq.read_schema(p3)}
+    pio.to_parquet(base, p3, index=False)
+    t_before = {f.name: str(f.type) for f in pio.read_schema(p3)}
     empty = pd.DataFrame([], columns=list(base.columns))
     with LogCapture():
         st3 = w.merge_raw_layer(empty, p3)
-    t_after = {f.name: str(f.type) for f in pq.read_schema(p3)}
+    t_after = {f.name: str(f.type) for f in pio.read_schema(p3)}
     drift = {k: (t_before[k], t_after[k]) for k in t_before if t_before[k] != t_after.get(k)}
     check("D*3 пустой прогон не тронул файл", st3.get("skipped_empty_run") is True)
     check("D*3 и типы колонок не поплыли (находка 36 не повторена)", drift == {}, str(drift))
@@ -578,7 +578,7 @@ def case_d_self_inflicted(w, r, H, tmp: Path) -> None:
     # (4) проверка слияния ловит реальную потерю ключа, а не тождество
     #     (подсовываем сортировку, которая роняет строку - guard обязан сработать)
     p4 = tmp / "web_guard.parquet"
-    pd.DataFrame([_raw_row("1", "2026-03-01"), _raw_row("2", "2026-03-02")]).to_parquet(p4, index=False)
+    pio.to_parquet(pd.DataFrame([_raw_row("1", "2026-03-01"), _raw_row("2", "2026-03-02")]), p4, index=False)
     orig_concat = pd.concat
     def lossy_concat(objs, **kw):
         out = orig_concat(objs, **kw)

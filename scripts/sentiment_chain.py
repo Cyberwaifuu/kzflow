@@ -13,6 +13,7 @@ from scipy import stats
 
 import config as cfg
 import integrity_manifest as im
+import parquet_io as pio
 
 LAG_RANGE = 7
 ALPHA = 0.05
@@ -180,7 +181,7 @@ def run_chain(frame: pd.DataFrame, *, boot: bool) -> dict:
 
 def read_series(path: Path) -> pd.DataFrame:
     """Файл ряда команды сборки рядов: колонка period и N_PERIODS суток окна анализа подряд."""
-    fr = pd.read_parquet(path)
+    fr = pio.read_parquet(path)
     periods = fr["period"].astype(str).tolist() if "period" in fr.columns else []
     if (len(periods) != N_PERIODS or periods[0] != cfg.ANALYSIS_START_LOCAL_DAY
             or periods[-1] != cfg.ANALYSIS_END_LOCAL_DAY):

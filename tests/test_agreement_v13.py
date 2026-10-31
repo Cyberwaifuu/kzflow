@@ -17,11 +17,11 @@ for _p in (PROJECT_ROOT / "scripts", PROJECT_ROOT / "tests"):
 
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
-import pyarrow.parquet as pq  # noqa: E402
 
 import _untracked_data as ud  # noqa: E402
 import annotation_helpers as H  # noqa: E402
 import coder2_package as cp  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 MODULE = PROJECT_ROOT / "scripts" / "agreement_v13.py"
 IMPORT_MODULE = PROJECT_ROOT / "scripts" / "coder2_import.py"
@@ -325,7 +325,7 @@ def main(out_dir: Path | None = None) -> None:
     lab = ag.build_labelling(k7, rows7)
     p7 = case_dir("a7") / "lab.parquet"
     ag.write_labelling(lab, p7)
-    s7 = pq.read_schema(p7)
+    s7 = pio.read_schema(p7)
     check(s7.remove_metadata().equals(ag.LABELLING_SCHEMA) and "label_relevance" in s7.names
           and "channel_or_portal" not in s7.names, "схема: слепой файл + label_relevance, канала нет")
     check(list(lab["doc_id"]) == list(k7["item_id"]) and lab[["label_relevance", "label_sentiment"]].isna().all().all(),
@@ -369,7 +369,7 @@ def main(out_dir: Path | None = None) -> None:
         except SystemExit as exc:
             return str(exc)
     check(attempt(make_export(items, labels, emb, pk.sha256, **kw), name="good") == "ok", "верный экспорт принят")
-    got = pd.read_parquet(d9 / "good.parquet")
+    got = pio.read_parquet(d9 / "good.parquet")
     check(list(got["doc_id"]) == [x["id"] for x in items] and list(got["label_relevance"]) == [labels[x["id"]][0] for x in items],
           "в выходе — id AG и метки в порядке пакета")
     part = {k: v for k, v in labels.items() if k in ("AG-001", "AG-002")}
@@ -662,7 +662,7 @@ def main(out_dir: Path | None = None) -> None:
         prereg_with_package(d)
         if name == "owner_label":
             (d / ag.LABELLING_DIRNAME).mkdir()
-            pd.DataFrame({"doc_id": ["AG-001", "AG-002"], "label_relevance": [None, "economic"]}).to_parquet(
+            pio.to_parquet(pd.DataFrame({"doc_id": ["AG-001", "AG-002"], "label_relevance": [None, "economic"]}), 
                 d / ag.LABELLING_DIRNAME / ag.LABELLING_NAME)
         elif name == "frozen":
             (d / ag.FROZEN_RECORD_NAME).write_text("{}", encoding="utf-8")
@@ -677,7 +677,7 @@ def main(out_dir: Path | None = None) -> None:
     d21e = case_dir("a21_empty")
     prereg_with_package(d21e)
     (d21e / ag.LABELLING_DIRNAME).mkdir()
-    pd.DataFrame({"doc_id": ["AG-001"], "label_relevance": [None]}).to_parquet(d21e / ag.LABELLING_DIRNAME / ag.LABELLING_NAME)
+    pio.to_parquet(pd.DataFrame({"doc_id": ["AG-001"], "label_relevance": [None]}), d21e / ag.LABELLING_DIRNAME / ag.LABELLING_NAME)
     ag.supersede_package(d21e)
     check("package" not in json.loads((d21e / ag.PREREG_NAME).read_text(encoding="utf-8")),
           "файл владельца без меток — замена разрешена")
@@ -717,7 +717,7 @@ def main(out_dir: Path | None = None) -> None:
     d_m = case_dir("mut_started_case")
     prereg_with_package(d_m)
     (d_m / ag.LABELLING_DIRNAME).mkdir()
-    pd.DataFrame({"doc_id": ["AG-001"], "label_relevance": ["economic"]}).to_parquet(d_m / ag.LABELLING_DIRNAME / ag.LABELLING_NAME)
+    pio.to_parquet(pd.DataFrame({"doc_id": ["AG-001"], "label_relevance": ["economic"]}), d_m / ag.LABELLING_DIRNAME / ag.LABELLING_NAME)
     caught = m is not None and m.supersede_package(d_m) is not None
     check(caught, "метка владельца не проверяется при замене пакета — A21 ловит")
     m = mutant(MODULE, "    return sorted(p.name for p in folder.iterdir() if p.name not in allowed) if folder.is_dir() else []\n",

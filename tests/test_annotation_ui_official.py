@@ -17,11 +17,11 @@ if _SCRIPTS not in sys.path:
 
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
-import pyarrow.parquet as pq  # noqa: E402
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
 import annotation_helpers as H  # noqa: E402
 import wave2_labelling as wl  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 UI_SCRIPT = PROJECT_ROOT / "scripts" / "annotation_ui.py"
 RECALL = H.ANNOTATION_DIR / "filter_rejected_sample_2026-09-10.parquet"
@@ -118,7 +118,7 @@ def write_order(d: Path, ids: list[str]) -> Path:
 def make_classic(d: Path) -> tuple[Path, list[str]]:
     data = d / "recall_copy.parquet"
     shutil.copyfile(RECALL, data)
-    df = pd.read_parquet(data)
+    df = pio.read_parquet(data)
     return data, [str(df.loc[p, "doc_id"]) for p in (4, 1, 7)]
 
 
@@ -167,8 +167,8 @@ def scenario(d: Path, blind: bool, script: Path = UI_SCRIPT) -> dict[str, bool]:
     path, ids = make_blind_complete(d) if blind else make_classic(d)
     order = write_order(d, ids)
     progress = order.with_suffix(".progress.json")
-    schema0 = pq.read_schema(path)
-    df0 = pd.read_parquet(path)
+    schema0 = pio.read_schema(path)
+    df0 = pio.read_parquet(path)
     r: dict[str, bool] = {}
     with ui(path, d / "logs", order, True, script) as at:
         r["opens"] = bool(state(at, "list_mode")) and not at.exception and not at.error
@@ -194,12 +194,12 @@ def scenario(d: Path, blind: bool, script: Path = UI_SCRIPT) -> dict[str, bool]:
         chosen = press(at, "btn_w_official_none")
         changed = change_label(at)
         press(at, "nav_save")
-        disk = pd.read_parquet(path).set_index(df0["doc_id"].astype(str))
+        disk = pio.read_parquet(path).set_index(df0["doc_id"].astype(str))
         r["save_writes_both"] = (chosen and changed and official_values(order) == {ids[0]: "+1", ids[1]: "none"}
                                  and H.to_int_or_none(disk.loc[ids[1], "label_sentiment"])
                                  != H.to_int_or_none(df0.set_index(df0["doc_id"].astype(str)).loc[ids[1], "label_sentiment"]))
-        r["schema_unchanged"] = (r["save_writes_both"] and pq.read_schema(path).equals(schema0, check_metadata=False)
-                                 and not [c for c in pq.read_schema(path).names if "official" in c])
+        r["schema_unchanged"] = (r["save_writes_both"] and pio.read_schema(path).equals(schema0, check_metadata=False)
+                                 and not [c for c in pio.read_schema(path).names if "official" in c])
         # «Назад» к документу 1 - сохранённая оценка в форме.
         press(at, "nav_back")
         press(at, "nav_back")

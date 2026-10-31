@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+import parquet_io as pio
 
 PROJECT_ROOT: Path = Path(__file__).resolve().parents[2]
 LIST_PATH: Path = PROJECT_ROOT / "data" / "benchmark" / "benchmark_v5_doc_ids.json"
@@ -25,12 +26,11 @@ def make_list(v5_path: Path, out_path: Path, *, n: int = LIST_N, seed: int = LIS
               words: tuple[int, int] = LIST_WORDS) -> dict:
     """n документов v5 поровну по слоям, длина в словах в границах; пишет только id. Файл есть - отказ."""
     import numpy as np
-    import pyarrow.parquet as pq
 
     out_path = Path(out_path)
     if out_path.exists():
         raise FileExistsError(f"{out_path} уже есть")
-    meta = pq.read_table(v5_path, columns=["doc_id", "actor_type", "word_count"]).to_pandas()
+    meta = pio.read_table(v5_path, columns=["doc_id", "actor_type", "word_count"]).to_pandas()
     meta = meta[meta["word_count"].between(*words)].sort_values("doc_id")
     rng = np.random.default_rng(seed)
     ids: list[str] = []
@@ -46,10 +46,9 @@ def make_list(v5_path: Path, out_path: Path, *, n: int = LIST_N, seed: int = LIS
 
 def load_texts(list_path: Path, v5_path: Path) -> tuple[list[str], list[str]]:
     """(id, тексты) в порядке списка; документа нет в v5 - ValueError."""
-    import pyarrow.parquet as pq
 
     ids = json.loads(Path(list_path).read_text(encoding="utf-8"))["doc_ids"]
-    t = pq.read_table(v5_path, columns=["doc_id", "text"], filters=[("doc_id", "in", ids)]).to_pandas()
+    t = pio.read_table(v5_path, columns=["doc_id", "text"], filters=[("doc_id", "in", ids)]).to_pandas()
     found = dict(zip(t["doc_id"].astype(str), t["text"]))
     missing = [d for d in ids if not isinstance(found.get(d), str)]
     if missing:

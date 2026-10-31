@@ -17,6 +17,7 @@ import pandas as pd  # noqa: E402
 from loguru import logger  # noqa: E402
 
 import utils as u  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 # Каталог артефактов текущего прогона. Задаётся только внутри main(), там же
 OUT_DIR: Path | None = None
@@ -84,7 +85,7 @@ def a1_append_preserves_history() -> None:
     u.save_records(recs(1, 2, 3), path, COLS)
     df = u.save_records(recs(3, 4, tag="v2"), path, COLS)
 
-    on_disk = pd.read_parquet(path)
+    on_disk = pio.read_parquet(path)
     check(sorted(on_disk["id"].tolist()) == [1, 2, 3, 4], "на диске 4 строки (1,2,3,4)")
     check(len(df) == 4, "возвращённый DataFrame — 4 строки")
     row3 = on_disk.loc[on_disk["id"] == 3, "text"].iloc[0]
@@ -95,7 +96,7 @@ def a1_append_preserves_history() -> None:
     # Пустой список по-прежнему создаёт/сохраняет файл (канал без комментариев).
     empty_path = d / "chan_comments.parquet"
     u.save_records([], empty_path, COLS)
-    check(empty_path.exists() and len(pd.read_parquet(empty_path)) == 0,
+    check(empty_path.exists() and len(pio.read_parquet(empty_path)) == 0,
           "пустой список создаёт файл с 0 строк")
 
 
@@ -127,7 +128,7 @@ def a2_corrupt_is_quarantined_not_lost() -> None:
     check(not any(lvl == "WARNING" for lvl, _ in since(m)),
           "это больше не WARNING")
 
-    on_disk = pd.read_parquet(path)
+    on_disk = pio.read_parquet(path)
     check(sorted(on_disk["id"].tolist()) == [10, 11], "новые записи записаны на место")
     check(len(df) == 2, "в непрочитанный файл слияния НЕ было")
     check(not strays(d), "temp-файлов не осталось")
@@ -158,7 +159,7 @@ def a3_interrupt_keeps_original() -> None:
 
     check(interrupted, "KeyboardInterrupt пробрасывается наружу")
     check(path.read_bytes() == before, "целевой файл побайтово НЕ изменился")
-    check(sorted(pd.read_parquet(path)["id"].tolist()) == [1, 2, 3],
+    check(sorted(pio.read_parquet(path)["id"].tolist()) == [1, 2, 3],
           "история канала (1,2,3) на месте")
     check(not strays(d), "оборванный temp удалён (BaseException-очистка)")
 

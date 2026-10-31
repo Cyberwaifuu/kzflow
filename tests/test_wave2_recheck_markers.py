@@ -14,6 +14,7 @@ if _SCRIPTS not in sys.path:
 
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 try:
     import wave2_recheck_markers as rm  # noqa: E402
@@ -110,7 +111,7 @@ def m3_fuel() -> None:
 
 
 def write_parquet(df: pd.DataFrame, path: Path) -> None:
-    df.to_parquet(path, index=False)
+    pio.to_parquet(df, path, index=False)
 
 
 def run_main(argv: list[str]) -> tuple[int | str, str, str]:

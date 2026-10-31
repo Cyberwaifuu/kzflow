@@ -18,6 +18,7 @@ from loguru import logger  # noqa: E402
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
 import annotation_helpers as H  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 UI_SCRIPT = PROJECT_ROOT / "scripts" / "annotation_ui.py"
 # Две суммы в долларах в одной строке - формула в st.markdown; плюс разметка
@@ -51,7 +52,7 @@ def make_fixture(dst: Path) -> Path:
     }
     row.update({col: None for col in H.LABEL_COLS})
     path = dst / "render_fixture.parquet"
-    pd.DataFrame([row]).to_parquet(path, index=False)
+    pio.to_parquet(pd.DataFrame([row]), path, index=False)
     return path
 
 

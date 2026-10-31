@@ -16,13 +16,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pyarrow as pa
-import pyarrow.parquet as pq
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _SCRIPTS = str(PROJECT_ROOT / "scripts")
 for _p in (_SCRIPTS, str(PROJECT_ROOT / "tests")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
+import parquet_io as pio  # noqa: E402
 
 OUT_DIR: Path | None = None
 FAILURES: list[str] = []
@@ -110,17 +110,17 @@ def r1_provenance() -> None:
     check(raises(sr.relevance_provenance, FINAL) is None, "финальный классификатор → принято")
     d = case_dir("r1")
     t = pa.table({"doc_id": ["a"], "p_on_topic": pa.array([0.5], pa.float32())})
-    pq.write_table(t.replace_schema_metadata({b"relevance_v0": json.dumps({"calibration": "other"}).encode()}), d / "v0.parquet")
-    pq.write_table(t.replace_schema_metadata({b"relevance_final": json.dumps(FINAL).encode()}), d / "final.parquet")
+    pio.write_table(t.replace_schema_metadata({b"relevance_v0": json.dumps({"calibration": "other"}).encode()}), d / "v0.parquet")
+    pio.write_table(t.replace_schema_metadata({b"relevance_final": json.dumps(FINAL).encode()}), d / "final.parquet")
     check(raises(sr.relevance_provenance, sr.relevance_meta(d / "v0.parquet")) is not None,
           "файл с ключом relevance_v0 → отказ, даже без флага калибровки")
     check(raises(sr.relevance_provenance, sr.relevance_meta(d / "final.parquet")) is None, "файл финальных оценок → принято")
     import relevance_score as rs
     md = {"stage": rs.STAGE, "calibration": rs.CALIBRATION_FLAG, "usage": rs.USAGE}
-    pq.write_table(t.replace_schema_metadata({rs.METADATA_KEY: json.dumps(md).encode()}), d / "v1.parquet")
+    pio.write_table(t.replace_schema_metadata({rs.METADATA_KEY: json.dumps(md).encode()}), d / "v1.parquet")
     check(rs.METADATA_KEY in sr.META_KEYS and raises(sr.relevance_provenance, sr.relevance_meta(d / "v1.parquet")) is None,
           "файл скоринга v1 (ключ, stage, калибровка и использование из relevance_score) → принято")
-    pq.write_table(t.replace_schema_metadata({rs.METADATA_KEY: json.dumps({**md, "stage": None}).encode()}), d / "v1x.parquet")
+    pio.write_table(t.replace_schema_metadata({rs.METADATA_KEY: json.dumps({**md, "stage": None}).encode()}), d / "v1x.parquet")
     check(raises(sr.relevance_provenance, sr.relevance_meta(d / "v1x.parquet")) is not None,
           "отр. контроль: ключ v1 без stage final → отказ")
     check(raises(sr.build_all, synth(), {"calibration": "v0_single_map_platt"}, threshold=0.3) is not None,
@@ -332,7 +332,7 @@ def _v1_source(d: Path, n: int = 300, seed: int = 3) -> Path:
                   "p_on_topic": pa.array(rng.uniform(0.001, 0.999, n).astype(np.float32), pa.float32())})
     md = {"stage": rs.STAGE, "calibration": rs.CALIBRATION_FLAG, "usage": rs.USAGE, "threshold_p_on_topic": 0.1861023650264916}
     path = d / "v1.parquet"
-    pq.write_table(t.replace_schema_metadata({rs.METADATA_KEY: json.dumps(md).encode()}), path)
+    pio.write_table(t.replace_schema_metadata({rs.METADATA_KEY: json.dumps(md).encode()}), path)
     return path
 
 
@@ -352,13 +352,13 @@ def r10_alpha_key() -> None:
     check(err is None and out.is_file(), f"оценки α записаны ({err})")
     if err is not None:
         return
-    keys = {k for k in (pq.read_schema(out).metadata or {}) if k != b"pandas"}
+    keys = {k for k in (pio.read_schema(out).metadata or {}) if k != b"pandas"}
     check(keys == {b"relevance_v1_alpha"}, f"в файле α только ключ α ({keys})")
     check(hashlib.sha256(src.read_bytes()).hexdigest() == before, "исходный файл v1 не изменён")
     meta = sr.relevance_meta(out)
     check(raises(sr.relevance_provenance, meta) is None and meta.get("alpha") == ALPHA, "происхождение α принято, α записаны")
-    s = pq.read_table(src).to_pandas().set_index("doc_id")
-    a = pq.read_table(out).to_pandas().set_index("doc_id")
+    s = pio.read_table(src).to_pandas().set_index("doc_id")
+    a = pio.read_table(out).to_pandas().set_index("doc_id")
     want = {i: 1 / (1 + math.exp(-(math.log(float(r.p_on_topic) / (1 - float(r.p_on_topic))) + ALPHA[r.actor_type])))
             for i, r in s.iterrows()}
     check(list(a.index) == list(s.index) and max(abs(a.at[i, "p_on_topic"] - v) for i, v in want.items()) < 1e-12,
@@ -371,8 +371,8 @@ def r10_alpha_key() -> None:
     same_set = all((a.at[i, "p_on_topic"] >= got_t[s.at[i, "actor_type"]]) == (float(s.at[i, "p_on_topic"]) >= t0) for i in s.index)
     check(same_set, "жёсткий порог: те же документы под α и без него")
     mixed = d / "mixed.parquet"
-    tab = pq.read_table(src)
-    pq.write_table(tab.replace_schema_metadata({**tab.schema.metadata, b"relevance_v1_alpha": json.dumps(meta).encode()}), mixed)
+    tab = pio.read_table(src)
+    pio.write_table(tab.replace_schema_metadata({**tab.schema.metadata, b"relevance_v1_alpha": json.dumps(meta).encode()}), mixed)
     check(raises(sr.relevance_meta, mixed) is not None, "смесь ключей v1 и α в одном файле → отказ")
     for what, args in (("запись поверх источника", (src, src, ALPHA)), ("файл уже есть", (src, out, ALPHA)),
                        ("α не для всех слоёв", (src, d / "x1.parquet", {"mass": 0.3})),

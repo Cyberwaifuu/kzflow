@@ -17,6 +17,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 import test_sentiment_estimate as t  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 MODULE = PROJECT_ROOT / "scripts" / "sentiment_chain.py"
 REF_FILE = PROJECT_ROOT / "tests" / "test_sentiment_estimate.py"
@@ -164,7 +165,7 @@ def g_command(m, chk) -> None:
         d = Path(tmp)
         fr = series_frame()
         for name, frame in (("deconvolution", fr), ("main", series_frame(9010))):
-            frame.assign(period=frame.index.astype(str)).reset_index(drop=True).to_parquet(d / f"{name}.parquet")
+            pio.to_parquet(frame.assign(period=frame.index.astype(str)).reset_index(drop=True), d / f"{name}.parquet")
         out = d / "chain_test.json"
         s = m.run(d, out)
         saved = json.loads(out.read_text(encoding="utf-8"))
@@ -176,7 +177,7 @@ def g_command(m, chk) -> None:
         chk(ok, "сводка: решения по deconvolution (с CBB), main — для отчёта, сиды, период, 267 строк, SHA-256 входов")
         (d / "main.parquet").unlink()
         chk(raises(m.run, d, d / "x.json"), "нет файла ряда — отказ")
-        series_frame().iloc[:200].assign(period=lambda f: f.index.astype(str)).reset_index(drop=True).to_parquet(d / "main.parquet")
+        pio.to_parquet(series_frame().iloc[:200].assign(period=lambda f: f.index.astype(str)).reset_index(drop=True), d / "main.parquet")
         chk(raises(m.run, d, d / "y.json"), "не 274 периода — отказ")
 
 

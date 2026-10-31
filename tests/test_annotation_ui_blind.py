@@ -18,11 +18,11 @@ if _SCRIPTS not in sys.path:
 
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
-import pyarrow.parquet as pq  # noqa: E402
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
 import annotation_helpers as H  # noqa: E402
 import wave2_labelling as wl  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 UI_SCRIPT = PROJECT_ROOT / "scripts" / "annotation_ui.py"
 OUT_DIR: Path | None = None
@@ -104,14 +104,14 @@ def make_blind(d: Path, prefill_drift: bool = False) -> tuple[Path, pd.DataFrame
         labelling.loc[p, "label_topic"] = json.dumps(["pensions"])
     path = d / "wave2_for_labeling.parquet"
     if prefill_drift:
-        labelling.to_parquet(path, index=False)
+        pio.to_parquet(labelling, path, index=False)
     else:
         wl.write_labelling(labelling, path)
     return path, items
 
 
 def positions(items: pd.DataFrame, labelling_path: Path) -> dict[str, int]:
-    lab = pd.read_parquet(labelling_path)
+    lab = pio.read_parquet(labelling_path)
     wave2 = items["kind"].to_numpy() == "wave2"
     com = lab["is_comment"].to_numpy()
     return {"comment": int(np.flatnonzero(wave2 & com)[0]), "post": int(np.flatnonzero(wave2 & ~com)[0]),
@@ -145,7 +145,7 @@ def as_preset(f: dict) -> tuple:
 
 def disk_labels(path: Path, pos: int) -> tuple:
     """Метки строки на диске: (тон, темы, уверенность, code-switching); темы - JSON-список."""
-    r = pd.read_parquet(path).loc[pos]
+    r = pio.read_parquet(path).loc[pos]
     sent, conf, cs = (None if H.is_missing(r[c]) else r[c]
                       for c in ("label_sentiment", "label_confidence", "label_codeswitching"))
     topics = None if H.is_missing(r["label_topic"]) else json.loads(r["label_topic"])
@@ -155,11 +155,11 @@ def disk_labels(path: Path, pos: int) -> tuple:
 def preset_scenario(d: Path, script: Path = UI_SCRIPT) -> tuple[dict[str, bool], dict]:
     """Пресеты на свежем файле разметки: клавиша (карта со страницы) -> кнопка -> форма -> Enter."""
     path, items = make_blind(d)
-    lab = pd.read_parquet(path)
+    lab = pio.read_parquet(path)
     wave2, com = items["kind"].to_numpy() == "wave2", lab["is_comment"].to_numpy()
     c1, c2 = (int(p) for p in np.flatnonzero(wave2 & com)[:2])
     p1, p2 = (int(p) for p in np.flatnonzero(wave2 & ~com)[:2])
-    schema0 = [(f.name, str(f.type)) for f in pq.read_schema(path)]
+    schema0 = [(f.name, str(f.type)) for f in pio.read_schema(path)]
     r: dict[str, bool] = {}
     with ui(path, d / "logs", script) as at:
         hk = injected_map(at)
@@ -202,7 +202,7 @@ def preset_scenario(d: Path, script: Path = UI_SCRIPT) -> tuple[dict[str, bool],
         at.multiselect(key="w_topics").set_value(["inflation"]).run()
         press(at, "btn_w_confidence_1")
         press(at, "nav_save")
-    r["schema_unchanged"] = [(f.name, str(f.type)) for f in pq.read_schema(path)] == schema0
+    r["schema_unchanged"] = [(f.name, str(f.type)) for f in pio.read_schema(path)] == schema0
     with ui(path, d / "logs", script) as at:
         go(at, p2)
         manual = as_preset(form(at))
@@ -241,7 +241,7 @@ def sha256(path: Path) -> str:
 def make_complete(d: Path) -> Path:
     """Файл разметки после конца волны: каждый документ размечен, журнал событий есть."""
     path, _ = make_blind(d / "labelling")
-    lab = pd.read_parquet(path)
+    lab = pio.read_parquet(path)
     lab["label_sentiment"] = pd.array([0] * len(lab), dtype="Int64")
     lab["label_topic"] = json.dumps(["inflation"])
     lab["label_confidence"] = pd.array([3] * len(lab), dtype="Int64")
@@ -281,7 +281,7 @@ def blind_list_scenario(d: Path, script: Path = UI_SCRIPT) -> dict[str, bool]:
     da = d / "ok"
     path = make_complete(da)
     frozen = freeze(path)
-    lab = pd.read_parquet(path)
+    lab = pio.read_parquet(path)
     posts = [int(p) for p in np.flatnonzero(~lab["is_comment"].to_numpy())]
     seq = [posts[1], posts[0]]                                # порядок списка не равен порядку файла
     ids = [f"W2-{p + 1:04d}" for p in seq]
@@ -321,7 +321,7 @@ def blind_list_scenario(d: Path, script: Path = UI_SCRIPT) -> dict[str, bool]:
     def incomplete(dc: Path) -> Path:                         # снимок верен, но в рабочем файле пропуск
         p = make_complete(dc)
         freeze(p)
-        lab = pd.read_parquet(p)
+        lab = pio.read_parquet(p)
         lab["label_sentiment"] = lab["label_sentiment"].astype("Int64")
         lab.loc[1, "label_sentiment"] = pd.NA
         p.unlink()
@@ -393,12 +393,12 @@ def main(out_dir: Path | None = None) -> None:
         at.multiselect(key="w_topics").set_value(["inflation"]).run()
         at.button(key="btn_w_confidence_3").click().run()
         at.button(key="nav_save").click().run()
-        disk = pd.read_parquet(path)
+        disk = pio.read_parquet(path)
         check(any("CODE-SWITCHING" in e.value for e in at.error) and H.is_missing(disk.loc[pos["comment"], "label_sentiment"]),
               "без ответа о code-switching — не сохранено, причина названа")
         at.button(key="btn_w_cs_yes").click().run()
         at.button(key="nav_save").click().run()
-        disk = pd.read_parquet(path)
+        disk = pio.read_parquet(path)
         r = disk.loc[pos["comment"]]
         check(r["label_codeswitching"] == "yes" and int(r["label_sentiment"]) == 0
               and H.parse_topics(r["label_topic"]) == ["inflation"] and int(r["label_confidence"]) == 3
@@ -472,10 +472,10 @@ def main(out_dir: Path | None = None) -> None:
 
     print("\n[N1] отрицательные контроли")
     dc = case_dir("classic")
-    classic = pd.read_parquet(path).assign(actor_type="mass", language="ru", channel_or_portal="@zakonkz",
+    classic = pio.read_parquet(path).assign(actor_type="mass", language="ru", channel_or_portal="@zakonkz",
                                            char_length=30, stratum_id="mass_ru")
     classic_path = dc / "classic.parquet"
-    classic.to_parquet(classic_path, index=False)
+    pio.to_parquet(classic, classic_path, index=False)
     with ui(classic_path, dc / "logs") as at:
         check("Источник / канал" in page_text(at), "файл с каналом открывается в обычном режиме и канал виден — B1 поймал бы")
         check(not ({hk.get("0"), hk.get("9")} & keys(at)), "в обычном режиме кнопок пресетов нет")

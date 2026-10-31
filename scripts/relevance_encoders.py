@@ -13,12 +13,12 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pyarrow.compute as pc
-import pyarrow.parquet as pq
 import torch
 from loguru import logger
 
 import filter_and_annotate as fa
 import relevance_v0 as rv
+import parquet_io as pio
 
 ENCODERS: dict[str, dict] = rv.MODEL_CONFIG["M3"]["encoders"]
 SMOKE_SEED: int = 42
@@ -461,11 +461,11 @@ def smoke_sample(n: int) -> pd.DataFrame:
     n документов v5, по n/10 из каждого дециля word_count (по рангу): распределение
     длины как у v5. Тексты читаются только для выбранных doc_id.
     """
-    meta = pq.read_table(rv.V5_PATH, columns=["doc_id", "word_count", "language", "actor_type"]).to_pandas()
+    meta = pio.read_table(rv.V5_PATH, columns=["doc_id", "word_count", "language", "actor_type"]).to_pandas()
     decile = (meta["word_count"].rank(method="first") * 10 / (len(meta) + 1)).astype(int)
     picked = (meta.groupby(decile, group_keys=False)
               .apply(lambda g: g.sample(n=max(1, n // 10), random_state=SMOKE_SEED)))
-    texts = pq.read_table(rv.V5_PATH, columns=["doc_id", "text"],
+    texts = pio.read_table(rv.V5_PATH, columns=["doc_id", "text"],
                           filters=pc.field("doc_id").isin(picked["doc_id"].tolist())).to_pandas()
     return picked.merge(texts, on="doc_id", how="left")
 
@@ -487,7 +487,7 @@ def v5_token_estimate(ratio: dict[str, float]) -> pd.DataFrame:
     Оценка токенов каждого документа v5 по word_count x (токенов на слово для языка),
     у parallel - две половины по половине слов. Только колонки word_count, language,
     """
-    meta = pq.read_table(rv.V5_PATH, columns=["word_count", "language", "actor_type"]).to_pandas()
+    meta = pio.read_table(rv.V5_PATH, columns=["word_count", "language", "actor_type"]).to_pandas()
     r = meta["language"].map(lambda lang: ratio.get(lang, ratio["_all"]))
     par = meta["language"] == "parallel"
     raw = np.where(par, r * meta["word_count"] / 2, r * meta["word_count"]) + 2

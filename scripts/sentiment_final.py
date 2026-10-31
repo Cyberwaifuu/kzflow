@@ -16,13 +16,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pyarrow as pa
-import pyarrow.parquet as pq
 from loguru import logger
 
 import integrity_manifest as im
 import relevance_v0 as rv
 import sentiment_cv as sc
 import sentiment_run as sr
+import parquet_io as pio
 
 FINAL_DIR: Path = rv.PROJECT_ROOT / "models" / "sentiment_v1" / "final"
 SCORES_PATH: Path = rv.PROJECT_ROOT / "data" / "filtered" / "all_documents_v5_sentiment_v1.parquet"
@@ -268,17 +268,17 @@ def read_part(path: Path, key: dict) -> pd.DataFrame | None:
     """Готовая часть скоринга, если записана с тем же ключом; иначе None."""
     if not path.is_file():
         return None
-    saved = json.loads((pq.read_schema(path).metadata or {}).get(PART_KEY, b"{}"))
+    saved = json.loads((pio.read_schema(path).metadata or {}).get(PART_KEY, b"{}"))
     if saved != key:
         logger.warning("{}: другая финальная модель, часть, машина или устройство, часть считается заново", path.name)
         return None
-    return pq.read_table(path).to_pandas()
+    return pio.read_table(path).to_pandas()
 
 
 def write_part(path: Path, part: pd.DataFrame, key: dict) -> None:
     table = pa.Table.from_pandas(part, preserve_index=False).replace_schema_metadata({PART_KEY: json.dumps(key).encode()})
     tmp = path.with_name(path.name + ".tmp")
-    pq.write_table(table, tmp)
+    pio.write_table(table, tmp)
     os.replace(tmp, path)
 
 
@@ -301,7 +301,7 @@ def score_command(model: str, *, chunk: int = CHUNK, out: Path = SCORES_PATH, fi
     builder = builder or default_builder(model, head["settings"], env["device"], sr.E5_STORE, sr.machine_of(env))
     rec, fitted = load_final(d, builder)
     final_sha = file_sha256(d / "final.json")
-    v5 = pd.read_parquet(v5_path, columns=["doc_id", "text", "language", "actor_type"])
+    v5 = pio.read_parquet(v5_path, columns=["doc_id", "text", "language", "actor_type"])
     units = v5_units(v5)
     parts_dir = Path(parts_dir)
     parts_dir.mkdir(parents=True, exist_ok=True)
@@ -338,8 +338,8 @@ def score_command(model: str, *, chunk: int = CHUNK, out: Path = SCORES_PATH, fi
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(out.name + ".tmp")
-    pq.write_table(table, tmp)
-    if not pq.read_schema(tmp).remove_metadata().equals(SCHEMA):
+    pio.write_table(table, tmp)
+    if not pio.read_schema(tmp).remove_metadata().equals(SCHEMA):
         tmp.unlink()
         raise ValueError("схема файла оценок ≠ ожидаемой")
     os.replace(tmp, out)

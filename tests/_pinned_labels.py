@@ -5,10 +5,15 @@ import contextlib
 import hashlib
 import json
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT / "scripts") not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+import parquet_io as pio  # noqa: E402
+
 PINNED: dict[str, tuple[str, str, str]] = {   # источник -> (коммит, путь, SHA-256 blob)
     "gold": ("8edec17", "data/annotation/sample_for_labeling.parquet",
              "c25bb1e55655fb61db3a9fa6e3f0f9e11a8ff76c8000dd19c53b8ca21d01ae86"),
@@ -54,14 +59,13 @@ def tampered_live_gold():
     import io
 
     import pyarrow as pa
-    import pyarrow.parquet as pq
     raw = blob("gold")
-    table = pq.read_table(io.BytesIO(raw))
+    table = pio.read_table(raw)
     df = table.to_pandas()
     on = df.index[df["label_topic"].map(lambda v: "off_topic" not in json.loads(v))]
     first = min(on, key=lambda i: df.at[i, "doc_id"])
     df.loc[first, "label_topic"] = '["off_topic"]'
     with tempfile.TemporaryDirectory(prefix="tampered_gold_") as tmp:
         path = Path(tmp) / "sample_for_labeling.parquet"
-        pq.write_table(pa.Table.from_pandas(df, schema=table.schema, preserve_index=False), path)
+        pio.write_table(pa.Table.from_pandas(df, schema=table.schema, preserve_index=False), path)
         yield path

@@ -24,6 +24,7 @@ import annotation_helpers as H
 import build_wave2_sample as bws
 import coder2_package as cp
 import wave2_labelling as wl
+import parquet_io as pio
 
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
 SEALED_DIR: Path = bws.WAVE2_DIR / bws.SEALED_DIRNAME
@@ -102,7 +103,7 @@ def load_k2_map(sealed_dir: Path = SEALED_DIR, expected_sha256: str = K2_MAP_SHA
     if digest != expected_sha256:
         raise KappaMapError(f"SHA-256 карты {digest[:16]}… ≠ записанному {expected_sha256[:16]}…: "
                             f"другая карта для каппы не используется")
-    mapping = pd.read_parquet(io.BytesIO(raw))
+    mapping = pio.read_parquet(raw)
     problems = []
     if tuple(mapping.columns) != MAP_COLUMNS:
         problems.append(f"колонки {list(mapping.columns)} ≠ {list(MAP_COLUMNS)}")
@@ -127,7 +128,7 @@ def gold_at_commit(commit: str = GOLD_COMMIT, path: str = GOLD_GIT_PATH, expecte
     digest = _sha(proc.stdout)
     if digest != expected:
         raise PreflightError(f"gold: SHA-256 {digest[:16]}… ≠ записанному {expected[:16]}…")
-    return pd.read_parquet(io.BytesIO(proc.stdout))
+    return pio.read_parquet(proc.stdout)
 
 
 def export_path(returns_dir: Path = RETURNS_DIR) -> Path:
@@ -460,7 +461,6 @@ def compute(B: int = BOOT_B, out_path: Path = RESULTS_PATH) -> dict:
     Каппа и дрейф на настоящих данных: preflight; отсечка из git = записанной; импорт уже сделан; кадр каппы
     по карте; отчёт каппы; дрейф по снимку и золоту из git. Пишет out_path (только агрегаты; не перезаписывает).
     """
-    import pyarrow.parquet as pq
     import relevance_v0 as rv
     from utils import atomic_write_json
     if out_path.exists():
@@ -474,14 +474,14 @@ def compute(B: int = BOOT_B, out_path: Path = RESULTS_PATH) -> dict:
         raise KappaComputeError("импорт не сделан: сначала wave2_kappa.py import")
     mapping = load_k2_map()
     frozen_dir = wl.LABELLING_DIR / wl.FROZEN_DIRNAME
-    frozen = pd.read_parquet(frozen_dir / wl.FROZEN_NAME)
+    frozen = pio.read_parquet(frozen_dir / wl.FROZEN_NAME)
     events = (frozen_dir / wl.FROZEN_EVENTS_NAME).read_text(encoding="utf-8").splitlines()
-    coder2 = pd.read_parquet(imported)
-    v5 = pq.read_table(wl.V5_PATH, columns=["doc_id", "actor_type"],
+    coder2 = pio.read_parquet(imported)
+    v5 = pio.read_table(wl.V5_PATH, columns=["doc_id", "actor_type"],
                        filters=[("doc_id", "in", mapping["source_id"].tolist())]).to_pandas()
     f = build_kappa_frame(mapping, frozen, coder2, dict(zip(v5["doc_id"], v5["actor_type"])), first_save_times(events))
     kap = kappa_report(f, B=B, cutoff=cutoff)
-    items = pd.read_parquet(SEALED_DIR / wl.ITEMS_SEALED_NAME)
+    items = pio.read_parquet(SEALED_DIR / wl.ITEMS_SEALED_NAME)
     sealed = json.loads((SEALED_DIR / wl.DRIFT_SEALED_NAME).read_text(encoding="utf-8"))
     drift = drift_measures(drift_frame(frozen, items, gold_at_commit(), sealed["lines"]))
     out = {"run_identity": rv.run_identity(), "rule": "docs/WAVE2_DECISIONS_2026-10-05.md (протокол каппы 2026-10-17, "

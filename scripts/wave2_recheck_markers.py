@@ -20,6 +20,7 @@ import pandas as pd
 
 import annotation_helpers as H
 import wave2_labelling as wl
+import parquet_io as pio
 
 IRONY_BOUNDARY = "W2-0718"     # первый неразмеченный документ 2026-10-16 20:29 (Астана)
 FLAGS = re.IGNORECASE
@@ -142,15 +143,15 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
-    labelling = pd.read_parquet(args.labelling, columns=["doc_id", "text", "label_sentiment", "label_topic"])
+    labelling = pio.read_parquet(args.labelling, columns=["doc_id", "text", "label_sentiment", "label_topic"])
     require_complete(labelling)
     if args.command == "irony":
         ids = irony_ids(labelling, None if args.all else IRONY_BOUNDARY)
     elif args.command == "official":
-        gold = pd.read_parquet(args.gold, columns=["doc_id", "text", "label_sentiment", "label_topic"])
+        gold = pio.read_parquet(args.gold, columns=["doc_id", "text", "label_sentiment", "label_topic"])
         ids = official_ids(labelling) + official_ids(gold)
     else:
-        gold = pd.read_parquet(args.gold, columns=["doc_id", "text", "label_sentiment", "label_topic"])
+        gold = pio.read_parquet(args.gold, columns=["doc_id", "text", "label_sentiment", "label_topic"])
         ids = fuel_ids(labelling) + fuel_ids(gold)
         found = sum(any(i.startswith(k) for i in ids) for k in KNOWN_GOLD_FUEL)
         print(f"# известные кандидаты v1.1 {', '.join(KNOWN_GOLD_FUEL)}: найдено {found} из {len(KNOWN_GOLD_FUEL)}",

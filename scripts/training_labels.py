@@ -10,11 +10,11 @@ import numpy as np
 import pandas as pd
 import pyarrow as pa
 import pyarrow.compute as pc
-import pyarrow.parquet as pq
 from sklearn.model_selection import StratifiedGroupKFold
 
 import build_wave2_sample as bws
 import relevance_v0 as rv
+import parquet_io as pio
 
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
 MANIFEST_PATH: Path = PROJECT_ROOT / "data" / "annotation" / "training_labels_manifest.json"
@@ -115,7 +115,7 @@ def _verify_sha(path: Path, expected: str, what: str) -> None:
 
 
 def _check_types(path: Path, entry: dict, key: str) -> None:
-    schema = pq.read_schema(path)
+    schema = pio.read_schema(path)
     wrong_types = {c: (str(schema.field(c).type) if c in schema.names else None)
                    for c, t in entry["label_arrow_types"].items()
                    if c not in schema.names or str(schema.field(c).type) != t}
@@ -185,7 +185,7 @@ def _check_extract(root: Path, key: str, entry: dict, w2: pd.DataFrame, items: p
         raise LabelVersionError(f"{key}: в манифесте нет выгрузки меток")
     path = root / ex["path"]
     _verify_sha(path, ex["sha256"], f"{key} (выгрузка)")
-    committed = pq.read_table(path)
+    committed = pio.read_table(path)
     if not committed.schema.equals(EXTRACT_SCHEMA):
         raise LabelVersionError(f"{key}: схема выгрузки ≠ EXTRACT_SCHEMA")
     rows = {r["item_id"]: r for r in committed.to_pylist()}
@@ -210,14 +210,14 @@ def _wave2(root: Path, key: str, entry: dict, known_v3: dict[str, str]) -> pd.Da
     _verify_sha(root / entry["design"]["path"], entry["design"]["sha256"], f"{key} (выборка)")
     _check_types(path, entry, key)
     w2 = _read(path, key)
-    items = pd.read_parquet(root / entry["items_map"]["path"])
+    items = pio.read_parquet(root / entry["items_map"]["path"])
     if len(w2) != len(items) or set(w2["doc_id"]) != set(items["item_id"]):
         raise LabelVersionError(f"{key}: строки файла ({len(w2)}) ≠ карте W2 ({len(items)})")
     drift_ids = _drift_item_ids(root, key, entry, items)
     _check_extract(root, key, entry, w2, items, known_v3)
     w2 = w2[~w2["doc_id"].isin(drift_ids)]
     w2 = w2.assign(doc_id_v3=w2["doc_id"].map(items.set_index("item_id")["source_id"]).astype(str))
-    design = pd.read_parquet(root / entry["design"]["path"])
+    design = pio.read_parquet(root / entry["design"]["path"])
     if design["doc_id"].duplicated().any() or set(design["doc_id"]) != set(w2["doc_id_v3"]):
         raise LabelVersionError(f"{key}: документы выборки ({len(design)}) ≠ документам волны 2 ({len(w2)})")
     d = design.set_index("doc_id").reindex(w2["doc_id_v3"])
@@ -263,11 +263,11 @@ def _v5_text(root: Path, manifest: dict, doc_ids: pd.Series) -> pd.Series:
         raise LabelVersionError("манифест: нет записи о корпусе v5")
     path = root / v5["path"]
     _verify_sha(path, v5["sha256"], "v5")
-    n_rows = pq.ParquetFile(path).metadata.num_rows
+    n_rows = pio.parquet_file(path).metadata.num_rows
     if n_rows != v5["rows"]:
         raise LabelVersionError(f"v5: {n_rows} строк, в манифесте {v5['rows']}")
-    ids = pa.array(doc_ids.astype(str).tolist(), type=pq.read_schema(path).field("doc_id").type)
-    found = pq.read_table(path, columns=["doc_id", "text"], filters=pc.field("doc_id").isin(ids)).to_pandas()
+    ids = pa.array(doc_ids.astype(str).tolist(), type=pio.read_schema(path).field("doc_id").type)
+    found = pio.read_table(path, columns=["doc_id", "text"], filters=pc.field("doc_id").isin(ids)).to_pandas()
     if found["doc_id"].duplicated().any():
         raise LabelVersionError("v5: doc_id не уникален")
     text = doc_ids.astype(str).map(dict(zip(found["doc_id"], found["text"])))
@@ -394,12 +394,12 @@ def build_wave2_extract(manifest_path: Path = MANIFEST_PATH, *, root: Path = PRO
     for k, e in files.items():
         if e.get("kind") == "labels":
             _verify_sha(root / e["path"], e["sha256"], k)
-            ids = pq.read_table(root / e["path"], columns=["doc_id", "doc_id_v3"]).to_pandas()
+            ids = pio.read_table(root / e["path"], columns=["doc_id", "doc_id_v3"]).to_pandas()
             known_v3.update(zip(ids["doc_id"].astype(str), ids["doc_id_v3"].astype(str)))
     path = root / entry["path"]
     _verify_sha(path, entry["sha256"], key)
     _verify_sha(root / entry["items_map"]["path"], entry["items_map"]["sha256"], f"{key} (карта W2)")
-    return _extract_table(_read(path, key), pd.read_parquet(root / entry["items_map"]["path"]), known_v3, key)
+    return _extract_table(_read(path, key), pio.read_parquet(root / entry["items_map"]["path"]), known_v3, key)
 
 
 def write_wave2_extract(out_path: Path = EXTRACT_PATH, manifest_path: Path = MANIFEST_PATH, *,
@@ -410,9 +410,9 @@ def write_wave2_extract(out_path: Path = EXTRACT_PATH, manifest_path: Path = MAN
         raise FileExistsError(f"{out_path} уже есть")
     tbl = build_wave2_extract(manifest_path, root=root)
     tmp = out_path.with_name(out_path.name + ".tmp")
-    pq.write_table(tbl, tmp)
+    pio.write_table(tbl, tmp)
     os.replace(tmp, out_path)
-    if not pq.read_schema(out_path).equals(EXTRACT_SCHEMA):
+    if not pio.read_schema(out_path).equals(EXTRACT_SCHEMA):
         raise LabelVersionError(f"{out_path.name}: схема после записи ≠ EXTRACT_SCHEMA")
     return hashlib.sha256(out_path.read_bytes()).hexdigest()
 
@@ -432,6 +432,6 @@ if __name__ == "__main__":
     ex.add_argument("--out", type=Path, default=EXTRACT_PATH)
     args = parser.parse_args()
     digest = write_wave2_extract(args.out)
-    t = pq.read_table(args.out)
+    t = pio.read_table(args.out)
     n_on = sum(rv.parse_on_topic(v) for v in t.column("label_topic").to_pylist())
     print(f"{args.out}: строк {t.num_rows}, on-topic {n_on}, SHA-256 {digest}")

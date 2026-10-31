@@ -34,7 +34,6 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pyarrow as pa
-import pyarrow.parquet as pq
 from loguru import logger
 
 import annotation_helpers as H
@@ -45,6 +44,7 @@ import training_labels as TL
 import wave2_kappa as wk
 import wave2_labelling as wl
 from utils import atomic_write_json
+import parquet_io as pio
 
 PROJECT_ROOT: Path = Path(__file__).resolve().parent.parent
 AGREE_DIR: Path = PROJECT_ROOT / TL.AGREEMENT_DIR_REL
@@ -409,7 +409,7 @@ def seal_draw(key: pd.DataFrame, report: dict, out_dir: Path, nonce: str | None 
                                      "order_seed": ORDER_SEED}}
     atomic_write_json(prereg, prereg_path, default=bws.fa._json_default)
     stored = json.loads((sealed / COMMIT_SEALED_NAME).read_text(encoding="utf-8"))
-    back = pd.read_parquet(sealed / KEY_SEALED_NAME)
+    back = pio.read_parquet(sealed / KEY_SEALED_NAME)
     if bws.commitment(stored["nonce"], commitment_lines(back)) != sha:
         raise RuntimeError("хеш запечатанного ключа не сходится")
     leaks = public_leaks(out_dir)
@@ -422,7 +422,7 @@ def verify_sealed_key(out_dir: Path = AGREE_DIR) -> pd.DataFrame:
     """Ключ из sealed/, если его хеш с солью = записанному. / Мөрленген кілт."""
     prereg = json.loads((out_dir / PREREG_NAME).read_text(encoding="utf-8"))
     stored = json.loads((out_dir / SEALED_DIRNAME / COMMIT_SEALED_NAME).read_text(encoding="utf-8"))
-    key = pd.read_parquet(out_dir / SEALED_DIRNAME / KEY_SEALED_NAME)
+    key = pio.read_parquet(out_dir / SEALED_DIRNAME / KEY_SEALED_NAME)
     if bws.commitment(stored["nonce"], commitment_lines(key)) != prereg["sample"]["commitment_sha256"]:
         raise SystemExit("ключ в sealed/ не совпадает с записанным хешем")
     return key.sort_values("order").reset_index(drop=True)
@@ -522,7 +522,7 @@ def freeze_labels(labelling_path: Path, events_path: Path, frozen_dir: Path, rec
         raise SystemExit(f"{record_path.name}: снимок уже есть — пишется один раз")
     if not events_path.is_file():
         raise SystemExit(f"{events_path.name}: нет журнала событий — замораживать нечего")
-    labels = pd.read_parquet(labelling_path, columns=["doc_id", "label_sentiment", "label_relevance"])
+    labels = pio.read_parquet(labelling_path, columns=["doc_id", "label_sentiment", "label_relevance"])
     frozen_dir.mkdir(parents=True, exist_ok=True)
     (frozen_dir / FROZEN_NAME).write_bytes(labelling_path.read_bytes())
     (frozen_dir / FROZEN_EVENTS_NAME).write_bytes(events_path.read_bytes())
@@ -784,7 +784,7 @@ def package_pdf_problems(record: dict, pdfs: dict[str, Path]) -> list[str]:
 def calibration_check(v5_path: Path = rv.V5_PATH) -> dict:
     """Документы калибровки на настоящих данных: есть в v5, вне размеченных и их почти-копий, языки (счётчики)."""
     ids = list(CALIBRATION)
-    v5 = pq.read_table(v5_path, columns=["doc_id", "text", "language"], filters=[("doc_id", "in", ids)]).to_pandas()
+    v5 = pio.read_table(v5_path, columns=["doc_id", "text", "language"], filters=[("doc_id", "in", ids)]).to_pandas()
     labels = TL.load_training_labels()
     lab_sh = {d: bws.shingle_set(t) for d, t in zip(labels["doc_id_v3"].astype(str), labels["text"])}
     pairs = bws.near_duplicate_pairs(lab_sh, [(d, bws.shingle_set(t)) for d, t in zip(v5["doc_id"], v5["text"])])
@@ -858,7 +858,7 @@ def brief_html(brief_md: str, docs: list[dict], codebook_md: str, sheet_md: str)
 def calibration_docs(out_dir: Path) -> list[dict]:
     """10 документов калибровки с метками основного разметчика и причинами; метка ≠ ответу случая или нет причины - стоп."""
     folder = out_dir / CALIB_DIRNAME
-    lab = pd.read_parquet(folder / CALIB_LABELLING_NAME)
+    lab = pio.read_parquet(folder / CALIB_LABELLING_NAME)
     cmap = {x["item_id"]: x for x in json.loads((folder / CALIB_MAP_NAME).read_text(encoding="utf-8"))["items"]}
     reasons = {int(k): v for k, v in json.loads((folder / CALIB_ANSWERS_NAME).read_text(encoding="utf-8")).items()}
     docs, owner = [], {}
@@ -914,7 +914,7 @@ def calibration_key(seed: int = CALIB_ORDER_SEED) -> pd.DataFrame:
 
 # 8. Команды / Командалар
 def scored_metadata(path: Path) -> dict:
-    md = pq.read_schema(path).metadata or {}
+    md = pio.read_schema(path).metadata or {}
     if SCORED_KEY not in md:
         raise SystemExit(f"{path}: нет метаданных {SCORED_KEY.decode()} (скоринг v1 не выполнен?)")
     meta = json.loads(md[SCORED_KEY])
@@ -924,7 +924,7 @@ def scored_metadata(path: Path) -> dict:
 
 
 def v5_rows(doc_ids: list[str]) -> pd.DataFrame:
-    return pq.read_table(rv.V5_PATH, columns=["doc_id", "text", "date", "word_count", "source"],
+    return pio.read_table(rv.V5_PATH, columns=["doc_id", "text", "date", "word_count", "source"],
                          filters=[("doc_id", "in", list(doc_ids))]).to_pandas()
 
 
@@ -950,7 +950,7 @@ def run_draw(scored: Path, out_dir: Path) -> int:
     problems = check_bands(json.loads(bands_path.read_text(encoding="utf-8")), meta, scored_sha)
     if problems:
         raise SystemExit(f"{BANDS_RECORD_NAME} не совпадает с файлом скоринга: {problems}")
-    docs = pq.read_table(scored, columns=["doc_id", "actor_type", "p_on_topic", "in_training", "text", "source",
+    docs = pio.read_table(scored, columns=["doc_id", "actor_type", "p_on_topic", "in_training", "text", "source",
                                           "language", "word_count"]).to_pandas()
     labels = TL.load_training_labels()
     labelled = set(labels["doc_id_v3"].astype(str))
@@ -1049,7 +1049,7 @@ def supersede_package(out_dir: Path) -> dict | None:
         return None
     owner_path = out_dir / LABELLING_DIRNAME / LABELLING_NAME
     started = [p.name for p in (out_dir / FROZEN_RECORD_NAME, out_dir / RETURNS_DIRNAME) if p.exists()]
-    if owner_path.is_file() and pd.read_parquet(owner_path, columns=["label_relevance"])["label_relevance"].notna().any():
+    if owner_path.is_file() and pio.read_parquet(owner_path, columns=["label_relevance"])["label_relevance"].notna().any():
         started.append(f"{LABELLING_NAME}: есть метки")
     if started:
         raise SystemExit(f"разметка уже началась ({started}) — пакет не заменяется")
@@ -1086,7 +1086,7 @@ def run_package(out_dir: Path, pdfs: dict[str, Path], supersede: bool = False) -
     owner_path = out_dir / LABELLING_DIRNAME / LABELLING_NAME
     if owner_path.is_file():
         shown = ["doc_id", "text", "date", "word_count", "is_comment"]
-        if pd.read_parquet(owner_path, columns=shown).to_dict("list") != lab[shown].to_dict("list"):
+        if pio.read_parquet(owner_path, columns=shown).to_dict("list") != lab[shown].to_dict("list"):
             raise SystemExit("документы пакета ≠ файлу владельца (тексты, даты, порядок)")
     items = package_items(lab)
     page = render_page(items)
@@ -1192,9 +1192,9 @@ def run_compute(out_dir: Path, out_path: Path = RESULTS_PATH, B: int = BOOT_B) -
     key = verify_sealed_key(out_dir)
     rec = json.loads((out_dir / FROZEN_RECORD_NAME).read_text(encoding="utf-8"))
     fdir = out_dir / LABELLING_DIRNAME / FROZEN_DIRNAME
-    owner = pd.read_parquet(fdir / rec["labels_file"])
+    owner = pio.read_parquet(fdir / rec["labels_file"])
     events = (fdir / rec["events_file"]).read_text(encoding="utf-8").splitlines()
-    coder = pd.read_parquet(out_dir / RETURNS_DIRNAME / IMPORT_NAME)
+    coder = pio.read_parquet(out_dir / RETURNS_DIRNAME / IMPORT_NAME)
     order_ids = key["item_id"].tolist()
     if list(owner["doc_id"]) != order_ids or list(coder["doc_id"]) != order_ids:
         raise SystemExit("позиции снимка или импорта не совпадают с порядком пакета")

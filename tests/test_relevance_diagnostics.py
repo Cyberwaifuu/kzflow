@@ -7,6 +7,7 @@ import sys
 import tempfile
 import types
 from pathlib import Path
+from unittest import mock
 
 import numpy as np
 import pandas as pd
@@ -220,15 +221,19 @@ def k5_provenance() -> None:
     check("scripts/relevance_report.py" not in rd.changed_code("bc9b88a", "869d25e")
           and "scripts/relevance_report.py" in raw("bc9b88a", "869d25e"),
           "генератор отчёта исключён, хотя git видит его изменение")
-    reviewed = {"scripts/relevance_encoders.py", "scripts/sentiment_finetune.py"}
-    check(rd.changed_code("488a7ce", "795e8ee") == [] and reviewed <= set(raw("488a7ce", "795e8ee")),
-          "просмотренные изменения (blob = записанному в REVIEWED_CHANGES) не флагуются, хотя git их видит")
-    check(all(rd.blob_of(p, None) == rd.blob_of(p, "795e8ee") == rd.REVIEWED_CHANGES[p] for p in sorted(reviewed)),
-          "blob рабочего дерева и коммита = записанному")
+    # Просмотр 2026-10-22: blob версий 795e8ee - литералы; relevance_encoders позже закреплён заново (parquet_io).
+    reviewed = {"scripts/relevance_encoders.py": "4b5d6a8cdb1f9f317a174c34ae192e3021cb50d7",
+                "scripts/sentiment_finetune.py": "7ad36098c207fd91cd82e3f1c7de1ebc2ef94430"}
+    with mock.patch.dict(rd.REVIEWED_CHANGES, reviewed):
+        check(rd.changed_code("488a7ce", "795e8ee") == [] and set(reviewed) <= set(raw("488a7ce", "795e8ee")),
+              "просмотренные изменения (blob = записанному в REVIEWED_CHANGES) не флагуются, хотя git их видит")
+    check(all(rd.blob_of(p, "795e8ee") == sha for p, sha in reviewed.items())
+          and all(rd.blob_of(p, None) == rd.REVIEWED_CHANGES[p] for p in sorted(reviewed)),
+          "blob коммита = записанному при просмотре; blob рабочего дерева = закреплённому сейчас")
     saved = rd.REVIEWED_CHANGES
     try:
         rd.REVIEWED_CHANGES = dict.fromkeys(saved, "0" * 40)
-        check(set(rd.changed_code("488a7ce", "795e8ee")) == reviewed, "отр. контроль: другой blob → снова изменение")
+        check(set(rd.changed_code("488a7ce", "795e8ee")) == set(reviewed), "отр. контроль: другой blob → снова изменение")
     finally:
         rd.REVIEWED_CHANGES = saved
     check(rd.oof_name("m3|e5-small|long=b|kw=self+parent") == "oof_m3_e5-small" and rd.oof_name("m1|kw=self") == "oof_m1",

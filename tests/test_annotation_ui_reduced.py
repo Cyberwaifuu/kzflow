@@ -16,10 +16,10 @@ if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 
 import pandas as pd  # noqa: E402
-import pyarrow.parquet as pq  # noqa: E402
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
 import annotation_helpers as H  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 UI_SCRIPT = PROJECT_ROOT / "scripts" / "annotation_ui.py"
 OUT_DIR: Path | None = None
@@ -111,7 +111,7 @@ def make_reduced(d: Path) -> Path:
 
 
 def disk_row(path: Path, pos: int) -> dict:
-    r = pd.read_parquet(path).loc[pos]
+    r = pio.read_parquet(path).loc[pos]
     return {c: (None if H.is_missing(r[c]) else r[c]) for c in
             ("label_relevance", "label_sentiment", "label_topic", "label_confidence", "label_codeswitching",
              "labeled_at")}
@@ -199,7 +199,7 @@ def main(out_dir: Path | None = None) -> None:
     d6 = OUT_DIR / "r2"                       # файл сценария R2-R4, не пересоздаётся
     path6 = d6 / "agreement_v13_for_labeling.parquet"
     import agreement_v13 as ag
-    schema = pq.read_schema(path6)
+    schema = pio.read_schema(path6)
     check(schema.field("label_relevance").type == ag.LABELLING_SCHEMA.field("label_relevance").type
           and str(schema.field("label_relevance").type) == "large_string",
           "label_relevance — large_string после сохранений")

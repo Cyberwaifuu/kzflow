@@ -16,7 +16,7 @@ if str(PROJECT_ROOT / "scripts") not in sys.path:
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import pyarrow as pa  # noqa: E402
-import pyarrow.parquet as pq  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 FAILURES: list[str] = []
 QUIET = False
@@ -77,7 +77,7 @@ def h1_share(sh) -> None:
 def synth_frame(d: Path) -> tuple[Path, Path, pd.DataFrame]:
     rows = [{"doc_id": f"v{i:03d}", "actor_type": LAYERS[i % 3], "in_training": i < 6} for i in range(60)]
     v0 = pd.DataFrame(rows)
-    pq.write_table(pa.Table.from_pandas(v0, preserve_index=False), d / "v0.parquet")
+    pio.write_table(pa.Table.from_pandas(v0, preserve_index=False), d / "v0.parquet")
     nd = ["v010", "v011"]
     frame = v0[~v0["in_training"] & ~v0["doc_id"].isin(nd)]
     design = {"counts": {"frame": int(len(frame))},
@@ -103,7 +103,7 @@ def scored(d: Path, frame: pd.DataFrame, p_by_layer: dict, *, key: bytes = b"rel
     t = pa.table({"doc_id": f["doc_id"].tolist(), "actor_type": f["actor_type"].tolist(),
                   "p_on_topic": pa.array([p_by_layer[a] for a in f["actor_type"]], pa.float32())})
     path = d / f"scored_{len(list(d.glob('scored_*')))}.parquet"
-    pq.write_table(t.replace_schema_metadata({key: json.dumps({"stage": "final"}).encode()}), path)
+    pio.write_table(t.replace_schema_metadata({key: json.dumps({"stage": "final"}).encode()}), path)
     return path
 
 

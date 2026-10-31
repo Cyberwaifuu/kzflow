@@ -22,6 +22,7 @@ from loguru import logger  # noqa: E402
 
 import build_annotation_sample as bas  # noqa: E402
 import filter_and_annotate as fa  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 # Каталог артефактов текущего прогона: его задаёт только main() и возвращает
 # прежнее значение в finally. None вне прогона.
@@ -81,14 +82,14 @@ def build_corpus_input(d: Path) -> Path:
     posts.append({"id": 777, "channel": "@alpha", "date": "2026-03-11T09:00:00+00:00",
                   "text": "Курс тенге и цены на бензин обсудили сегодня подробно",
                   "actor_type": "government", "views": 1, "forwards": 0, "replies_count": 1})
-    pd.DataFrame(posts, columns=POST_COLS).to_parquet(src / "alpha_posts.parquet", index=False)
-    pd.DataFrame(
+    pio.to_parquet(pd.DataFrame(posts, columns=POST_COLS), src / "alpha_posts.parquet", index=False)
+    pio.to_parquet(pd.DataFrame(
         [{"id": 777, "parent_post_id": 100, "channel": "@alpha",
           "date": "2026-03-12T09:00:00+00:00",
           "text": "Согласен, налоги и тарифы растут быстрее зарплаты",
           "actor_type": "mass", "user_hash": "h1"}],
         columns=COMMENT_COLS,
-    ).to_parquet(src / "alpha_comments.parquet", index=False)
+    ), src / "alpha_comments.parquet", index=False)
     return src
 
 
@@ -107,8 +108,8 @@ def d1_deterministic_doc_id() -> None:
     src = build_corpus_input(d)
     first = fa.run(input_dir=src, output=d / "run1" / "c.parquet", argv=["t"])
     second = fa.run(input_dir=src, output=d / "run2" / "c.parquet", argv=["t"])
-    a = pd.read_parquet(d / "run1" / "c.parquet")
-    b = pd.read_parquet(d / "run2" / "c.parquet")
+    a = pio.read_parquet(d / "run1" / "c.parquet")
+    b = pio.read_parquet(d / "run2" / "c.parquet")
 
     check(len(a) > 0 and len(a) == len(b), f"оба прогона дали по {len(a)} документов")
     check(list(a["doc_id"]) == list(b["doc_id"]),
@@ -154,7 +155,7 @@ def d2_sampler_refuses_to_clobber_labels() -> None:
     check(ok, "несуществующий путь — записывать можно")
 
     labeled = d / "labeled.parquet"
-    labeled_frame(5, 5).to_parquet(labeled, index=False)
+    pio.to_parquet(labeled_frame(5, 5), labeled, index=False)
     before = labeled.read_bytes()
     raised = None
     try:
@@ -169,7 +170,7 @@ def d2_sampler_refuses_to_clobber_labels() -> None:
 
     # Частичная разметка тоже защищена.
     partial = d / "partial.parquet"
-    labeled_frame(1, 5).to_parquet(partial, index=False)
+    pio.to_parquet(labeled_frame(1, 5), partial, index=False)
     raised2 = None
     try:
         bas.check_output_safe(partial, force=False)
@@ -179,7 +180,7 @@ def d2_sampler_refuses_to_clobber_labels() -> None:
 
     # Пустой (неразмеченный) файл перезаписывается, но громко.
     empty = d / "empty_labels.parquet"
-    labeled_frame(0, 5).to_parquet(empty, index=False)
+    pio.to_parquet(labeled_frame(0, 5), empty, index=False)
     m = mark()
     ok2 = True
     try:
@@ -191,7 +192,7 @@ def d2_sampler_refuses_to_clobber_labels() -> None:
 
     # Чужой формат - отказ, а не молчаливая перезапись.
     alien = d / "alien.parquet"
-    pd.DataFrame([{"a": 1}]).to_parquet(alien, index=False)
+    pio.to_parquet(pd.DataFrame([{"a": 1}]), alien, index=False)
     raised3 = None
     try:
         bas.check_output_safe(alien, force=False)
@@ -254,7 +255,7 @@ def d2b_backup_before_write() -> None:
         return dst
 
     target = d / "labeled.parquet"
-    labeled_frame(3, 5).to_parquet(target, index=False)
+    pio.to_parquet(labeled_frame(3, 5), target, index=False)
     original = target.read_bytes()
 
     # Подмены живут ровно на время run() и снимаются на любом пути.
@@ -480,7 +481,7 @@ def synthetic_corpus(path: Path, per_cell: int = 60) -> Path:
                     "actor_type": actor, "language": lang, "is_codeswitched": lang == "mixed",
                     "channel_or_portal": f"@{actor}_{i % 10}",
                 })
-    pd.DataFrame(rows).to_parquet(path, index=False)
+    pio.to_parquet(pd.DataFrame(rows), path, index=False)
     return path
 
 
@@ -539,7 +540,7 @@ def s3_window_by_local_day() -> None:
              "char_length": 71, "actor_type": "mass", "language": "ru", "is_codeswitched": False,
              "channel_or_portal": "@x"} for k, v in dates.items()]
     src = d / "edges.parquet"
-    pd.DataFrame(rows).to_parquet(src, index=False)
+    pio.to_parquet(pd.DataFrame(rows), src, index=False)
     elig, diag = bas.load_eligible(src)
     got = set(elig["doc_id"])
     check(got == {"in_start", "in_end"}, f"в окне ровно два края по местному дню: {sorted(got)}")
@@ -555,7 +556,7 @@ def s4_day_basis() -> None:
     check(bas.parse_args([*REQ_ARGS, "--day-basis", "utc"]).day_basis == "utc",
           "--day-basis utc принимается")
     v1 = bas.FILTERED_DIR / "all_documents.parquet"
-    gold = set(pd.read_parquet(bas.DEFAULT_OUT_PARQUET, columns=["doc_id"])["doc_id"])
+    gold = set(pio.read_parquet(bas.DEFAULT_OUT_PARQUET, columns=["doc_id"])["doc_id"])
     overlap = {}
     for basis in ("utc", "local"):
         elig, _ = bas.load_eligible(v1, day_basis=basis)

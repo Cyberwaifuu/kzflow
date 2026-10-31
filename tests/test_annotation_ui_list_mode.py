@@ -18,11 +18,11 @@ if _SCRIPTS not in sys.path:
     sys.path.insert(0, _SCRIPTS)
 
 import pandas as pd  # noqa: E402
-import pyarrow.parquet as pq  # noqa: E402
 from loguru import logger  # noqa: E402
 from streamlit.testing.v1 import AppTest  # noqa: E402
 
 import annotation_helpers as H  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 UI_SCRIPT = PROJECT_ROOT / "scripts" / "annotation_ui.py"
 RECALL = H.ANNOTATION_DIR / "filter_rejected_sample_2026-09-10.parquet"
@@ -104,7 +104,7 @@ def make_fixture(d: Path) -> tuple[Path, Path]:
     """Копия recall-выборки С метками (перепроверка идёт по размеченному) и список."""
     data = d / "recall_copy.parquet"
     shutil.copyfile(RECALL, data)
-    df = pd.read_parquet(data)
+    df = pio.read_parquet(data)
     order = d / "order.csv"
     with order.open("w", encoding="utf-8", newline="") as fh:
         w = csv.writer(fh)
@@ -122,9 +122,9 @@ def progress_of(order: Path) -> dict:
 def u1_to_u5_list_mode() -> None:
     d = case_dir("u1")
     data, order = make_fixture(d)
-    df0 = pd.read_parquet(data)
+    df0 = pio.read_parquet(data)
     ids = [df0.loc[p, "doc_id"] for p in LIST_POS]
-    schema0 = pq.read_schema(data)
+    schema0 = pio.read_schema(data)
     with script_argv("--input", str(data), "--order-file", str(order)), isolated_ui(d / "logs"):
         print("\nU1. --order-file: обход списка, приоритет, правила, счётчик")
         at = open_ui()
@@ -156,12 +156,12 @@ def u1_to_u5_list_mode() -> None:
         if state(at, "w_topics") and "off_topic" in state(at, "w_topics"):
             at.multiselect(key="w_topics").set_value(["other"]).run()
         at.button(key="nav_save").click().run()
-        df1 = pd.read_parquet(data)
+        df1 = pio.read_parquet(data)
         check(H.to_int_or_none(df1.loc[LIST_POS[1], "label_sentiment"]) == new_sent,
               f"строка {LIST_POS[1]}: тональность {old_sent} → {new_sent}")
         others = [i for i in range(len(df0)) if i != LIST_POS[1]]
         check(df1.loc[others].equals(df0.loc[others]), "остальные строки не изменились")
-        check(pq.read_schema(data).equals(schema0, check_metadata=False), "схема Arrow не изменилась")
+        check(pio.read_schema(data).equals(schema0, check_metadata=False), "схема Arrow не изменилась")
         check(progress_of(order).get(ids[1], {}).get("action") == "saved", f"в прогрессе {ids[1]}: saved")
         check("Перепроверено 2 из 3" in page_text(at), "счётчик «Перепроверено 2 из 3»")
 
@@ -185,7 +185,7 @@ def u6_bad_order_files() -> None:
     print("\nU6. Плохой файл списка: сообщение, ничего не записано")
     d = case_dir("u6")
     data, order = make_fixture(d)
-    ids = list(pd.read_parquet(data)["doc_id"])
+    ids = list(pio.read_parquet(data)["doc_id"])
     # Каждый случай - со своей причиной в сообщении: одинаковое «что-то упало»
     # не доказывает, что сработала именно проверка этого случая.
     cases = {
@@ -214,7 +214,7 @@ def u7_normal_mode_unchanged() -> None:
     print("\nU7. Отрицательный контроль: без --order-file всё как раньше")
     d = case_dir("u7")
     data, order = make_fixture(d)
-    n = len(pd.read_parquet(data))
+    n = len(pio.read_parquet(data))
     with script_argv("--input", str(data)), isolated_ui(d / "logs"):
         at = open_ui()
     check(state(at, "order") == list(range(n)), "обход всего файла")
@@ -240,7 +240,7 @@ def u8_order_files_match_recheck_list() -> None:
         check(list(order["document"]) == want, f"{name}: документы и порядок совпадают со списком ({len(order)})")
         check(set(order["priority"]) <= {"A", "B"}, f"{name}: только приоритеты A и B")
         live = RECALL if name == "recall" else H.SAMPLE_PARQUET
-        live_ids = set(pd.read_parquet(live, columns=["doc_id"])["doc_id"])
+        live_ids = set(pio.read_parquet(live, columns=["doc_id"])["doc_id"])
         check(set(order["doc_id"]) <= live_ids, f"{name}: все doc_id есть в {live.name}")
 
 

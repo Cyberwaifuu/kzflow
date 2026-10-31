@@ -24,6 +24,7 @@ from streamlit.testing.v1 import AppTest  # noqa: E402
 
 import _untracked_data as ud  # noqa: E402
 import annotation_helpers as H  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 UI_SCRIPT = PROJECT_ROOT / "scripts" / "annotation_ui.py"
 RECALL = H.ANNOTATION_DIR / "filter_rejected_sample_2026-09-10.parquet"
@@ -152,7 +153,7 @@ def has_button(at: AppTest, key: str) -> bool:
 def make_fixture(d: Path) -> tuple[Path, Path, list[str]]:
     data = d / "recall_copy.parquet"
     shutil.copyfile(RECALL, data)
-    df = pd.read_parquet(data)
+    df = pio.read_parquet(data)
     ids = [str(df.loc[i, "doc_id"]) for i in (0, 1, 2)]
     order = d / "order.csv"
     with order.open("w", encoding="utf-8", newline="") as fh:
@@ -215,7 +216,7 @@ def k_cases(script: Path, d: Path) -> bool:
         c(ids[1] not in progress_of(order) and state(at, "ptr") == 1 and len(progress_of(order)) == 1,
           "K повторы клавиши сразу после показа следующего документа → ни одного сохранения (всего одно)")
         a_model = {k: None for k in FORM_KEYS}
-        df0 = pd.read_parquet(data)
+        df0 = pio.read_parquet(data)
         a_row = df0.iloc[0]
         a_model.update({"w_sentiment": H.to_int_or_none(a_row["label_sentiment"]),
                         "w_confidence": H.to_int_or_none(a_row["label_confidence"]), "w_actor_ok": "Да"})
@@ -226,7 +227,7 @@ def k_cases(script: Path, d: Path) -> bool:
         at.text_input(key="w_form_doc").set_value(ids[0])
         aged(at)
         at.button(key=SAVE_KEY).click().run()
-        df1 = pd.read_parquet(data)
+        df1 = pio.read_parquet(data)
         b_after = (df1.iloc[1]["label_sentiment"], df1.iloc[1]["label_topic"], df1.iloc[1]["label_confidence"])
         c(b_after == b_before and ids[1] not in progress_of(order) and "форма относится к документу" in messages(at),
           "K клавиша с формой прошлого документа (≥ 2 с) → отклонено проверкой формы, B не тронут")

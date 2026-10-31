@@ -27,6 +27,7 @@ from loguru import logger
 
 import filter_and_annotate as fa
 import relevance_v0 as rv
+import parquet_io as pio
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -332,13 +333,12 @@ def load_input(path: Path, labels_from: Path | None) -> tuple[pd.DataFrame, dict
     Корпус; с labels_from - language заменяется метками того файла по doc_id
     (каждый doc_id должен найтись). / Корпус; labels_from - белгілер сол файлдан.
     """
-    import pyarrow.parquet as pq
-    names = set(pq.read_schema(path).names)
+    names = set(pio.read_schema(path).names)
     extra = [c for c in ("keyword_pass", "is_codeswitched") if c in names]
-    df = pd.read_parquet(path, columns=list(INPUT_COLUMNS) + extra)
+    df = pio.read_parquet(path, columns=list(INPUT_COLUMNS) + extra)
     info = {"input": str(path), "input_sha256": _sha256(path), "labels_from": None}
     if labels_from is not None:
-        labels = pd.read_parquet(labels_from, columns=["doc_id", "language"])
+        labels = pio.read_parquet(labels_from, columns=["doc_id", "language"])
         joined = df.drop(columns="language").merge(labels, on="doc_id", how="left", validate="one_to_one")
         lost = int(joined["language"].isna().sum())
         if lost:

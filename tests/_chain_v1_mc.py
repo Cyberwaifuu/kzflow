@@ -24,6 +24,7 @@ for _p in (PROJECT_ROOT / "scripts", PROJECT_ROOT / "tests"):
         sys.path.insert(0, str(_p))
 
 import _chain_mc as cm  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 OUT_DIR = PROJECT_ROOT / "logs" / "estimation_mc"
 V1_SCORED = PROJECT_ROOT / "data" / "filtered" / "all_documents_v5_scored_v1.parquet"
@@ -116,15 +117,14 @@ def attach_p(base: dict, v0_ids, v1_ids, v1_p) -> dict:
 def v1_inputs(base: dict) -> dict:
     """p_on_topic v1 к входам записанной сетки; файл сверяется с записанным SHA-256 и ключом relevance_v1."""
     import _correction_mc as corr
-    import pyarrow.parquet as pq
     sha = hashlib.sha256(V1_SCORED.read_bytes()).hexdigest()
     if sha != V1_SHA:
         raise RuntimeError(f"{V1_SCORED.name}: SHA-256 {sha[:12]}… ≠ записанному {V1_SHA[:12]}…")
-    meta = pq.read_schema(V1_SCORED).metadata or {}
+    meta = pio.read_schema(V1_SCORED).metadata or {}
     if V1_KEY not in meta or any(k.startswith(b"relevance") and k != V1_KEY for k in meta):
         raise RuntimeError(f"{V1_SCORED.name}: нет ключа {V1_KEY.decode()} или есть другой ключ релевантности")
-    v0_ids = pd.read_parquet(corr.SCORED, columns=["doc_id"])["doc_id"].to_numpy()
-    v1 = pd.read_parquet(V1_SCORED, columns=["doc_id", "p_on_topic"])
+    v0_ids = pio.read_parquet(corr.SCORED, columns=["doc_id"])["doc_id"].to_numpy()
+    v1 = pio.read_parquet(V1_SCORED, columns=["doc_id", "p_on_topic"])
     inp = attach_p(base, v0_ids, v1["doc_id"].to_numpy(), v1["p_on_topic"].to_numpy())
     import test_sentiment_estimate as t
     by_layer = {lay: {"mean": round(float(inp["p"][inp["layer"] == i].mean()), 4),

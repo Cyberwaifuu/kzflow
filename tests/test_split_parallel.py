@@ -16,6 +16,7 @@ import pandas as pd  # noqa: E402
 
 import _untracked_data as ud  # noqa: E402
 import filter_and_annotate as fa  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 GOLD_SAMPLE = PROJECT_ROOT / "data" / "annotation" / "sample_for_labeling.parquet"
 RECALL_SAMPLE = PROJECT_ROOT / "data" / "annotation" / "filter_rejected_sample_2026-09-10.parquet"
@@ -58,7 +59,7 @@ def kz_share(text: str) -> float:
 def _load() -> tuple[pd.DataFrame, pd.DataFrame]:
     """620 размеченных (doc_id_v3, text) и подмножество v5: 620 + все parallel."""
     labelled = pd.concat(
-        [pd.read_parquet(p, columns=["doc_id_v3", "text"]) for p in (GOLD_SAMPLE, RECALL_SAMPLE)],
+        [pio.read_parquet(p, columns=["doc_id_v3", "text"]) for p in (GOLD_SAMPLE, RECALL_SAMPLE)],
         ignore_index=True,
     )
     v5 = ud.read_untracked_parquet(

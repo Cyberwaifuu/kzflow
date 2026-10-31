@@ -21,12 +21,12 @@ if _TESTS not in sys.path:
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import pyarrow as pa  # noqa: E402
-import pyarrow.parquet as pq  # noqa: E402
 from loguru import logger  # noqa: E402
 
 import _pinned_labels as PL  # noqa: E402
 import _untracked_data as ud  # noqa: E402
 import relevance_v0 as rv  # noqa: E402
+import parquet_io as pio  # noqa: E402
 
 RECALL_CHECK = PROJECT_ROOT / "docs" / "RECALL_CHECK_2026-09-29.md"
 
@@ -118,21 +118,21 @@ def r1_loader() -> pd.DataFrame:
 
     d = case_dir("r1")
     with PL.pinned_label_files() as files:
-        gold = pq.read_table(files["gold"])
+        gold = pio.read_table(files["gold"])
     # string вместо large_string - приводится без потерь.
     small = gold.set_column(gold.schema.get_field_index("label_topic"), "label_topic",
                             gold.column("label_topic").cast(pa.string()))
-    pq.write_table(small, d / "string_topic.parquet")
+    pio.write_table(small, d / "string_topic.parquet")
     got = rv.read_labelled(d / "string_topic.parquet")
     check(got.schema.field("label_topic").type == pa.large_string(),
           "label_topic: string → large_string")
     # Неприводимый тип и отсутствующая колонка - ошибка.
     bad = gold.set_column(gold.schema.get_field_index("label_sentiment"), "label_sentiment",
                           pa.array(["x"] * len(gold), pa.string()))
-    pq.write_table(bad, d / "bad_sentiment.parquet")
+    pio.write_table(bad, d / "bad_sentiment.parquet")
     check(raises(rv.read_labelled, d / "bad_sentiment.parquet") is not None,
           "label_sentiment = 'x' → ошибка")
-    pq.write_table(gold.drop_columns(["label_confidence"]), d / "no_conf.parquet")
+    pio.write_table(gold.drop_columns(["label_confidence"]), d / "no_conf.parquet")
     check(raises(rv.read_labelled, d / "no_conf.parquet") is not None,
           "нет label_confidence → ошибка")
     check(raises(labels_for_checks, expected_rows=621) is not None,
