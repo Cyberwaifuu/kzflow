@@ -4362,3 +4362,29 @@ The refusal, verbatim, on both sides: `relevance_v0.StaleArtifact: код, ко�
 **8. Open items.**
 - `sentiment_finetune feasibility` on non-Windows: `free_mb` is `None`, so the comparison raises `TypeError`. Not used in CV.
 - Expected in the full suite on this Mac: S11 x7, F2, D7, V1, G7 x2, and 2 NOT RUN (Windows memory peaks, `7a302e5`).
+
+## Stages after their final line; the pytest run that outlasted its timeout; sleep during the hang measurements (2026-10-31)
+
+**1. Rule.** A stage that has printed its own final line is never rerun. A stage killed before its final line is rerun from scratch. Series, final training and chain need no resume logic.
+
+**2. Full suite at `097f21c`.** pytest and script mode (72 files): PASS 3,579, FAIL 12, NOT RUN 2. The failures in both modes are the same lines, exactly S11 x7, F2, D7, V1, G7 x2. F1 on MPS and on CPU: exit 0. No hang; the run took 12 minutes under `caffeinate -i`.
+
+**3. The run that outlasted its timeout.** One earlier `pytest`, started without `caffeinate`, printed its summary at 230.43 s while the command was still running at 590 s.
+- It ran on HEAD `7a302e5` with the helper edits uncommitted, so before `102fe96`.
+- It was not an exit hang. The command ended by itself, unkilled, at 05:13:11, 4 s after a DarkWake at 05:13:07 (`pmset -g log`). A process parked in the exit deadlock does not end by itself.
+- It fits sleep. The Mac went into Idle Sleep at 04:17:15 on battery and woke only briefly until then. pytest's timer does not count sleep on macOS; the 590 s and the 66 minutes of the command are wall clock.
+
+**4. Sleep during the hang measurements.** All pre-fix batches ran without `caffeinate` except one, so the log was checked against the 10 of 72:
+
+| batch (local time) | runs | hung | sleep inside the batch |
+|---|---|---|---|
+| 2 runs to a file, 23:38 | 2 | 0 | no |
+| 2 runs, `caffeinate`, stack sampled, 23:38 | 2 | 1 | no |
+| pipe and `/dev/null`, 00:08 | 20 | 0 | no |
+| `nice` and plain, 00:11 | 24 | 6 | no |
+| plain, 01:04 | 24 | 3 | **yes**, 01:07:32 to 01:12:09 |
+
+- That driver measured its 60 s by wall clock, so a run in flight across that sleep could be counted as hung. The three hangs of the last batch are therefore not firm. No run with the `LocalFileSystem` patch interleaved in that batch was counted as hung.
+- Excluding it: **7 of 48**. The mechanism does not rest on the rate: the stack was sampled from a live hang.
+- The 0 of 72 after the fix ran under `caffeinate` with a monotonic timeout, so it is not affected.
+- Long jobs on this Mac run under `caffeinate -i`.
