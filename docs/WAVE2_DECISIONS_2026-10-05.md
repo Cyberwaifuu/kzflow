@@ -4432,3 +4432,16 @@ Order changed by the author: `sentiment_run.py` is not edited for the repeatabil
 **3. Repeatability check, recorded before the CV checkout is fixed.** After the pinned checkout and before the first CV run: fold 0 of `xlmr_ft` and of `mbert_ft`, twice each, in separate processes, from the pinned checkout, on MPS, into a directory that `select` never reads (`scripts/dev/train_one_fold.py`, `94958ab`). The OOF of the two runs is compared bitwise. Not bitwise: stop and report; any tolerance is recorded before a rerun.
 
 **4. Pinned checkout.** A detached worktree at the commit of this record, `~/Projects/diss/cv_pinned`, with the untracked files of `data/` and `models/` (without the store parts) hard-linked from the main copy. No commit is made in it between runs; records go on `master` in the main copy.
+
+## Repeatability check before the CV: bitwise on both transformers (2026-10-31)
+
+Result of the check recorded above. Run from the pinned checkout `~/Projects/diss/cv_pinned` at `e484b7b`, on MPS, on AC, fold 0, one process per run; output and logs in `~/Projects/mac_logs/repeat_e484b7b/`, outside the repository, so `select` cannot read them.
+
+| model | run | time | exit | test documents | differing values | max abs diff | temperature, both runs |
+|---|---|---|---|---|---|---|---|
+| `xlmr_ft` | r1 | 20:20:41-20:25:39 | 0 | 145 | 0 | 0.0 | 0.7297787362875282 |
+| `xlmr_ft` | r2 | 20:25:39-20:30:58 | 0 | | | | |
+| `mbert_ft` | r1 | 20:30:59-20:37:26 | 0 | 145 | 0 | 0.0 | 0.9574329435482032 |
+| `mbert_ft` | r2 | 20:37:26-20:43:10 | 0 | | | | |
+
+Both `compare` runs printed `"bitwise": true` and exited 0, so no tolerance is set. This covers fold 0 on this machine and in separate processes; the other folds are not checked twice. The CV goes ahead from `e484b7b`; this record is on `master` and the pinned checkout stays where it is.
