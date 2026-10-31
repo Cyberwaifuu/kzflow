@@ -4317,7 +4317,7 @@ The four write routes gave identical bytes.
 **3. The fix (`102fe96`).**
 - `scripts/parquet_io.py` opens every local read and write through `LocalFileSystem` and reads bytes through a pyarrow buffer. A Python file object or `None` raises `TypeError`.
 - Its writes announce themselves to the audit hook, so the test guard still sees them.
-- All 425 direct calls in 74 files of `scripts/`, `scripts/dev/` and `tests/` were replaced, and eight `BytesIO` reads were changed to bytes.
+- All 425 direct calls in 74 files of `scripts/`, `scripts/dev/` and `tests/` were replaced, and seven `BytesIO` reads were changed to bytes.
 - Guard: `tests/test_parquet_io.py` G1 parses every `.py` in the repository, with negative controls for each kind of call. Exceptions, the complete list:
   - `scripts/parquet_io.py`;
   - `scripts/dev/parquet_fingerprint.py`, the one-off plain read, outside the suite;
