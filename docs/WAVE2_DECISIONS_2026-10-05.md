@@ -4598,3 +4598,51 @@ Transformer vs LSTM (reported, not deciding), paired CIs: `mbert_ft` - `bilstm` 
 - The model learned from the primary annotator's labels, so the comparison with the author shares an annotator. The comparison with the second annotator does not, and its figures are lower on every statistic.
 - The CIs of the model and of the human pair come from one resampling scheme, but no paired CI of the difference between them was computed. The tables state no such comparison.
 - MSE here is not comparable with the OOF MSE of the selection: the populations differ.
+
+## Agreement-document check: additions (2026-11-01). Descriptive only
+
+Code at `1848733` (`scripts/dev/agreement_model_check.py`, tests A10, A11, with negative controls). Summary `logs/agreement_v13/agreement_model_check_2.json` (not in git), SHA-256 `84514d7b1ac6ef4ae856820ea2060112e346246265c49646ec7c262e525dfdd9`. All figures of the earlier summary were unchanged in this run. Labelled documents only; aggregates only.
+
+**1. References on the S scale,** 168 documents.
+- **Human vs human: MSE 0.2202.** The author's calculation is confirmed: 37 disagreements, all adjacent, 37/168, and the code gives the same value.
+
+| MSE against | S (continuous) | argmax p, coded -1/0/+1 | argmax q, coded -1/0/+1 |
+|---|---:|---:|---:|
+| primary annotator | 0.174 | 0.214 | 0.327 |
+| second annotator | 0.230 | 0.280 | 0.405 |
+
+- The hard-label rows are discrete against discrete and directly comparable with 0.2202. The S column is not.
+- **A continuous score has a built-in MSE advantage over any discrete label.** It can sit between classes and lose little on either side. Equal MSE on S therefore does not mean human-level agreement.
+
+**2. Paired bootstrap differences,** model minus human, against the second annotator: the same document resamples for both terms, percentile, B = 2000, seed 20261025, 0 undefined.
+
+| difference | argmax q | argmax p |
+|---|---|---|
+| κ(model, second) - κ(second) | -0.197 [-0.313, -0.082] | -0.058 [-0.163, +0.052] |
+| MSE(hard label, second) - MSE(second) | +0.185 [+0.096, +0.288] | +0.060 [-0.025, +0.152] |
+
+MSE(S, second) - MSE(second), **a different scale** (continuous against discrete): +0.010 [-0.054, +0.075]. By the point above, a CI containing 0 here is not evidence of human-level agreement.
+
+With the primary hard label, argmax q, the model agrees with the second annotator less than the author does, and both CIs exclude 0. With argmax p, both CIs contain 0.
+
+**3. The +1 rate, and S.**
+- **S is computed from the adjusted p, not from q.** `sentiment_cv.probabilities`: `apply_temperature(uncorrect(q, weights), T)`. `sentiment_final.score_command`: `S = probs[:, 2] - probs[:, 0]` on that p; the scores file holds only p and S. `sentiment_series.assemble_docs` reads the column S of that file. q reaches neither the file nor the series.
+- **So the +1 rate of argmax q does not carry into S as such.** It comes from the class weights, which the adjustment removes.
+
+| labelled documents | share +1 in labels | argmax q | mean q(+1) | argmax p | mean p(+1) | mean S - mean label |
+|---|---:|---:|---:|---:|---:|---:|
+| OOF, author's labels, 722 | 0.180 | 0.244 | 0.308 | 0.055 | 0.177 | +0.023 |
+| check, author's labels, 168 | 0.149 | 0.280 | 0.272 | 0.113 | 0.178 | +0.038 |
+| check, second annotator's labels, 168 | 0.137 | 0.280 | 0.272 | 0.113 | 0.178 | +0.104 |
+
+- **Limitation, recorded next to the G2 blogger over-estimate.** Out of fold, mean p(+1) matches the labels (0.177 against 0.180). On the check it is above them (0.178 against 0.149 and 0.137), and mean S is above the mean label against both annotators. The overall offset is small against the primary annotator's labels and larger against the second annotator's, on a selected subset. It has the same sign as the blogger cells of G2. A residual positive offset in S on labelled documents is therefore a limitation of S levels. It says nothing about any layer, day or channel of the corpus: no such aggregate was computed.
+- Argmax p under-predicts +1 out of fold (0.055 against 0.180). Hard labels of either rule are used only for analyses that use hard labels.
+
+**4. For item 7 of the pre-series amendment.** The series are built from S, so the model's error is simulated on the S scale: S is drawn conditional on the human label from the empirical distribution of S given that label, by layer and language where the counts allow. Two scenarios, on labelled documents only (validation data, not an aggregate of the corpus scores):
+
+| scenario | bias direction |
+|---|---|
+| out-of-fold CV against the primary annotator's labels | out of fold, but the labels come from the annotator of the training labels: shared annotator habits count as correct, so it can understate error |
+| the independent check against the second annotator's labels | the subset was selected on human agreement and is likely easier (understates error); differences from the second annotator include that annotator's own deviations (overstates model error) |
+
+Neither bounds the true error. A hard-label confusion matrix is used only for analyses that use hard labels.
