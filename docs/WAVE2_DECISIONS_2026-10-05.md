@@ -4388,3 +4388,23 @@ The refusal, verbatim, on both sides: `relevance_v0.StaleArtifact: код, ко�
 - Excluding it: **7 of 48**. The mechanism does not rest on the rate: the stack was sampled from a live hang.
 - The 0 of 72 after the fix ran under `caffeinate` with a monotonic timeout, so it is not affected.
 - Long jobs on this Mac run under `caffeinate -i`.
+
+## Sustained-load check (c) on AC; worktree for it (2026-10-31)
+
+Two consecutive `benchmark_machine.py run --device auto` runs, c1 and c2, on AC, at `fd191b9` (dirty = 0), 18:27-19:07, nothing else running. Copies in `logs/benchmark/` (`benchmark_darwin_c1.json` `90cd2bde...`, `benchmark_darwin_c2.json` `de6b7b3f...`, `benchmark_c_job.log`). Compared with run (a), on battery, `benchmark_darwin_20261029_170100.json`:
+
+| run | power | rounds | median round, s | FT train, s/unit, last 300 s | FT inference, s/doc, last 300 s | LaBSE, docs/s, last 300 s |
+|---|---|---|---|---|---|---|
+| (a) | battery | 124 | 9.86 | 0.1667 | 0.0326 | 80.8 |
+| c1 | AC | 124 | 10.05 | 0.1699 | 0.0332 | 79.6 |
+| c2 | AC, straight after c1 | 114 | 10.59 | 0.1785 | 0.0348 | 76.3 |
+
+- **Battery against AC.** c1 is within 2 % of (a) on every rate, and slightly slower: AC gives no speed-up.
+- **Drift.** The median round rises within c1 from 8.90 s (first quarter) to 10.33 s (last quarter) and is 10.53-10.69 s in c2: +20 % over 40 minutes, flattening in c2. The rate used for the projections (0.167 s/unit) is 7 % optimistic against the end of c2. Beyond 40 minutes it is not measured. No thermal warning was logged.
+- **Text and output.** `texts_sha256` = `0222a70a...` in all three, equal to Windows. The FT logits have one SHA-256 (`d86faecb...`) and one training loss (1.0862740728857587) across (a), c1 and c2, over 361 rounds in three processes.
+
+Worktree:
+- The sparse settings were in that worktree's `config.worktree`. Git needs `extensions.worktreeConfig = true` in the shared config for that.
+- Removed: `git worktree remove`, `git config --unset extensions.worktreeConfig`. Shared config identical to the copy saved before; no `core.sparseCheckout`, no `.git/info/sparse-checkout`; `git status` unchanged; all tracked files present.
+
+Order changed by the author: `sentiment_run.py` is not edited for the repeatability check, a script in `scripts/dev/` does it.
