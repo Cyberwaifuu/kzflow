@@ -4925,3 +4925,15 @@ The 22 other images were not opened one by one. `paper/sources/estimation_mc/` h
 - **Naming.** The sentiment class probabilities and the relevance probability get distinct names in the article: relevance probability p, sentiment class probabilities π̂₋₁, π̂₀, π̂₊₁ (S = π̂₊₁ - π̂₋₁).
 
 **17. Grid, replacing the table of `a09bfe6`.** 10 scenarios (base, AR x 3, weekday, model error x 2, S_gov noise x 2, channel) x 10 configurations x 4 shapes = 400 cells. MDE sweep 48. T cells 44: N0 at T = 335, 396, 456, 547; P, N1, N2 at T = 396; N0, P, N1, N2 at T = 122; every T > 274 with the step dummy. **492 cells.** HC3, EWC and fixed-b are computed in the same replications, so one run decides. The base must reproduce `chain_v1.json`.
+
+## Pre-series amendment, Stage 2: portability, code and speed (2026-11-01)
+
+**Relevance v1 portability: passed.** `scripts/dev/relevance_portability.py`, `8e596be`, 1,000 scored documents, seed 20261101, equal by layer (blogger 334, government 333, mass 333; 23 parallel), against the recorded p of `all_documents_v5_scored_v1.parquet`, tolerance fixed before the run: max |Δp| <= 0.01. **Max |Δp| 3.0e-07, mean 1.6e-08, p99 1.8e-07, 0 violations.** Summary `logs/relevance_v1/portability_mac.json`.
+
+**Code for class (i).** `tests/_chain_amend_mc.py` and `tests/test_chain_amend_mc.py`, tests first, with negative controls. No production script changed: the chain test, the series and the scores are as they were. `scripts/sentiment_chain.py` changes only if a rule fires.
+
+**Model-error distributions.** Built from labelled documents only; no statistic of S was printed or read. With the minimum of 20 documents per label fixed before they were built, cells (layer x language x label) resolve to: OOF against the author, 722 documents: 12 own cell, 16 pooled over language, 8 pooled over layer; check against the second annotator, 168 documents: 2 own cell, 10 pooled over language, 24 pooled over layer. Per-cell list in `logs/estimation_mc/amend/pools.json`. The check scenario is therefore close to one distribution per label, which is itself a limit of that scenario. Neutral share of the layer's labels (the assumption of the label draw): government 0.709, blogger 0.812, mass 0.281.
+
+**Guard.** The base cell N2 L1 at R = 1,000 reproduces `chain_v1.json` exactly (P1, P2, D, chain). All 40 base cells are checked again at the merge.
+
+**Speed on this Mac (smoke, R = 100 on real inputs):** per replication, base 0.017 s, AR 0.015, weekday 0.020, model error 0.025, S_gov noise 0.015, channel 0.047, T = 122 0.010, T = 396 0.023, T = 547 0.029. **Total for 492 cells at R = 1,000: 2.78 process-hours.** About 45-60 minutes with 4 parallel processes on the 4 performance cores (estimate). The grid is much cheaper than the 19 h estimated in `a09bfe6` because it computes only the deconvolution series, with no CBB, on this machine.
