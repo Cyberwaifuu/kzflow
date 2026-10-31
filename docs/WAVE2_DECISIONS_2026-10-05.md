@@ -4539,3 +4539,62 @@ Transformer vs LSTM (reported, not deciding), paired CIs: `mbert_ft` - `bilstm` 
 - **Hard label of the model.** The v5 scores file holds only the corrected probabilities. The primary hard label is argmax of q, the class-weighted output before correction: the decision used for G1 and macro-F1 in the selection. Argmax of the corrected p is reported next to it. S comes from the scores file. q comes from a short rescoring of these documents with the saved final model (`score_units`); the rescored p is compared with the file and the maximum difference is reported.
 - **Control.** Before any model figure, the script must reproduce the recorded human values through the same code path (0.594, 0.640, 0.671 and their CIs) from the frozen labels, or stop.
 - **Reading.** Parallel documents are scored by the Russian half, as in the v5 scoring; their number among the 168 is reported. The population is conditioned on both annotators calling a document economic, so it is easier on relevance than the corpus and says nothing about the relevance step. Aggregates only, no output per document. Descriptive only; it does not change the selection. `scripts/dev/`, tests first, after the v5 scoring.
+
+## Final `xlmr_ft` and the v5 scores: integrity; independent check on the agreement documents (2026-11-01)
+
+**1. Runs.** From the pinned checkout at `e484b7b`, MPS, on battery; log `~/Projects/mac_logs/final_e484b7b/job.log`. `final` 01:44:59-01:50:14, `score` 01:50:14-02:18:08; both exited 0 and printed their final line. Scoring took 1,673 s; the projection was 1.03 h. Power and time do not enter the scores.
+
+**2. Integrity only.** No aggregate of the scores by layer, day or channel was computed and no series was built: the pre-series amendment is not decided yet.
+
+| item | value |
+|---|---|
+| `models/sentiment_v1/final/xlmr_ft/final.json`, SHA-256 | `e435a17e32855a37829e754377885118eeb06f6b358889dc6c3c7da3c2b7c2c4` |
+| `model.pt`, SHA-256 (1,112,251,087 bytes) | `f3b2dc8a7440a761fdbac5fb3e925e456ce4f69c370b47dcf923376b164a65ef`, equal to `final.json` |
+| final: commit, OOF commit | `e484b7b`, `e484b7b`; `code_clean` true, `git_dirty` false, CV modules changed: none |
+| final: documents, units, temperature | 722, 765, 1.0761534918838174 |
+| final: labels manifest and settings against the OOF, model against `selection.json` | equal; `xlmr_ft` |
+| final: machine, device | Darwin, arm64, arm; mps |
+| `data/filtered/all_documents_v5_sentiment_v1.parquet` (in the pinned checkout), SHA-256 | `051cc1e0de1df057f8e19205f0f2195fb7297966566707777c5cc6e1ee6a42ac` |
+| metadata of the scores | stage final, `final_sha256` equal to the file above, v5 SHA-256 `a726e96d...` equal to v5 |
+| rows; against v5 | 283,093; same `doc_id` in the same order, all distinct, same `actor_type` |
+| missing or non-finite values | 0 in every column |
+| range of `p_neg`, `p_neu`, `p_pos` over all three | [0.00523, 0.97269] |
+| range of S | [-0.86054, 0.77854] |
+| max \|sum of p - 1\|; max \|S - (`p_pos` - `p_neg`)\| | 3.3e-16; 0 |
+| chunks | 57 computed, 0 reused, 57 part files |
+| integrity manifest | 9 files, 0 mismatches |
+
+**3. Independent check on the agreement documents** (analysis (2) of the record above). Code `scripts/dev/agreement_model_check.py`, `tests/test_agreement_model_check.py`, commit `5dbb75b`, tests first. Summary `logs/agreement_v13/agreement_model_check.json` (not in git), SHA-256 `e8e7c47d9462577ca1202b927860d83a6eb616db3d855021aed87f29195b18e6`. Aggregates only.
+
+**This population is conditional.** These are the documents both annotators called economic, a subset selected on human agreement and likely easier than the corpus. The check is conditional on it and says nothing about documents where the annotators differ on relevance. Descriptive only; it does not change the selection.
+
+- **Control.** The recorded human values and their CIs were reproduced through the same code before the model loaded: maximum difference 0.0, on the frozen labels, with `agreement_kappa.json` `a2748f59...`.
+- **Rescoring.** The p of the 300 rescored documents against the scores file: maximum difference 4.4e-08 (tolerance 1e-4).
+- **Population.** 168 documents, 12 of them parallel, scored by the Russian half. 0 undefined resamples.
+
+| comparison | hard label | % agreement | κ (unweighted) | κ (linear) | κ (design-weighted) | macro-F1 |
+|---|---|---:|---|---|---|---|
+| **primary annotator vs second annotator (recorded)** | - | 0.780 | **0.594** [0.472, 0.701] | **0.640** [0.527, 0.735] | **0.671** [0.543, 0.786] | - |
+| model vs primary annotator | **argmax q (primary)** | 0.726 | 0.546 [0.430, 0.646] | 0.583 [0.466, 0.683] | 0.596 [0.468, 0.721] | 0.703 [0.620, 0.770] |
+| model vs second annotator | **argmax q (primary)** | 0.631 | 0.398 [0.275, 0.510] | 0.472 [0.353, 0.573] | 0.503 [0.369, 0.627] | 0.611 [0.525, 0.685] |
+| model vs primary annotator | argmax p | 0.839 | 0.684 [0.572, 0.786] | 0.684 [0.563, 0.789] | 0.677 [0.530, 0.812] | 0.789 [0.706, 0.860] |
+| model vs second annotator | argmax p | 0.756 | 0.537 [0.410, 0.654] | 0.564 [0.437, 0.679] | 0.577 [0.425, 0.708] | 0.709 [0.620, 0.785] |
+
+| MSE of S against | estimate | 95 % CI |
+|---|---:|---|
+| primary annotator | 0.174 | [0.124, 0.233] |
+| second annotator | 0.230 | [0.177, 0.292] |
+
+| shares among the 168 | -1 | 0 | +1 |
+|---|---:|---:|---:|
+| primary annotator | 0.214 | 0.637 | 0.149 |
+| second annotator | 0.268 | 0.595 | 0.137 |
+| model, argmax q | 0.244 | 0.476 | 0.280 |
+| model, argmax p | 0.214 | 0.673 | 0.113 |
+
+**Reading.**
+- The primary hard label, argmax q, was fixed before these results. The argmax p rows are higher, but they do not replace it.
+- The two rules differ in their shares: argmax q labels +1 about twice as often as either annotator. S and the series use neither hard label. MSE is the row that concerns S.
+- The model learned from the primary annotator's labels, so the comparison with the author shares an annotator. The comparison with the second annotator does not, and its figures are lower on every statistic.
+- The CIs of the model and of the human pair come from one resampling scheme, but no paired CI of the difference between them was computed. The tables state no such comparison.
+- MSE here is not comparable with the OOF MSE of the selection: the populations differ.
