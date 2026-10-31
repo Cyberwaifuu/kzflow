@@ -151,6 +151,21 @@ def build_pools(layer, language, y, s, min_count: int = MIN_COUNT) -> Pools:
     return Pools(cell, lay, overall, min_count)
 
 
+def save_pools(path: Path, by: dict, neutral: np.ndarray) -> None:
+    """Массивы пулов без pickle: язык - строки фиксированной длины."""
+    arrays = {"neutral": np.asarray(neutral, dtype=float)}
+    for sc, (lay, lang, y, s) in by.items():
+        arrays.update({f"{sc}_layer": np.asarray(lay, dtype=int), f"{sc}_lang": np.asarray(lang, dtype="U16"),
+                       f"{sc}_y": np.asarray(y, dtype=int), f"{sc}_s": np.asarray(s, dtype=float)})
+    np.savez(path, **arrays)
+
+
+def load_pools(path: Path) -> tuple[dict, np.ndarray]:
+    z = np.load(path)
+    return ({sc: build_pools(z[f"{sc}_layer"], z[f"{sc}_lang"], z[f"{sc}_y"], z[f"{sc}_s"]) for sc in MODEL_SCENARIOS},
+            z["neutral"])
+
+
 def draw_labels(e: np.ndarray, neutral: np.ndarray, rng) -> np.ndarray:
     """Метка с E[y] = clip(e): P(0) = min(доля нейтральных, 1 - |e|), остальное делится так, чтобы среднее совпало."""
     e = np.clip(e, -1, 1)
@@ -656,11 +671,9 @@ def real_inputs() -> dict:
     v5 = pio.read_parquet(PROJECT_ROOT / "data" / "filtered" / "all_documents_v5.parquet",
                           columns=["doc_id", "channel_or_portal", "language"]).set_index("doc_id").loc[ids]
     inp["channel"] = pd.factorize(v5["channel_or_portal"])[0]
-    inp["language"] = v5["language"].astype(str).to_numpy()
+    inp["language"] = np.asarray(v5["language"].astype(str).to_numpy(), dtype="U16")
     if POOLS.is_file():
-        z = np.load(POOLS)
-        inp["pools_by"] = {sc: build_pools(z[f"{sc}_layer"], z[f"{sc}_lang"], z[f"{sc}_y"], z[f"{sc}_s"]) for sc in MODEL_SCENARIOS}
-        inp["neutral"] = z["neutral"]
+        inp["pools_by"], inp["neutral"] = load_pools(POOLS)
     return inp
 
 
@@ -713,8 +726,7 @@ def cmd_pools(checkout: Path) -> int:
     neutral = np.array([float((y_cv[lay_cv == i] == 0).mean()) for i in range(3)])
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     tmp = POOLS.with_name("pools_tmp.npz")
-    np.savez(tmp, model_cv_layer=lay_cv, model_cv_lang=lang_cv, model_cv_y=y_cv, model_cv_s=s_cv, model_check_layer=lay_ch,
-             model_check_lang=lang_ch, model_check_y=y_ch, model_check_s=s_ch, neutral=neutral)
+    save_pools(tmp, {"model_cv": (lay_cv, lang_cv, y_cv, s_cv), "model_check": (lay_ch, lang_ch, y_ch, s_ch)}, neutral)
     os.replace(tmp, POOLS)
     rep = {}
     for sc, a in (("model_cv", (lay_cv, lang_cv, y_cv, s_cv)), ("model_check", (lay_ch, lang_ch, y_ch, s_ch))):

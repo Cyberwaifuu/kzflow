@@ -156,6 +156,12 @@ def g5_model(a) -> None:
     check(len(pools.resolve(0, "ru", 0)[1]) == 25, "G5 размер ячейки")
     check(any(r["level"] == "all" for r in pools.report()), "G5 объединённые ячейки записаны")
     check(raises(a.build_pools, layer, lang, np.full(78, 7), s) is not None, "G5 метка вне −1, 0, +1 → отказ")
+    d = Path(tempfile.mkdtemp(prefix="amend_pools_"))
+    lang_obj = np.array(lang.tolist(), dtype=object)
+    a.save_pools(d / "p.npz", {sc: (layer, lang_obj, y0, s) for sc in a.MODEL_SCENARIOS}, np.full(3, 0.5))
+    got, neu = a.load_pools(d / "p.npz")
+    check(len(got["model_cv"].resolve(0, "ru", 0)[1]) == 25 and neu.tolist() == [0.5, 0.5, 0.5],
+          "G5 пулы сохраняются без pickle и читаются, язык из object-массива")
     inp = _inp(T=30)
     inp["pools"] = a.build_pools(inp["layer"][:300], inp["language"][:300], rng.choice([-1, 0, 1], 300), rng.uniform(-1, 1, 300))
     inp["neutral"] = np.array([0.5, 0.5, 0.5])
