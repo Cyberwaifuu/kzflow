@@ -4445,3 +4445,21 @@ Result of the check recorded above. Run from the pinned checkout `~/Projects/dis
 | `mbert_ft` | r2 | 20:37:26-20:43:10 | 0 | | | | |
 
 Both `compare` runs printed `"bitwise": true` and exited 0, so no tolerance is set. This covers fold 0 on this machine and in separate processes; the other folds are not checked twice. The CV goes ahead from `e484b7b`; this record is on `master` and the pinned checkout stays where it is.
+
+## The five CV runs on the Mac (2026-10-31)
+
+From the pinned checkout `~/Projects/diss/cv_pinned` at `e484b7b`, one process per candidate, no commit in that checkout between the runs; log `~/Projects/mac_logs/cv_e484b7b/job.log`. All five exited 0 and printed their final line.
+
+| candidate | device | power | time | seconds in the OOF | `v5_hours_estimate` |
+|---|---|---|---|---|---|
+| `tfidf_lr` | cpu | battery | 21:54:08-21:54:24 | 12 | 0.0269 |
+| `e5_lr` | cpu | battery | 21:54:24-21:54:29 | 0 | 0.00015 |
+| `bilstm` | cpu | battery | 21:54:29-21:58:20 | 227 | 0.0567 |
+| `mbert_ft` | mps | AC | 21:58:20-22:23:32 | 1,508 | 1.247 |
+| `xlmr_ft` | mps | AC | 22:23:32-22:44:54 | 1,278 | 1.029 |
+
+**Battery.** The three CPU candidates ran on battery. It affects timing only, not the OOF values. The timing does reach the selection rule in one place: `v5_hours_estimate` is the cost in the tie-break («fewer v5 scoring hours»). The order by that estimate is `e5_lr` < `tfidf_lr` < `bilstm` < `xlmr_ft` < `mbert_ft`. The three battery candidates are ordered among themselves with gaps of 2.1 and 174 times, and they are 18 times below the nearest AC candidate. The effect of battery on CPU time was not measured; the ratio between `xlmr_ft` and `mbert_ft`, 1.21, was measured with both on AC.
+
+**OOF files**, all five identical in each of these: 722 rows in `p` and in `p_dec` (3 columns), 722 distinct documents, 0 NaN, rows sum to 1, the same documents in the same order, the same folds (145, 144, 145, 144, 144), labels manifest `0fc15c5d...`, commit `e484b7b`, `code_clean` true, `git_dirty` false, not a smoke run, machine Darwin, arm64, arm, 5 temperatures, 0 folds reused. Each candidate ran all folds on one device, as in the table.
+
+**Fold 0 from the CV against the repeatability runs.** For `xlmr_ft` and `mbert_ft`, the OOF rows of fold 0 and the part file `cv_parts/<model>_fold0.json` were compared with both `onefold_<model>_fold0_r1|r2.json`: 145 documents in the same order, the same settings, 0 differing values in `p` and `p_dec`, bitwise equal, temperature equal. The same result came from the one-fold script and from the CV, in four plus two separate processes. The other folds were each trained once.
