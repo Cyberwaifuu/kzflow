@@ -1,0 +1,45 @@
+{
+ "compiled": "2026-11-02",
+ "note": "Primary sources only; nothing derived from the corpus or from any sentiment score. Fixed before any series. For the class (ii) calendar and event variants of item 4.",
+ "window": ["2025-12-01", "2026-12-31"],
+ "base_rate_decisions": {
+  "source_schedule_2026": "https://nationalbank.kz/ru/news/grafik-prinyatiya-resheniy-po-bazovoy-stavke/rubrics/2365",
+  "source_schedule_2025": "https://nationalbank.kz/ru/news/grafik-prinyatiya-resheniy-po-bazovoy-stavke/rubrics/2237",
+  "source_press_list": "https://nationalbank.kz/ru/news/press-relizy/rubrics/2367",
+  "dates_meaning": "announced: date of the press release; effective: «Дата установления базовой ставки» in the schedule",
+  "events": [
+   {"announced": "2025-11-28", "effective": "2025-12-01", "rate": 18.00, "in_main_window": "effective only", "source": "https://nationalbank.kz/en/news/press-relizy/18051"},
+   {"announced": "2026-01-23", "effective": "2026-01-26", "rate": 18.00, "in_main_window": true, "source": "https://nationalbank.kz/file/download/116801"},
+   {"announced": "2026-03-06", "effective": "2026-03-10", "rate": 18.00, "in_main_window": true, "source": "https://nationalbank.kz/file/download/121651"},
+   {"announced": "2026-04-24", "effective": "2026-04-27", "rate": 18.00, "in_main_window": true, "source": "https://nationalbank.kz/ru/news/press-relizy/19149"},
+   {"announced": "2026-06-05", "effective": "2026-06-08", "rate": 17.00, "in_main_window": true, "source": "https://nationalbank.kz/ru/news/press-relizy/19652"},
+   {"announced": "2026-07-24", "effective": "2026-07-27", "rate": 16.75, "in_main_window": true, "source": "https://nationalbank.kz/ru/news/press-relizy/19982"},
+   {"announced": "2026-09-04", "effective": "2026-09-07", "rate": 16.25, "in_main_window": false, "source": "https://nationalbank.kz/ru/news/press-relizy/20266"},
+   {"announced": "2026-10-23", "effective": "2026-10-27", "rate": 15.75, "in_main_window": false, "source": "https://nationalbank.kz/ru/news/press-relizy/20503"},
+   {"announced": "2026-12-04", "effective": null, "rate": null, "in_main_window": false, "status": "planned; the schedule marks it «дата объявления решения по базовой ставке»", "source": "https://nationalbank.kz/ru/news/grafik-prinyatiya-resheniy-po-bazovoy-stavke/rubrics/2365"}
+  ]
+ },
+ "official_holidays_2026": {
+  "source_article": "https://www.gov.kz/article/33969?lang=ru",
+  "source_article_updated": "2026-04-22",
+  "source_calendar": "https://www.gov.kz/uploads/2025/12/5/f0a210fa86b8977cfcefe60dae9bc957_original.44544.doc",
+  "days": [
+   {"date": "2026-01-01", "name": "Новый год"}, {"date": "2026-01-02", "name": "Новый год"},
+   {"date": "2026-01-07", "name": "православное Рождество"},
+   {"date": "2026-03-08", "name": "Международный женский день", "day_off": "2026-03-09"},
+   {"date": "2026-03-21", "name": "Наурыз мейрамы", "day_off": "2026-03-24"},
+   {"date": "2026-03-22", "name": "Наурыз мейрамы", "day_off": "2026-03-25"},
+   {"date": "2026-03-23", "name": "Наурыз мейрамы"},
+   {"date": "2026-05-01", "name": "Праздник единства народа Казахстана"},
+   {"date": "2026-05-07", "name": "День защитника Отечества"},
+   {"date": "2026-05-09", "name": "День Победы", "day_off": "2026-05-11"},
+   {"date": "2026-05-27", "name": "первый день Курбан-айта"},
+   {"date": "2026-07-06", "name": "День Столицы"},
+   {"date": "2026-10-25", "name": "День Республики", "day_off": "2026-10-26"},
+   {"date": "2026-12-16", "name": "День Независимости"}
+  ],
+  "open": [{"date": "2026-08-30", "name": "День Конституции", "day_off": "2026-08-31", "conflict": "In the calendar of December 2025; absent from the article updated 2026-04-22. The text of the law at adilet.zan.kz could not be read by the fetch used here. Not resolved; the owner decides or supplies the current law."}],
+  "outside_2026": {"note": "The window starts 2025-12-01. 2025-12-16 День Независимости is the only fixed holiday of the law in December 2025; it comes from the calendar's list of fixed dates, not from a 2025 calendar. No 2025 document was read."}
+ },
+ "not_included": "«Other official announcements» of item 4: no list has been compiled, because the record names no source or rule for them. Adding any is the owner's decision, before any series."
+}

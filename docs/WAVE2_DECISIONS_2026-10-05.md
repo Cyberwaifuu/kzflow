@@ -5525,3 +5525,41 @@ def maxt_cv(V: np.ndarray, Z: np.ndarray, alpha: float = 0.05) -> float:
 Constants: `N_Z = 5000`, `LAG_RANGE = 7`, `ALPHA = 0.05`, `Z_SEED = 20261029`; Z is `np.random.default_rng(Z_SEED).standard_normal((N_Z, LAG_RANGE))`. V is the 7 x 7 block of the HC3 matrix of the analysed regression. `_gmax` rejects when max |t| exceeds this value, and its p is the share of max |z| at or above max |t| on the same Z.
 - **Confirmed.** It is the 1 - α quantile of max |z|, z ~ N(0, corr(V)), from the analysed regression's HC3 matrix with fixed Z draws. It adapts to the analysed regression and is not taken from the simulation. It is not a block bootstrap: the circular block bootstrap is used only for the interval of θ.
 - **What its validity rests on.** Joint normality of the seven t-statistics under the null in a sample of this size; HC3 estimating V well enough, with corr(V) treated as known; errors with no serial correlation left after lags 1-7 and the dummies, because HC3 is not robust to autocorrelation; 5,000 draws for the quantile. None of these is proved for these series. The evidence is the measured size of the grid (HC3 at most .073 in 1,372 null rates), on simulated data.
+
+## Before any series, items a-h (2026-11-02). After grid, diagnostics and calibration outputs were seen, before any real data
+**a. Holm-4 against `holm2`.** Measured in the calibration cells (`9b044817...`): 60 grid cells at T = 274 and 12 cells of M at T = 396. Across them Holm-4 is never more lenient than `holm2`. **Base, chain, HC3:**
+
+| cell | form | `chain` | `holm_chain` (`holm2`) | `holm4_chain` | P1, then `holm4_P1` | P2, then `holm4_P2` | `holm_direct`, then `holm4_direct` |
+|---|---|---|---|---|---|---|---|
+| P, T = 274 | L1 | .450 | .404 | **.307** | .838, .735 | .537, .413 | .532, .481 |
+| | L5 | .369 | .289 | **.208** | .774, .602 | .481, .314 | .386, .327 |
+| | U | .014 | .004 | **.001** | .190, .077 | .089, .027 | .058, .040 |
+| | G | .049 | .024 | **.015** | .380, .210 | .148, .057 | .113, .075 |
+| M, T = 396 | L1 | .678 | .569 | **.501** | .975, .927 | .697, .534 | .043, .036 |
+| | L5 | .678 | .564 | **.501** | .937, .859 | .727, .581 | .038, .035 |
+| | U | .025 | .009 | **.003** | .342, .134 | .089, .019 | .028, .015 |
+| | G | .094 | .045 | **.022** | .603, .368 | .151, .060 | .027, .020 |
+
+**P at T = 396 has only the `holm2` upper bound:** `holm_chain` .709, .606, .014, .069 (L1, L5, U, G). The calibration has M at T = 396, not P. **Every other grid cell also has only the `holm2` upper bound:** 972 of the 1,032 grid cells and the 4 cells of stage 3, including all upper-bound cells, mapping W, labels-only, AR, S_gov m, channel, T = 122 and 547, and the sweep. Every gate stays «not informative» under either family, because Holm-4 is not more lenient. Lower-bound figures are in the calibration summary.
+
+**b. Sign reporting, fixed now.** For each path, the production report gives the sign of the coefficient at the lag of the maximal |t|, the sign of C7, and the implied sign of the indirect effect, sign(C7_P1 * C7_P2). The tests stay two-sided. **Proposed wording, for the approval.** A chain with C7 of opposite signs on the two paths: «Evidence consistent with a two-step path at the pre-registered level, with opposite signs on the two steps (first step [sign], second step [sign]), implying an indirect association of [sign]; this is temporal precedence, not proof of causation.» Where the sign at the maximal-|t| lag differs from the sign of C7 on a path, the two are given side by side and that path's direction is not stated in words.
+
+**c. Event list (item 4).** It had not been fixed before now. `a09bfe6` requires it «from primary sources and committed before any series exists». **Compiled now:** `docs/EVENT_LIST_2026-11-02.json`, from pages of the National Bank and gov.kz read on 2026-11-02, each with its URL; nothing comes from the corpus. Base-rate decisions: nine dated rows, eight taken (2025-11-28 to 2026-10-23) and one planned (2026-12-04); announcement and effective dates are kept apart. Official holidays of 2026: 14 dates.
+- **Open, not resolved:** Constitution Day (2026-08-30, day off 08-31) is in the production calendar of December 2025 and absent from the gov.kz article updated 2026-04-22. The text of the law could not be read by the fetch used here.
+- **Not compiled:** «other official announcements»; the record names no source or rule for them.
+- **Limit:** holidays of December 2025 have no 2025 document behind them.
+
+**d. Deviation table.** `docs/DEVIATIONS_2026-11-02.md`: every change from `8677fe7` on, with date, commit, what, why and what was known. **The author's wording «simulation results only, no real data» is not exact for all rows,** so each row states it: no real series and no aggregate of real scores by layer, day or channel existed at any row, but labels, CV metrics on labelled documents and integrity checks of the scores did, and from `88666fd` aggregates of S on the 168 labelled agreement documents too.
+
+**e. Carry-forward in the primary test.** From p and document counts only (283,093 documents, T = 274, the grid's inputs): **empty layer-days 0, 0, 0** (government, blogger, mass; least documents in a layer-day 34, 39, 105), so the carry-forward rule does not act on missing days in the main series. Where it acts:
+- `gov_three_bodies`: 3 empty government days;
+- `sentiment_series.floor_variant`: layer-days with a - b < 0.15 are blanked and carried: 3 of 822 (government 2, blogger 0, mass 1);
+- periods with a - b <= `GAP_MIN` in any variant, where they occur (none in the main series: smallest a - b .1232, .1581, .1347);
+- `host:government` is undefined and not carried, since the dependent S_mass is never carried.
+The series itself has not been built; this is the count of documents behind it.
+
+**f. The critical value** is recorded in the entry above (`bfd3947`).
+
+**g. Replication window, for the dissertation.** The 7,864 early-collected documents (2026-09-01...09-08, hashed in `docs/AMENDMENT_POST_WINDOW_FILES_2026-11-01.json`, unviewed) stay unviewed. The replication window uses only the collection made after 2027-01-07 for every day, including 09-01...09-08. Matching the early files to the late collection by message id only (no text, no scores) gives a per-layer deletion rate for those days, computed and reported before any replication series is read.
+
+**h. Models archived.** `~/Projects/diss/backups/backups/models_e484b7b_2026-11-02/`, 6.2 GB, outside the repository: the final `xlmr_ft` and the five retrained fold models, each with `final.json`, `verify.json`, and `MANIFEST.json` with the environment (SHA-256 `70d732fb724e598d70a6453ddba1392273ca49fdd940451d1094b2bd053e6237`). SHA-256 of `model.pt`: final `f3b2dc8a7440a761...`, folds 0-4 `cd55d826ff0ea315...`, `c16e9e4aa8b07892...`, `96f9bcf0f394c79b...`, `a7b8a9d3a4e285d2...`, `f664aec5573328a6...`; the manifest holds them in full. Each matches its `final.json` and its source.
