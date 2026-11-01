@@ -145,12 +145,12 @@ def series_frame(seed: int = 9000) -> pd.DataFrame:
 def g_run_chain(m, chk) -> None:
     chk(m.Z_SEED == Z_SEED and m.N_Z == 5000 and m.B_BOOT == 199, f"сиды и размеры: Z_SEED {Z_SEED}, N_Z 5000, B 199")
     fr = series_frame()
-    got = m.run_chain(fr, boot=True)
+    got = m.run_chain(fr, boot=True, dummies=False)
     ser = {c: fr[c].to_numpy(float) for c in ("S_gov", "S_blog", "S_mass")}
     Z = np.random.default_rng(Z_SEED).standard_normal((5000, 7))
     ref = t.chain_tests(ser, Z, B=199, boot_rng=np.random.default_rng([Z_SEED, 4]))
     chk(not same({k: got[k] for k in ref}, ref), "run_chain = chain_tests эталона с Z из Z_SEED и CBB из [Z_SEED, 4]")
-    chk(not same({k: v for k, v in m.run_chain(fr[["S_mass", "S_blog", "S_gov"]], boot=True).items() if k in ref}, ref),
+    chk(not same({k: v for k, v in m.run_chain(fr[["S_mass", "S_blog", "S_gov"]], boot=True, dummies=False).items() if k in ref}, ref),
         "порядок колонок рамки не важен")
     no_boot = m.run_chain(fr, boot=False)
     chk("boot_lo" not in no_boot and no_boot["chain"] == got["chain"], "без CBB — те же решения, интервала нет")
@@ -181,6 +181,64 @@ def g_command(m, chk) -> None:
         chk(raises(m.run, d, d / "y.json"), "не 274 периода — отказ")
 
 
+BANK: dict = {}
+
+
+def g_calendar(m, chk) -> None:
+    import _chain_amend_mc as am
+    days = pd.period_range("2025-12-01", periods=274, freq="D").astype(str).tolist()
+    chk(np.array_equal(m.calendar_exog(days), am.weekday_dummies(274)), "окно 2025-12-01…2026-08-31: дамми = weekday_dummies сетки")
+    sep = pd.period_range("2026-09-01", periods=122, freq="D").astype(str).tolist()
+    e = m.calendar_exog(sep)
+    chk(e.shape == (122, 6) and e[0].tolist() == [0, 1, 0, 0, 0, 0] and e[5].sum() == 0 and not np.array_equal(e, am.weekday_dummies(122)),
+        "дамми по дате: 2026-09-01 — вторник, воскресенье — база, позиция в окне не важна")
+    pool = pd.period_range("2025-12-01", periods=396, freq="D").astype(str).tolist()
+    e = m.calendar_exog(pool)
+    chk(e.shape == (396, 7) and np.array_equal(e[:, :6], am.weekday_dummies(396)) and np.array_equal(e[:, 6:], am.step_dummy(396)),
+        "объединённое окно T = 396: дамми и ступень с 2026-09-01 = сетке")
+    fr = series_frame()
+    ser = {c: fr[c].to_numpy(float) for c in ("S_gov", "S_blog", "S_mass")}
+    Z = np.random.default_rng(Z_SEED).standard_normal((5000, 7))
+    exog = am.weekday_dummies(274)
+    got = m.chain_tests(ser, Z, exog=exog)
+    bk = BANK.setdefault(267, am.bank(267))
+    ref = am.inference(ser, Z, bk, exog=exog)
+    h = ref["HC3"]
+    keys = ((got["P1_p"], h["P1_p"]), (got["P2_p"], h["P2_p"]), (got["D_p"], h["D_p"]), (got["C7_P1"], ref["C7_P1"]), (got["C7_P2"], ref["C7_P2"]))
+    chk(ref["n_regressors"] == 28 and got["n_rows"] == 267 and all(abs(a - b) < 1e-12 for a, b in keys)
+        and (got["P1"], got["P2"], got["D"], got["chain"]) == (h["P1"], h["P2"], h["D"], h["chain"]),
+        f"с дамми: P1, P2, D, C7 = inference сетки, 28 регрессоров, 267 строк {keys[:2]}")
+    Xn, nn = m.lagged(ser, 7, ("S_gov", "S_blog"))
+    Xn = np.column_stack([Xn, exog[7:]])
+    y1 = ser["S_blog"][7:]
+    bn = np.linalg.lstsq(Xn, y1, rcond=None)[0]
+    ref_nc = m._gmax(bn, m.cov_ols(Xn, y1 - Xn @ bn, "HC3"), [nn.index(f"S_gov_L{j}") for j in range(1, 8)], Z, 0.05)[1]
+    chk(abs(got["P1nc_p"] - ref_nc) < 1e-12, "P1nc: те же дамми в уравнении без лагов S_mass")
+    stepx = (np.arange(274) >= 150).astype(float)[:, None]  # сдвиг на K = 7 дамми дня недели не меняет, ступень - меняет
+    g2, r2 = m.chain_tests(ser, Z, exog=stepx), am.inference(ser, Z, bk, exog=stepx)
+    chk(abs(g2["C7_P1"] - r2["C7_P1"]) < 1e-12 and abs(g2["P2_p"] - r2["HC3"]["P2_p"]) < 1e-12, "непериодический столбец: строки exog с t = K, как в сетке")
+    plain = m.chain_tests(ser, Z)
+    chk(got["C7_P1"] != plain["C7_P1"], "дамми меняют оценку (контроль)")
+    chk(raises(m.chain_tests, ser, Z, exog=exog[:100]) and raises(m.chain_tests, ser, Z, exog=np.full_like(exog, np.nan)),
+        "exog другой длины или с NaN — отказ")
+    rc = m.run_chain(fr, boot=False)
+    want = m.chain_tests(ser, Z, exog=exog)
+    chk(rc["n_regressors"] == 28 and not same({k: rc[k] for k in want}, want), "run_chain по умолчанию: основной тест с дамми по дате рамки")
+    chk(m.run_chain(fr, boot=False, dummies=False)["n_regressors"] == 22, "dummies=False: 22 регрессора")
+    bare = fr.reset_index(drop=True)
+    chk(raises(m.run_chain, bare, boot=False) and not raises(m.run_chain, bare, boot=False, dummies=False), "дат нет — отказ, дамми неоткуда взять")
+    col = bare.assign(period=fr.index.astype(str))
+    chk(m.run_chain(col, boot=False)["C7_P1"] == rc["C7_P1"], "даты из колонки period = даты из индекса")
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        for name, frame in (("deconvolution", fr), ("main", series_frame(9010))):
+            pio.to_parquet(frame.assign(period=frame.index.astype(str)).reset_index(drop=True), d / f"{name}.parquet")
+        s = m.run(d, d / "chain_test.json")
+        chk(s["deconvolution"]["n_regressors"] == 28 and s["main"]["n_regressors"] == 28
+            and s["without_dummies"]["deconvolution"]["n_regressors"] == 22 and "boot_lo" in s["without_dummies"]["deconvolution"]
+            and s["sanity"]["regressors"] == 28, "сводка: основной с дамми, без дамми — вариант, 28 в проверке")
+
+
 MUTANTS = [  # (имя, якорь, замена, группа)
     ("IUT заменён на «любой путь»", 'out["chain"] = out["P1"] and out["P2"]', 'out["chain"] = out["P1"] or out["P2"]', g_reproduce),
     ("HC3 без поправки на рычаг", "Ut = (Y - X @ Bc) / (1 - h)[:, None]", "Ut = (Y - X @ Bc)", g_reproduce),
@@ -188,13 +246,19 @@ MUTANTS = [  # (имя, якорь, замена, группа)
     ("длина блока по одному ряду", "for c in SERIES_ORDER))))", 'for c in ("S_mass",)))))', g_reproduce),
     ("другой сид Z", "Z_SEED = 20261029", "Z_SEED = 20261030", g_run_chain),
     ("решение по main", 'DECISION = "deconvolution"', 'DECISION = "main"', g_command),
+    ("дамми по позиции в окне", "wd = days.dayofweek", "wd = np.arange(len(days)) % 7", g_calendar),
+    ("база — понедельник", "for i in range(6)]", "for i in range(1, 7)]", g_calendar),
+    ("ступень со следующего дня", "after = days >= step", "after = days > step", g_calendar),
+    ("основной тест без дамми", "boot: bool, dummies: bool = True", "boot: bool, dummies: bool = False", g_calendar),
+    ("дамми в строках, а не с t = K", "X = np.column_stack([X, E[K:]])", "X = np.column_stack([X, E[:n]])", g_calendar),
+    ("P1nc без дамми", "    Xn = np.column_stack([Xn, E[K:]])\n", "", g_calendar),
 ]
 
 
 def main() -> None:
     print("sentiment_chain: тест цепочки в производстве = функция сетки")
     for title, g in (("K1 эталон", g_reference), ("K2 воспроизведение", g_reproduce), ("K3 помощники", g_helpers),
-                     ("K4 run_chain", g_run_chain), ("K5 команда", g_command)):
+                     ("K4 run_chain", g_run_chain), ("K5 команда", g_command), ("K6 дамми и ступень", g_calendar)):
         print(f"\n[{title}]")
         g(load_module(MODULE.read_text(encoding="utf-8"), "sentiment_chain_under_test"), check)
     print("\n[N мутанты модуля]")

@@ -25,6 +25,7 @@ Z_SEED = 20261029
 DECISION = "deconvolution"
 REPORT = "main"
 N_PERIODS = 274
+STEP_DATE = "2026-09-01"    # первый день второго сбора: объединённое окно (запись 2026-11-01, п. 12)
 # Варианты (решение 2026-10-29, (iii)+(ii)): деконволюция подмножеств - свой размер из сетки подмножеств;
 # жёсткий порог - сетка его не моделировала, только описательно.
 DECONV_PREFIX = "deconvolution:"
@@ -117,15 +118,20 @@ def holm2(p_a: float, p_b: float, alpha: float = ALPHA) -> tuple[bool, bool]:
 
 
 def chain_tests(series: dict, Z: np.ndarray, K: int = LAG_RANGE, alpha: float = ALPHA, B: int = 0,
-                boot_rng=None) -> dict:
+                boot_rng=None, exog: np.ndarray | None = None) -> dict:
     """
     Строки S_blog и S_mass VAR(K), МНК по уравнениям на общих регрессорах (константа и лаги 1..K S_mass,
     S_gov, S_blog), HC3:
     """
-    n, k = len(series["S_mass"]) - K, 1 + len(SERIES_ORDER) * K
+    T = len(series["S_mass"])
+    E = np.empty((T, 0)) if exog is None else np.asarray(exog, dtype=float)
+    if E.shape[0] != T:
+        raise ValueError(f"exog: {E.shape[0]} строк при T = {T}")
+    n, k = T - K, 1 + len(SERIES_ORDER) * K + E.shape[1]
     if n <= k:
         raise ValueError(f"строк {max(n, 0)} при {k} регрессорах")
     X, names = lagged(series, K)
+    X = np.column_stack([X, E[K:]])
     Y = np.column_stack([np.asarray(series["S_blog"][K:], dtype=float), np.asarray(series["S_mass"][K:], dtype=float)])
     if not (np.isfinite(X).all() and np.isfinite(Y).all()):
         raise ValueError("ряды с пустыми или бесконечными значениями")
@@ -144,6 +150,7 @@ def chain_tests(series: dict, Z: np.ndarray, K: int = LAG_RANGE, alpha: float = 
     for key, (b, V, idx) in {"P1": (Bc[:, 0], Vb, ig), "P2": (Bc[:, 1], Vm, ib), "D": (Bc[:, 1], Vm, ig)}.items():
         out[key], out[f"{key}_p"], out[f"{key}_maxt"] = _gmax(b, V, idx, Z, alpha)
     Xn, nn = lagged(series, K, ("S_gov", "S_blog"))
+    Xn = np.column_stack([Xn, E[K:]])
     bn = np.linalg.lstsq(Xn, Y[:, 0], rcond=None)[0]
     out["P1nc"], out["P1nc_p"], out["P1nc_maxt"] = _gmax(bn, cov_ols(Xn, Y[:, 0] - Xn @ bn, "HC3"),
                                                        [nn.index(f"S_gov_L{j}") for j in range(1, K + 1)], Z, alpha)
@@ -170,14 +177,36 @@ def chain_tests(series: dict, Z: np.ndarray, K: int = LAG_RANGE, alpha: float = 
 
 
 # Реальные ряды
-def run_chain(frame: pd.DataFrame, *, boot: bool) -> dict:
+def calendar_exog(periods) -> np.ndarray:
+    days = pd.PeriodIndex(periods, freq="D")
+    wd = days.dayofweek
+    cols = [(wd == i).astype(float) for i in range(6)]
+    step = pd.Period(STEP_DATE, "D")
+    if days.min() < step <= days.max():
+        after = days >= step
+        cols.append(np.asarray(after, dtype=float))
+    return np.column_stack(cols)
+
+
+def frame_periods(frame: pd.DataFrame):
+    """Даты рамки: колонка period или индекс периодов."""
+    if "period" in frame.columns:
+        return frame["period"].astype(str).tolist()
+    if isinstance(frame.index, pd.PeriodIndex):
+        return frame.index
+    raise ValueError("нет дат: колонки period и индекса периодов")
+
+
+def run_chain(frame: pd.DataFrame, *, boot: bool, dummies: bool = True) -> dict:
     """chain_tests на рамке рядов (колонки S_gov, S_blog, S_mass): Z из Z_SEED, CBB (если boot) из [Z_SEED, 4]."""
     missing = [c for c in SERIES_ORDER if c not in frame.columns]
     if missing:
         raise ValueError(f"нет рядов {missing}")
     series = {c: frame[c].to_numpy(dtype=float) for c in SERIES_ORDER}
     Z = np.random.default_rng(Z_SEED).standard_normal((N_Z, LAG_RANGE))
-    return chain_tests(series, Z, B=B_BOOT if boot else 0, boot_rng=np.random.default_rng([Z_SEED, 4]))
+    exog = calendar_exog(frame_periods(frame)) if dummies else None
+    res = chain_tests(series, Z, B=B_BOOT if boot else 0, boot_rng=np.random.default_rng([Z_SEED, 4]), exog=exog)
+    return {**res, "n_regressors": 1 + len(SERIES_ORDER) * LAG_RANGE + (0 if exog is None else exog.shape[1])}
 
 
 def read_series(path: Path) -> pd.DataFrame:
@@ -241,7 +270,9 @@ def run(series_dir: Path, out: Path, *, variants: bool = False) -> dict:
     summary = {"run_identity": identity, "decision_series": DECISION, "report_series": REPORT,
                "seeds": {"z": Z_SEED, "boot": [Z_SEED, 4]}, "n_z": N_Z, "b_boot": B_BOOT, "lags": LAG_RANGE,
                "alpha": ALPHA, "periods": [periods.iloc[0], periods.iloc[-1]], "inputs": inputs,
+               "without_dummies": {DECISION: run_chain(frames[DECISION], boot=True, dummies=False)},
                "sanity": {"periods": int(len(periods)), "rows_per_regression": res[DECISION]["n_rows"],
+                          "regressors": res[DECISION]["n_regressors"],
                           "nonfinite_series": "0 (chain_tests refuses NaN/inf)"}, **res}
     if variants:
         summary["variants"] = run_variants(series_dir)
