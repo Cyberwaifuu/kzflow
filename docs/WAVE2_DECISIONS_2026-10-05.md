@@ -5411,3 +5411,71 @@ Fixed before it runs: `tests/_placebo_mc.py`, T = 274, primary mapping, the dumm
 - **Base power with dummies, L1:** `holm_chain` .024, .404, .709, .909 at T = 122, 274, 396, 547.
 - **TOST under the null at T = 547, base:** P1 .933-.963, P2 .376-.423. Under measured error P2 is at most .043. P2 never reaches .50 in base at any T of the grid.
 - **Upper below lower:** one cell, `T122_P_U_model_check_up`, `chain` .002 against .003, one rejection apart at the floor.
+
+## Item 7 diagnostics read; outcomes with D; variants; placebo calibration settled (2026-11-01). After grid and diagnostics outputs were seen, before any real data
+**1. Repeatability.** All five fold models reproduce their stored out-of-fold scores bitwise in a separate process on this machine: 722 documents, 0 differing values, max abs diff 0.0, temperatures equal (`e484b7b`, `~/Projects/mac_logs/folds_e484b7b/verify.json`, 2026-11-01 23:21-23:43, started on battery, then AC). Until now only fold 0 had been checked. Reload of the saved fold models: max abs diff 0.0. Final model rescored by the same path: 4.4e-08, within 1e-4.
+
+**2. Fold against final model.** `logs/estimation_mc/dummies/item7_folds.json` (not in git), aggregates only, B = 10,000. Mass +1, second annotator's labels, n = 13:
+
+| model | mean S | 95 % CI |
+|---|---|---|
+| fold 0 | -.252 | -.395, -.095 |
+| fold 1 | .283 | .126, .382 |
+| fold 2 | .384 | .222, .495 |
+| fold 3 | .431 | .275, .539 |
+| fold 4 | .379 | .177, .547 |
+| mean of the five | .245 | .106, .351 |
+| final | .507 | .322, .630 |
+
+**Final minus mean of folds: +.262, paired CI [.180, .335], width .155.** The CI is above 0, so the final model does separate more than the folds on these documents, and the fold explanation is not «not supported». The mean of folds does not stay near the out-of-fold .037 either, so under the rule fixed in advance this falls between the two readings and is reported as it stands: of the gap from .037 to .507, the part from .037 to .245 is not a difference between models. With the primary annotator's labels, n = 14: final .520, folds .255, difference +.265 [.187, .332].
+
+Limits: n = 13. The paired CI resamples documents only, with the five models fixed, so it omits variation between trainings. Fold 0 is far from the others; the mean of the other four is .369 (no CI computed). In the same table the final model is also more extreme for mass -1 (-.138 [-.178, -.081]) and blogger -1 (-.096 [-.133, -.060]); government 0 and +1 and mass 0 contain 0. These gate nothing: the rule of item 14 stands.
+
+**3. Within-label signal.** `item7_within.json`, 168 documents, final model's S. Author's label x second annotator's label; no cell has fewer than 3 documents except the two empty ones.
+
+| primary annotator | second -1 | second 0 | second +1 |
+|---|---|---|---|
+| -1 | -.629 [-.733, -.502], n 31 | -.150 [-.493, .181], n 5 | n 0 |
+| 0 | -.122 [-.255, -.025], n 14 | .042 [-.021, .101], n 85 | .242 [.099, .375], n 8 |
+| +1 | n 0 | .413 [.317, .511], n 10 | .518 [.356, .626], n 15 |
+
+Contrasts: author -1, second 0 minus -1: +.480 [.116, .860]. Author 0: second 0 minus -1: +.164 [.049, .311]; second +1 minus -1: +.364 [.189, .555]; second +1 minus 0: +.200 [.043, .349]. Author +1, second +1 minus 0: +.105 [-.081, .257]. **Within the primary annotator's label, S rises with the second annotator's label, and four of five CIs exclude 0.** S is not independent of the latent within a label as the lower bound assumes, so the lower bound is not attained on this evidence. Limits as recorded: the disagreements are adjacent, the second annotator's label has its own error, and the contrasts overlap. The gate of item 14 stays on the lower bound.
+
+**4. Lead placebo: true effects and role of each lead (accepted).** F = 0 throughout.
+
+| cell | A1 | B2 | G | lead P1 | lead P2 | lead D |
+|---|---|---|---|---|---|---|
+| N0 | 0 | 0 | .25 | size | size | false downgrade |
+| N1 | 0 | .20 | .25 | size | false downgrade | false downgrade |
+| N2 | .35 | 0 | .25 | false downgrade | size, flagged | false downgrade |
+| M | .35 | .20 | 0 | false downgrade | false downgrade | size, flagged |
+| P | .35 | .20 | .25 | false downgrade | false downgrade | false downgrade |
+
+The two flagged cells are size by the values, but another true channel may leak through noisy series. **D gets the same lead placebo as the paths:** leads 1-7 of S_gov in the S_mass equation, same level, same downgrade wording applied to the D statement. Decided after grid results and before the placebo calibration and any real data.
+
+**Quotes settled for the calibration.** `a09bfe6`, item 5: «Lead placebo: leads 1-7 of S_gov added to the S_blog equation, and of S_blog to the S_mass equation, max |t| at the same level.» The lags stay alongside the leads, on T - 14 rows. Added to the plan of the entry above: downgrade rates conditional on `holm4_P1`, `holm4_P2` and `holm4_direct`, the unadjusted ones alongside; `holm4_direct` and D in every cell; the 12 cells of M at T = 396 (base and both lower bounds x four forms), which have no grid cell to guard against.
+
+**5. Outcomes under Holm-4, approved.** `27a0c2e`, point 7 stays for the four patterns with D not rejected. **No pattern with D rejected is reported as «Nothing».** With D rejected:
+- **Nothing + D:** «The chain was not detected; government sentiment leads mass sentiment over and above blogger sentiment. This is temporal precedence, not proof of causation, and not evidence of absence of the chain.» The recorded power and the TOST status of both paths are given.
+- **Only path 1 + D:** «Government sentiment leads blogger sentiment and, over and above blogger sentiment, mass sentiment; no evidence for the second step.» The TOST status of path 2 is given. **This is the pattern a true chain with an unreliable blogger series would produce.**
+- **Only path 2 + D:** «Blogger sentiment leads mass sentiment, and government sentiment leads mass sentiment over and above blogger sentiment; the first step is not shown.»
+- **Chain + D:** «Evidence consistent with the two-step path at the pre-registered level, and government sentiment leads mass sentiment over and above blogger sentiment; this is temporal precedence, not proof of causation.»
+- **Added to all four:** «Because the measured blogger series is unreliable, a lead over and above it can also arise from influence through bloggers that the series does not capture; the simulated rate of this is reported.»
+
+D is a lead over and above the measured blogger series, not a demonstrated direct route.
+
+**The simulated rate.** Measured on the reported decision, `holm4_direct`, in the cells with a true chain and G = 0: M only. Stored grid (`fd37df37...`), T = 274, n = 1,000 per cell: `holm_direct` at most .038 at the lower bounds, unadjusted D at most .057. `holm_direct` is an upper bound for `holm4_direct` on the same p-values, so **the rule below cannot trigger at T = 274.** M is not in the grid at T = 396, so that rate comes from the calibration.
+
+**Fixed now, before any real data:** if the Holm-4 D rate in those cells exceeds 0.075 under measured error at the lower bound, every D statement above adds that D is not size-controlled under measured error, with the rate.
+
+**6. Variants disagree, approved.** A variant disagrees when, in any size-controlled variant, the outcome of point 7 under Holm-4 differs or the sign of C7 differs. `hard_threshold` is descriptive and excluded. **Variants, with their status now, marked «measured without dummies»:**
+
+| variant | status from the subset grids (`09f2168`, `1c8f519`), no dummies |
+|---|---|
+| `ru_only`, `no_coordinated`, `no_charity`, `host:blogger`, `host:news` | hold size |
+| `gov_three_bodies` | does not hold size (P2 up to .104) |
+| `host:government` | out: the test is undefined |
+
+The primary and `run_variant` now include the dummies, so before any real data the recorded null cells (32 per subset, same seeds and replications) are rerun with the dummies, and each variant's status is taken from that run. This measures the property the recorded rule names for the specification actually used; the rule does not change. **The size of the variants under model error is not measured.**
+
+**7. Item 12, for its report.** In base, max |t| reaches 0.80 for neither the U nor the G form at any effect size in the sweep. C7 does for most of them (P1 U .307, P1 G .348, P2 U .372; P2 G is not reached by C7 either). So the secondary cumulative test is the only one that targets effects spread over the week; this is stated where item 12 is reported.
