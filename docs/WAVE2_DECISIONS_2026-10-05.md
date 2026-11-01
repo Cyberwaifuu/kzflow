@@ -5479,3 +5479,49 @@ D is a lead over and above the measured blogger series, not a demonstrated direc
 The primary and `run_variant` now include the dummies, so before any real data the recorded null cells (32 per subset, same seeds and replications) are rerun with the dummies, and each variant's status is taken from that run. This measures the property the recorded rule names for the specification actually used; the rule does not change. **The size of the variants under model error is not measured.**
 
 **7. Item 12, for its report.** In base, max |t| reaches 0.80 for neither the U nor the G form at any effect size in the sweep. C7 does for most of them (P1 U .307, P1 G .348, P2 U .372; P2 G is not reached by C7 either). So the secondary cumulative test is the only one that targets effects spread over the week; this is stated where item 12 is reported.
+
+## Placebo calibration, subset size with dummies, seeds, the critical value (2026-11-02). After grid, diagnostics and calibration outputs were seen, before any real data
+**1. Variants' size status with dummies, final.** `logs/estimation_mc/chain_subset_dummies.json` (not in git), SHA-256 `bc60c2d455eaf9ee3049e8bca909f23332ed6675202b41ffdd0d5b2df1f214f6`, code `ea9d515`, 2026-11-02 01:45-02:16, on battery. The recorded 32 null cells per subset, seeds 9000-9999, 1,000 replications, 267 rows, deconvolution series, the primary's six dummies. Guard: without dummies, cell N2 L1 calibrated equals the stored summary on all six subsets. The rule is the recorded one: P2 at most 0.075 in all 32 cells.
+
+| variant | with dummies: P2 max (cell), cells above .075, chain max | without dummies: P2 max, cells above .075 | status |
+|---|---|---|---|
+| `ru_only` | .060 (N2 L1 miscalibration), 0, .021 | .055, 0 | **size-controlled** |
+| `no_coordinated` | .050 (N2 L5 calibrated), 0, .037 | .053, 0 | **size-controlled** |
+| `no_charity` | .045 (N2f U calibrated), 0, .034 | .046, 0 | **size-controlled** |
+| `host:blogger` | .046 (N2f L1 miscalibration), 0, .039 | .050, 0 | **size-controlled** |
+| `host:news` | .060 (N0 G miscalibration), 0, .043 | .068, 0 | **size-controlled** |
+| `gov_three_bodies` | .093 (N2f L1 calibrated), **16**, .020 | .104, 23 | **not size-controlled** |
+
+`host:government` stays out: the test is undefined. These status marks replace «measured without dummies». The list is the same as before; it follows mechanically from the rule. **The size of the variants under model error is not measured.** Only the five size-controlled variants count under «variants disagree».
+
+**2. For the item 14 text: the placebo calibration.** `logs/estimation_mc/placebo_calibration.json` (not in git), SHA-256 `9b04481787a030dfd52f8a7578a2128f7f5b53675c10940bdf22a144af977c48`, code `ea9d515`, 72 cells, 1,000 replications, guard 0 mismatches on 60 cells. Accepted. **The downgrade rule stays as recorded.**
+- **(i)** Under a true chain the rule downgrades about .065-.089 of detected chains (either lead firing), so a downgrade does not by itself show that the chain is spurious.
+- **(ii)** The leads' sensitivity to real common shocks is not measured, so a null placebo shows nothing, as already recorded.
+- **(iii)** Measurement-error leakage was checked only at the lower bounds. In base the P1 lead fires .046-.063 in M at T = 396 against .033-.037 at T = 274: a possible small leak growing with T, with no size cell at T = 396 to compare. Recorded for the dissertation.
+- **Rule .075 for D: not triggered.** Largest Holm-4 D rate in M at the lower bounds: .023 at T = 274 and .017 at T = 396 (unadjusted D at most .057 and .054). The D statements stay without the «not size-controlled» addition, with the shared sentence and these measured rates.
+- Lead rates: no cell above .075 in any role; largest .063 (P1, base, T = 396). Own critical value against the lag block's: largest difference .003.
+
+**3. For the item 14 text: what the diagnostics add.**
+- **Between-model variance in the out-of-fold pools.** The pools mix five fold models whose behaviour differs widely on the same documents (mass +1, n = 13: fold 0 -.252, folds 1-4 .283-.431). The out-of-fold error scenario therefore contains between-model variance that a single final model does not have, which may be one reason it overstates the final model's error. The gate stays as recorded.
+- **Lower bound.** The within-label contrasts (4 of 5 CIs exclude 0) show that the final model's S carries signal within the primary annotator's label, so the lower bound is not attained on these data. The gate stays at the lower bound. The article may say that realistic power lies above it, not by how much.
+- **Training instability.** The final model is one training draw, and the paired CI of +.262 resamples documents with the models fixed, so it does not show that the final model is better than another training run would be.
+
+**4. Seed variants, class (ii), fixed before any training.**
+- **Seeds: 20261102 and 20261103.** The final XLM-R is retrained with each, same data and settings, in the pinned CV checkout `e484b7b`. The seed sets the classifier head's initialisation and the training order; the validation split stays as recorded.
+- **Default-seed control.** The seed path with the recorded seed 42 must reproduce the `e484b7b` final model bitwise, or the run stops before the two seeds.
+- **Timing.** Training and the 168-document check run before the primary test. Corpus scoring and the chain test on the seeds are class (ii), after the primary test.
+- **The check.** κ and MSE against both annotators and mass +1 mean S, aggregates only. Per-document scores stay hidden until the author's review is done.
+- **Role.** A different outcome of point 7 under Holm-4, or a different sign of C7, in any seed variant makes the result «fragile» under «variants disagree». Seeds do not count toward «2 of 3 sentiment models».
+- **Limits.** The seed variants are a robustness check, not a size-controlled test: no grid was run on them. **The primary model does not change whatever the seeds show.**
+
+**5. Item f: the max |t| critical value, as the code computes it.** `scripts/sentiment_chain.py`:
+```python
+def maxt_cv(V: np.ndarray, Z: np.ndarray, alpha: float = 0.05) -> float:
+    """Критическое значение max|t| при H0: квантиль 1 - α max|z|, z ~ N(0, corr(V)); Z — N(0, 1), draws x q."""
+    d = np.sqrt(np.diag(V))
+    L = np.linalg.cholesky(V / np.outer(d, d))
+    return float(np.quantile(np.abs(Z @ L.T).max(axis=1), 1 - alpha))
+```
+Constants: `N_Z = 5000`, `LAG_RANGE = 7`, `ALPHA = 0.05`, `Z_SEED = 20261029`; Z is `np.random.default_rng(Z_SEED).standard_normal((N_Z, LAG_RANGE))`. V is the 7 x 7 block of the HC3 matrix of the analysed regression. `_gmax` rejects when max |t| exceeds this value, and its p is the share of max |z| at or above max |t| on the same Z.
+- **Confirmed.** It is the 1 - α quantile of max |z|, z ~ N(0, corr(V)), from the analysed regression's HC3 matrix with fixed Z draws. It adapts to the analysed regression and is not taken from the simulation. It is not a block bootstrap: the circular block bootstrap is used only for the interval of θ.
+- **What its validity rests on.** Joint normality of the seven t-statistics under the null in a sample of this size; HC3 estimating V well enough, with corr(V) treated as known; errors with no serial correlation left after lags 1-7 and the dummies, because HC3 is not robust to autocorrelation; 5,000 draws for the quantile. None of these is proved for these series. The evidence is the measured size of the grid (HC3 at most .073 in 1,372 null rates), on simulated data.
