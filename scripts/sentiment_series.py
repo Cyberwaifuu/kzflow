@@ -36,6 +36,7 @@ ALPHA_KEY: bytes = b"relevance_v1_alpha"
 ALPHA_CALIBRATION: str = "v1_layer_logit_intercept"
 META_KEYS: tuple[bytes, ...] = (V1_KEY, ALPHA_KEY, b"relevance_final", b"relevance_v0")
 GAP_MIN: float = 1e-9       # a - b не больше - период деконволюции вырожден, значение пусто (0/0 не определено)
+GAP_FLOOR: float = 0.15     # вариант: a - b ниже порога - как пустой период, перенос (запись 2026-11-01, сетка chain_amend)
 
 
 # 1. Происхождение p_on_topic
@@ -178,6 +179,21 @@ def carry_forward(frame: pd.DataFrame, layers: tuple[str, ...] = CARRY_LAYERS) -
         out[name] = out[name].ffill()
         out[f"{name}_carried"] = empty & out[name].notna()
     return out
+
+
+def floor_variant(frame: pd.DataFrame, floor: float = GAP_FLOOR) -> pd.DataFrame:
+    """
+    Вариант порога: слой-день любого слоя с a - b < floor пуст и переносится, как apply_floor сетки; флаг
+    <ряд>_below_floor. Первый период остаётся: переносить нечего. Вход - deconvolution_series. / Шекті нұсқа.
+    """
+    out = frame.copy()
+    for lay in LAYERS:
+        name = SERIES_NAMES[lay]
+        below = out[f"{name}_a_minus_b"] < floor
+        below.iloc[0] = False
+        out[f"{name}_below_floor"] = below
+        out.loc[below, name] = np.nan
+    return carry_forward(out, layers=LAYERS)
 
 
 def weights_of(docs: pd.DataFrame, threshold: float | dict | None) -> np.ndarray:

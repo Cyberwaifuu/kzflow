@@ -413,7 +413,12 @@ MUTANTS = [("знаменатель b = Σp", "    b = (sp - sp2) / s1", "    b 
            ("пустой день не вырожден", "bool(empty > 0 or mn is None or mn < ref - GAP_TOL)", "bool(mn is None or mn < ref - GAP_TOL)",
             lambda: r11_subset_diagnostics()),
            ("значение при a − b ≤ GAP_MIN", 'out[name] = np.where(gap[sl] > GAP_MIN, r["deconv"][sl], np.nan)',
-            'out[name] = r["deconv"][sl]', lambda: d1_degenerate())]
+            'out[name] = r["deconv"][sl]', lambda: d1_degenerate()),
+           ("вариант порога переносит только S_gov", "return carry_forward(out, layers=LAYERS)", "return carry_forward(out)",
+            lambda: d2_floor_variant()),
+           ("порог и первый день", "    below.iloc[0] = False\n", "", lambda: d2_floor_variant()),
+           ("порог включительно", "below = out[f\"{name}_a_minus_b\"] < floor", "below = out[f\"{name}_a_minus_b\"] <= floor",
+            lambda: d2_floor_variant())]
 
 
 def n1_mutants() -> None:
@@ -513,6 +518,47 @@ def d1_degenerate() -> None:
         check(False, "deconvolution_series есть (вырожденные входы)")
 
 
+def d2_floor_variant() -> None:
+    print("\n[D2] Вариант порога a − b: все слои, как в сетке")
+    sr = _sr()
+    import _chain_amend_mc as am
+    days = [str(d.date()) for d in pd.date_range("2025-12-01", periods=12)]
+    low = {"government": {4}, "blogger": {5, 6}, "mass": {0, 8}}
+    rng = np.random.default_rng(20261101)
+    rows = []
+    for lay in sr.LAYERS:
+        for i, day in enumerate(days):
+            for p in ((0.5, 0.4, 0.45) if i in low[lay] else (0.9, 0.1, 0.8)):
+                rows.append({"actor_type": lay, "local_day": day, "p_on_topic": p, "S": float(rng.uniform(-1, 1))})
+    raw = sr.deconvolution_series(pd.DataFrame(rows), start=days[0], end=days[-1])
+    names = [sr.SERIES_NAMES[k] for k in sr.LAYERS]
+    if not hasattr(sr, "floor_variant"):
+        check(False, "floor_variant есть")
+        return
+    got = sr.floor_variant(raw)
+    arr = np.vstack([raw[n].to_numpy() for n in names])
+    gaps = np.vstack([raw[f"{n}_a_minus_b"].to_numpy() for n in names])
+    check(sr.GAP_FLOOR == am.GAP_FLOOR == 0.15, "порог варианта = порогу сетки, 0.15")
+    check(all(set(np.nonzero(g < 0.15)[0]) == low[k] for k, g in zip(sr.LAYERS, gaps)), "ниже порога ровно заданные слой-дни всех слоёв")
+    want = am.apply_floor(arr, gaps < am.GAP_FLOOR)
+    check(all(np.array_equal(got[n].to_numpy(), want[i]) for i, n in enumerate(names)),
+          "значения всех трёх слоёв бит в бит равны apply_floor сетки")
+    check(len(got) == len(raw) == 12 and not got[names].isna().any().any(), "строки те же, пустых значений нет")
+    check(same(at(got, "S_blog", days[6]), at(raw, "S_blog", days[4])) and same(at(got, "S_mass", days[8]), at(raw, "S_mass", days[7])),
+          "blogger (два дня подряд) и mass: предыдущее значение слоя")
+    check(bool(at(got, "S_blog_below_floor", days[5])) and bool(at(got, "S_blog_carried", days[6]))
+          and bool(at(got, "S_mass_carried", days[8])) and bool(at(got, "S_gov_carried", days[4])),
+          "флаги below_floor и carried у слоёв с переносом")
+    check(same(at(got, "S_mass", days[0]), at(raw, "S_mass", days[0])) and not bool(at(got, "S_mass_below_floor", days[0])),
+          "первый день ниже порога остаётся, как в сетке: переносить нечего")
+    check(all(np.array_equal(raw[n].to_numpy(), arr[i]) for i, n in enumerate(names)), "вход не изменён")
+    prim = sr.carry_forward(raw)
+    check(all(np.array_equal(prim[n].to_numpy(), raw[n].to_numpy()) for n in names), "основной ряд: порог не применяется")
+    edge = float(gaps[1, 5])
+    check(same(at(sr.floor_variant(raw, floor=edge), "S_blog", days[5]), at(raw, "S_blog", days[5])),
+          "a − b, равное порогу, не ниже порога (строгое <, как в сетке)")
+
+
 def main(out_dir: Path | None = None) -> None:
     """Все случаи; провал - AssertionError. / Барлық жағдай; сәтсіздік - AssertionError."""
     global OUT_DIR
@@ -541,6 +587,7 @@ def main(out_dir: Path | None = None) -> None:
             r10_alpha_key()
             r11_subset_diagnostics()
             d1_degenerate()
+            d2_floor_variant()
             n1_mutants()
         print("\n" + "=" * 78)
         if FAILURES:
