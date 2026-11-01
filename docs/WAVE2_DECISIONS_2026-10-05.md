@@ -5263,3 +5263,86 @@ Effects in the DGP for an observed effect equal to base (A1*, B2*, G*): OOF lowe
 **Clip hits.** In the DGP at the nominal and the starred effects, all four shapes: government 0.01 % of days, blogger and mass 0.00 %: no hits that matter. e at ±1, primary mapping: government 1.3 %, blogger 0.0 %, mass 0.6 %; second mapping: 0.1 %, 0.0 %, 0.0 %. The neutral constraint binds on 72.5 %, 41.6 %, 18.5 % of days under the primary mapping and 51.4 %, 38.2 %, 0.2 % under the second. **Document label shares reached over days (-1, 0, +1), primary:** government .022, .518, .461; blogger .158, .758, .084; mass .649, .264, .086. **Second:** government .062, .698, .240; blogger .141, .758, .100; mass .476, .271, .252.
 
 **Speed and the split.** Smoke, R = 100: 10.27 process-hours. The previous grid measured 1.24 times its smoke estimate, so about 12.7 process-hours, 3.2 h with 4 processes. **This exceeds 3 hours, so the recorded split applies.** First run 824 cells: the null cells with dummies, labels-only, bracketing, second mapping and observed-scale cells at T = 274 and 396. Second run 208 cells: the MDE sweep and T = 122, 547.
+
+## Check with dummies: chain decision, item 4 wording, item 7, stage 3 (2026-11-01). Before stage 1 is read
+
+The author's order, 2026-11-01: `~/Projects/diss/grid_pinned` and what a running stage imports stay untouched until the stages finish. Everything below is in the main repository. The added decisions of the record above are accepted, the test-after deviation is accepted as recorded, `holm_chain` was to be checked first.
+
+**1. The chain decision: what is recorded, word for word.**
+- `docs/SENTIMENT_MODEL_DESIGN_2026-10-11.md`, «Chain simulation: design», `8677fe7`, *2. Inference*: «**The chain is supported only if both paths reject at 0.05.** [...] This is an intersection-union test (Berger 1982) [...]»; «**So no multiplicity correction applies to the chain claim.**»; «**Holm family** (family-wise α = 0.05): {H_chain, with p = max(p₁, p₂); H_direct, government -> mass given bloggers}. The smaller p-value is tested at 0.025; if it rejects, the larger is tested at 0.05.»; «**Path 1 and path 2 are reported as components of the chain,** each with its p-value, not as separate confirmatory claims. If either is claimed on its own, it joins the Holm family below.»
+- This file, point 7 of the decisions: «Applied after the primary test to Holm-adjusted decisions on the deconvolution series.»; «**Chain (P1 and P2 both reject, chain survives Holm):** [...]».
+- This file, final text of the primary: «P1, P2, D; chain as IUT; Holm over {chain, D}.»
+
+**What `holm_chain` computes.** `holm2(p_chain, D_p)` with `p_chain = max(P1_p, P2_p)`: the smaller of p_chain and D_p against 0.025, then the larger against 0.05; `holm_chain` is the result for p_chain. It applies no Holm across P1 and P2. `chain` is `P1 and P2`, without adjustment.
+
+**Reading.** `holm_chain` is the chain's decision as recorded: the record itself places H_chain in a family with H_direct. «No multiplicity correction» stands in the bullet on the intersection-union test, about P1 and P2; the Holm family follows it. So item 14 keeps gating on `holm_chain`, and the unadjusted `chain` is reported next to it (`chain_iut` in `gate_table`; it does not gate). The C7 tests' `c7_holm_*` (Holm over P1, P2 and their maximum) are the secondary tests of item 12 and gate nothing.
+
+**Stored.** Every cell keeps both rates, `chain` and `holm_chain`, per series and inference, in `rates`; `summarize` keeps every boolean decision. Either can be read without a rerun. Decisions per replication and p-values are not kept. Type S and Type M of the chain are conditional on `chain` rejections only.
+
+**Gap, found in this check.** The design says a path claimed on its own joins the Holm family. Item 14 here gates P1 and P2 on their own unadjusted tests, and the outcomes «only path 1» and «only path 2» rest on point 7's «Holm-adjusted decisions». No three-member family is computed for the paths, and p-values are not stored, so the power of a path under such a family cannot be read from these cells. The stored P1 and P2 rates are therefore upper bounds for it. Recorded as a limitation.
+
+**The 4824bca figures.** L1 .494 (`P_L1_base`, `main`) and .434 (`P_L1_weekday`, `dow`) are unadjusted `chain`, from `chain_amend.json`; after Holm .432 and .393. The model-error rows .013 and .078 are also unadjusted; after Holm .004 and .054. **Like with like:** gating figures of the new grid compare with the Holm figures, `chain` with `chain`. .434 comes from a DGP with weekday shifts; the new grid has no weekday cell, so new `P_L1_base` (dummies, no shifts) compares with .494 for the cost of the regressors, and not with .434.
+
+**2. Stage 3.** Four cells `Rstar_{L1,L5,U,G}_model_cv_W`: W mapping, OOF lower bound, T = 274, effects A1* = .539, B2* = .135, G* = .260 from λ of that scenario. They run after ALL DONE, from their own commit, into their own summary `logs/estimation_mc/chain_dummies_stage3.json`. They gate nothing and enter no table of item 14. Clip hits at these effects: government 0.007 %, blogger at most 0.018 %, mass 0. Test D14 compares every stage 1 and 2 cell, their order, parts, seeds, replication count and W values with the module at `fa6b223`, `replicate` bit for bit on three cells, and the dependencies with `git diff`.
+
+**3. Item 4, corrected wording.** The λ ratio gives the effect on the observed scale. The expected OLS estimate is further attenuated by the reliability of the lagged regressor. **Noise in the regressor is what makes the estimated effect smaller,** so the loss is not «noise rather than a smaller effect». Single-lag approximation: A1*λ_blog/λ_gov*R²_gov and B2*λ_mass/λ_blog*R²_blog; `calib.json`, seeds 8000-8199, no new cells.
+
+| scenario | A1 observed | A1 attenuated | B2 observed | B2 attenuated |
+|---|---:|---:|---:|---:|
+| base | .349 | .202 | .200 | .171 |
+| labels | .356 | .214 | .199 | .161 |
+| labels, W | .351 | .225 | .200 | .161 |
+| OOF, lower | .360 | .037 | .284 | .071 |
+| OOF, lower, W | .227 | .044 | .296 | .069 |
+| OOF, upper | .552 | .284 | .466 | .395 |
+| OOF, upper, W | .450 | .263 | .508 | .432 |
+| check, lower | .610 | .099 | .254 | .151 |
+| check, upper | .395 | .302 | .321 | .290 |
+| S_gov m = 4 | .349 | .097 | .200 | .171 |
+| S_gov m = 16 | .347 | .032 | .200 | .171 |
+
+The cells Rstar equalise the observed-scale effect, not the attenuated one: R² stays, so at A1* the implied attenuated coefficient under OOF lower is .35*.103 = .036. **Their power is therefore not expected to reach base.**
+
+**4. Item 7. Summary** `logs/estimation_mc/dummies/item7.json` (not in git), SHA-256 `b108ecb4ed97ed229ef3b934753e221611b35d11c3cc188e6f857994485ea5c9`: labelled documents only, aggregates only; a mean over fewer than 3 documents is not shown. Percentile bootstrap, B = 10,000.
+
+Pooling, minimum 20 documents per label (36 cells each): OOF 12 at cell level, 16 at layer, 8 at all layers; check **2** at cell level, 10 at layer, **24** at all layers. Mass layer (n in cell -> level used, n in the pool used, mean of the pool):
+
+| mass | OOF -1 | OOF 0 | OOF +1 | check -1 | check 0 | check +1 |
+|---|---|---|---|---|---|---|
+| ru | 106 cell | 80 cell | 35 cell, .025 | 26 cell | 11 -> all, 100, .069 | 12 -> all, 23, .422 |
+| kz | 61 cell | 14 -> layer, 94, -.238 | 30 cell, .047 | 3 -> layer, 29, -.684 | 1 -> all, 100, .069 | 1 -> all, 23, .422 |
+| mixed | 6 -> layer, 173, -.477 | 0 -> layer, 94, -.238 | 2 -> layer, 67, .037 | 0 -> layer, 29, -.684 | 1 -> all, 100, .069 | 0 -> all, 23, .422 |
+| parallel | 0 -> layer, 173, -.477 | 0 -> layer, 94, -.238 | 0 -> layer, 67, .037 | 0 -> layer, 29, -.684 | 0 -> all, 100, .069 | 0 -> all, 23, .422 |
+
+The other two layers are in the summary. **The check's .422 is not a mass figure.** Every mass +1 cell of the check is pooled to the 23 +1 documents of all layers, which is why E[S | +1] is .422 in all three layers. The OOF .028 is a mass figure.
+
+Without pooling (n, mean S, 95 % CI):
+
+| layer, label | OOF | check |
+|---|---|---|
+| government 0 | 117, .201 [.180, .222] | 47, .228 [.172, .281] |
+| government +1 | 47, .300 [.274, .327] | 7, .257 [.078, .426] |
+| blogger -1 | 26, -.155 [-.249, -.067] | 13, -.097 [-.163, -.040] |
+| blogger 0 | 181, .066 [.044, .087] | 40, .024 [-.024, .071] |
+| blogger +1 | 16, .236 [.155, .314] | 3, .443 [.226, .597] |
+| mass -1 | 173, -.477 [-.520, -.431] | 29, -.684 [-.774, -.556] |
+| mass 0 | 94, -.238 [-.318, -.158] | 13, -.364 [-.605, -.081] |
+| **mass +1** | **67, .037 [-.067, .141]** | **13, .507 [.322, .630]** |
+
+Government -1: OOF 1 document, not shown; check 3, -.047 [-.118, -.005]. Check minus OOF for mass +1: **+.470 [+.265, +.641]**. Pooling did not create the gap; it hid part of it.
+
+Candidate causes, mass +1:
+
+| candidate | figures | reading |
+|---|---|---|
+| cell pooling | above | explains why .422 is not a mass figure, not the gap |
+| language | ru only: OOF 35, .025 [-.110, .163]; check 12, .488 [.291, .616] | no |
+| annotator | same check documents, author's labels: 14, .520 [.344, .636]; 13 of those 14 also +1 by the second annotator | no |
+| selection through agreement | all documents the author called economic and +1, whatever the second annotator's relevance: 17, .470 [.298, .603] | at most a small part |
+| purposive CV documents | OOF gold 6, -.220 [-.487, .040]; W 61, .062 [-.047, .169]; W design-weighted .109 [-.052, .248]; W weighted, p >= 0.5: 43, .160 [-.011, .308]; check p >= 0.5: 12, .495 [.294, .628] | part: the gap falls from .47 to about .33 |
+| fold against final model, or chance | not separable from these figures. Temperature is not it: final 1.076, folds .730-1.185. Fold models were not saved. Check n = 13 | open |
+
+**What it implies for the final model.** On fresh mass documents it separates the labels more than the folds do: +1 minus -1 is 1.19 against .51. The approximate slope (m₊ - m₋)/2, while the neutral constraint does not bind, is .595 against .257 (recorded λ .579, .252, so the approximation holds). Government and bloggers show no such gain: the unpooled check gives .152 (+1 on 7 documents, -1 on 3) and .270, against pooled λ .261 and .455; the OOF slope for bloggers is .195. So:
+- The OOF lower bound may be pessimistic for the mass layer of the final model, on 13 and 29 documents.
+- The lagged regressors of the two paths are S_gov and S_blog, and there the final model shows no such gain. The check's λ and R² for these layers are inflated by pooling across layers, so **the check cells' power is likely overstated and is not a statement about each layer.** Its R² for government and bloggers come from the same pools.
+- Nothing changes in the rule: the form's value stays the lower of OOF and check, fixed before the results. The check cells are reported with this limitation.

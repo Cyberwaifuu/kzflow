@@ -21,6 +21,13 @@ import test_sentiment_estimate as t  # noqa: E402
 
 OUT_DIR = PROJECT_ROOT / "logs" / "estimation_mc" / "dummies"
 SUMMARY = PROJECT_ROOT / "logs" / "estimation_mc" / "chain_dummies.json"
+SUMMARY_3 = PROJECT_ROOT / "logs" / "estimation_mc" / "chain_dummies_stage3.json"
+ITEM7 = OUT_DIR / "item7.json"
+FINAL_SCORES = PROJECT_ROOT.parent / "cv_pinned" / "data" / "filtered" / "all_documents_v5_sentiment_v1.parquet"
+FINAL_JSON = PROJECT_ROOT.parent / "cv_pinned" / "models" / "sentiment_v1" / "final" / "xlmr_ft" / "final.json"
+OOF_JSON = PROJECT_ROOT.parent / "cv_pinned" / "logs" / "sentiment_v1" / "oof_xlmr_ft.json"
+MIN_SHOW = 3                # среднее по меньшему числу документов не показывается
+BOOT_B = 10000
 CALIB = OUT_DIR / "calib.json"
 REF = PROJECT_ROOT / "logs" / "estimation_mc" / "chain_amend.json"
 REPS = am.REPS
@@ -181,11 +188,16 @@ def cells(calib: dict | None = None) -> list[dict]:
                 for T_ in (BASE_T, am.T_POOLED):
                     out.append({**_cell(f"FP1star_T{T_}_{s}_{sc}", "star", sc, "N2", s, T_), "A1": st["FP1"], "B2": 0, "G": st["G"]})
                     out.append({**_cell(f"FP2star_T{T_}_{s}_{sc}", "star", sc, "N1", s, T_), "A1": 0, "B2": st["FP2"], "G": st["G"]})
+        st = star_effects(calib["scenarios"]["model_cv_W"]["lambda"])
+        for s in SHAPES:
+            out.append({**_cell(f"Rstar_{s}_model_cv_W", "star", "model_cv", "P", s, BASE_T, "W"), "A1": st["A1"], "B2": st["B2"], "G": st["G"]})
     return out
 
 
 def stage_of(c: dict) -> int:
-    """Правило времени: развёртка и T = 122, 547 - второй прогон."""
+    """Правило времени: развёртка и T = 122, 547 - второй прогон; Rstar отображения W - третий, после всех."""
+    if c["group"] == "star" and c.get("mapping") == "W":
+        return 3
     return 2 if c["group"] == "sweep" or c["T"] in (am.T_NEW, 547) else 1
 
 
@@ -326,7 +338,7 @@ def gate_table(cs: dict, inf: str = "HC3") -> dict:
     out: dict = {}
     for T_ in (am.T_NEW, BASE_T, am.T_POOLED, 547):
         for s in SHAPES:
-            for test, what in (("P1", "P1"), ("P2", "P2"), ("chain", "holm_chain")):
+            for test, what in (("P1", "P1"), ("P2", "P2"), ("chain", "holm_chain"), ("chain_iut", "chain")):
                 row: dict = {}
                 for src in ("model_cv", "model_check"):
                     lows, ups = {}, {}
@@ -340,7 +352,8 @@ def gate_table(cs: dict, inf: str = "HC3") -> dict:
                         row[src] = {"lower": lows, "upper": ups, "gate": min(lows.values())}
                 if row:
                     g = min(v["gate"] for v in row.values())
-                    out[f"{test}|{s}|T{T_}"] = {**row, "gate": g, "reading": "likely detected" if g >= REF_POWER else "not informative"}
+                    out[f"{test}|{s}|T{T_}"] = {**row, "gate": g, "reading": ("reported, does not gate" if test == "chain_iut" else
+                                                                              "likely detected" if g >= REF_POWER else "not informative")}
     return out
 
 
@@ -382,6 +395,44 @@ def type_table(cs: dict, calib: dict, inf: str = "HC3") -> dict:
         out[key] = {test: {**ty[test], "type_m_observed": None if ty[test]["type_m"] is None else ty[test]["type_m"] * ratio[test]}
                     for test in ("P1", "P2", "chain")}
     return out
+
+
+def implied_attenuated(rec: dict) -> dict:
+    g, b, m = rec["lambda"]
+    r2 = rec["r2_series_on_e"]
+    return {"A1_observed": 0.35 * b / g, "A1_attenuated": 0.35 * b / g * r2[0], "B2_observed": 0.20 * m / b, "B2_attenuated": 0.20 * m / b * r2[1]}
+
+
+def attenuated_table(calib: dict) -> dict:
+    return {name: implied_attenuated(rec) for name, rec in calib["scenarios"].items()}
+
+
+def pool_table(layer, language, y, s) -> list[dict]:
+    """Пункт 7: ячейка слой x язык x метка, n в ней, до какого уровня сведена, n и среднее использованного пула."""
+    pools = am.build_pools(layer, language, y, s)
+    out = []
+    for r in pools.report():
+        level, v = pools.resolve(r["layer"], r["language"], r["label"])
+        out.append({**r, "language": str(r["language"]), "level": level, "n_pool": int(len(v)), "mean_pool": float(v.mean())})
+    return out
+
+
+def unpooled(s, lay_mask, lab_mask, *, seed: int, w=None, B: int = BOOT_B) -> dict:
+    """Среднее S только своего слоя и метки с перцентильным CI; документы ресэмплируются, веса - вместе с ними."""
+    x, w_ = s[lay_mask & lab_mask], None if w is None else w[lay_mask & lab_mask]
+    if len(x) < MIN_SHOW:
+        return {"n": int(len(x)), "mean": None, "ci": None}
+    idx = np.random.default_rng(seed).integers(0, len(x), (B, len(x)))
+    if w_ is None:
+        mean, boot = float(x.mean()), x[idx].mean(axis=1)
+    else:
+        mean, boot = float((x * w_).sum() / w_.sum()), (x[idx] * w_[idx]).sum(axis=1) / w_[idx].sum(axis=1)
+    return {"n": int(len(x)), "mean": mean, "ci": [float(np.percentile(boot, 2.5)), float(np.percentile(boot, 97.5))]}
+
+
+def slope_from_labels(m_plus: float, m_minus: float) -> float:
+    """Наклон E[S | e], пока ограничение на долю нейтральных не действует: P(±1) = (1 - P(0) ± e)/2."""
+    return (m_plus - m_minus) / 2
 
 
 def guard_mismatches(got: dict, ref: dict) -> list[dict]:
@@ -477,6 +528,8 @@ def cmd_merge(stage: int) -> int:
     import relevance_v0 as rv
     identity = rv.run_identity()
     calib = load_calib()
+    if stage == 3:
+        return cmd_merge3(identity, calib)
     res = {c["key"]: am.read_part(OUT_DIR, c, identity, REPS) for c in cells(calib) if stage_of(c) <= stage}
     miss = [k for k, v in res.items() if v is None]
     if miss:
@@ -490,6 +543,82 @@ def cmd_merge(stage: int) -> int:
     rv.write_summary(out, SUMMARY)
     print(json.dumps({"rule1": r1["chosen"], "max_size": r1.get("max_size"), "cells": len(res)}))
     sd.verified(f"dummies merge stage {stage}", [])
+    return 0
+
+
+def cmd_merge3(identity: dict, calib: dict) -> int:
+    """Rstar отображения W: своя сводка; коммит другой, поэтому ячейки первых двух прогонов здесь не читаются."""
+    import relevance_v0 as rv
+    todo = cells_of_stage(cells(calib), 3)
+    res = {c["key"]: am.read_part(OUT_DIR, c, identity, REPS) for c in todo}
+    miss = [k for k, v in res.items() if v is None]
+    if miss:
+        raise SystemExit(f"нет ячеек: {miss}")
+    st = star_effects(calib["scenarios"]["model_cv_W"]["lambda"])
+    out = {"run_identity": identity, "replications_per_cell": REPS, "seeds": [SEED0, SEED0 + REPS - 1], "cells_total": len(res), "gates": "nothing",
+           "effects": st, "attenuated": attenuated_table(calib), "dgp_clip_share": {s: dgp_clip_share(st["A1"], st["B2"], st["G"], s) for s in SHAPES},
+           "seconds_total": round(sum(c["seconds"] for c in res.values()), 1), "cells": res}
+    rv.write_summary(out, SUMMARY_3)
+    print(json.dumps({"cells": len(res), "chain_L1": res["Rstar_L1_model_cv_W"]["rates"]["main/HC3"]["chain"]}))
+    sd.verified("dummies merge stage 3", [])
+    return 0
+
+
+def cmd_item7() -> int:
+    sys.path.insert(0, str(PROJECT_ROOT / "scripts" / "dev"))
+    import agreement_model_check as amc
+    import parquet_io as pio
+    import sentiment_run as sr
+    z = np.load(am.POOLS)
+    cv = tuple(z[f"model_cv_{k}"] for k in ("layer", "lang", "y", "s"))
+    ch = tuple(z[f"model_check_{k}"] for k in ("layer", "lang", "y", "s"))
+    pv = pio.read_parquet(PROJECT_ROOT / "data" / "filtered" / "all_documents_v5_scored_v1.parquet", columns=["doc_id", "p_on_topic"]).set_index("doc_id")["p_on_topic"]
+    _, docs, _, _, _ = sr.build_data()
+    ids = docs["doc_id_v3"].astype(str).tolist()
+    src, wt = docs["label_source"].astype(str).to_numpy(), docs["design_weight"].astype(float).to_numpy()
+    f, cids, _ = amc.population()
+    both = ((f["o_rel"] == "economic") & (f["c_rel"] == "economic")).to_numpy()
+    b_ids = [d for d, k in zip(cids, both) if k]
+    if len(b_ids) != len(ch[0]) or len(ids) != len(cv[0]):
+        raise SystemExit("документы не совпадают с пулами")
+    rows = {"model_cv": pool_table(*cv), "model_check": pool_table(*ch)}
+    ul = {}
+    for i, lay_name in enumerate(t.LAYER_ORDER):
+        for lab in am.t_labels():
+            ul[f"{lay_name}|{lab}"] = {"model_cv": unpooled(cv[3], cv[0] == i, cv[2] == lab, seed=7), "model_check": unpooled(ch[3], ch[0] == i, ch[2] == lab, seed=7)}
+    slopes = {lay_name: {sc: slope_from_labels(ul[f"{lay_name}|1"][sc]["mean"] or 0.0, ul[f"{lay_name}|-1"][sc]["mean"] or 0.0) if ul[f"{lay_name}|-1"][sc]["mean"] is not None else None
+                         for sc in ("model_cv", "model_check")} for lay_name in t.LAYER_ORDER}
+    m_cv, m_ch = cv[0] == 2, ch[0] == 2
+    p_cv, p_ch = pv.loc[ids].to_numpy(dtype=float), pv.loc[b_ids].to_numpy(dtype=float)
+    plus_cv, plus_ch = cv[2] == 1, ch[2] == 1
+    rng = np.random.default_rng(11)
+    a, b = cv[3][m_cv & plus_cv], ch[3][m_ch & plus_ch]
+    diff = np.array([b[rng.integers(0, len(b), len(b))].mean() - a[rng.integers(0, len(a), len(a))].mean() for _ in range(BOOT_B)])
+    scores = pio.read_parquet(FINAL_SCORES, columns=["doc_id", "S"]).set_index("doc_id").loc[cids, "S"].to_numpy(dtype=float)
+    mass = (f["layer"] == "mass").to_numpy()
+    o_sent, o_econ = f["o_sent"].to_numpy(), (f["o_rel"] == "economic").to_numpy()
+    w_mask = src == "wave2"
+    mass_plus = {
+        "language": {lang: {"model_cv": unpooled(cv[3], m_cv & (cv[1] == lang), plus_cv, seed=7), "model_check": unpooled(ch[3], m_ch & (ch[1] == lang), plus_ch, seed=7)}
+                     for lang in ("ru", "kz")},
+        "p_ge_0.5": {"model_cv": unpooled(cv[3], m_cv & (p_cv >= 0.5), plus_cv, seed=7), "model_check": unpooled(ch[3], m_ch & (p_ch >= 0.5), plus_ch, seed=7)},
+        "oof_by_source": {g: unpooled(cv[3], m_cv & (src == g), plus_cv, seed=7) for g in ("gold", "wave2")},
+        "oof_W_weighted": unpooled(cv[3], m_cv & w_mask, plus_cv, seed=7, w=wt),
+        "oof_W_weighted_p_ge_0.5": unpooled(cv[3], m_cv & w_mask & (p_cv >= 0.5), plus_cv, seed=7, w=wt),
+        "check_owner_labels_168": unpooled(ch[3], m_ch, o_sent[both] == 1, seed=7),
+        "check_owner_labels_all_economic": unpooled(scores, mass & o_econ, o_sent == 1, seed=7),
+        "check_second_also_plus_of_owner_plus": int(((o_sent[both] == 1) & m_ch & plus_ch).sum()),
+        "difference_check_minus_oof": {"mean": float(b.mean() - a.mean()), "ci": [float(np.percentile(diff, 2.5)), float(np.percentile(diff, 97.5))]},
+    }
+    oof = json.loads(OOF_JSON.read_text(encoding="utf-8"))
+    final = json.loads(FINAL_JSON.read_text(encoding="utf-8"))
+    out = {"documents": {"model_cv": int(len(cv[0])), "model_check": int(len(ch[0])), "by_layer_cv": np.bincount(cv[0], minlength=3).tolist(), "by_layer_check": np.bincount(ch[0], minlength=3).tolist()},
+           "min_count": am.MIN_COUNT, "min_show": MIN_SHOW, "boot": BOOT_B, "pool_table": rows, "unpooled": ul, "slope_from_labels": slopes, "mass_plus_one": mass_plus,
+           "temperature": {"folds": oof["temperatures"], "final": final["temperature"]}, "fold_models_saved": False}
+    ITEM7.parent.mkdir(parents=True, exist_ok=True)
+    ITEM7.write_text(json.dumps(out, indent=1), encoding="utf-8")
+    print(json.dumps({"mass_plus_one": ul["mass|1"], "difference": mass_plus["difference_check_minus_oof"]}))
+    sd.verified("dummies item7", [] if ITEM7.is_file() else [f"нет {ITEM7}"])
     return 0
 
 
@@ -535,9 +664,10 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("calib")
     a = sub.add_parser("run")
     a.add_argument("--part", required=True)
-    a.add_argument("--stage", type=int, choices=(1, 2), required=True)
+    a.add_argument("--stage", type=int, choices=(1, 2, 3), required=True)
     a = sub.add_parser("merge")
-    a.add_argument("--stage", type=int, choices=(1, 2), required=True)
+    a.add_argument("--stage", type=int, choices=(1, 2, 3), required=True)
+    sub.add_parser("item7")
     a = sub.add_parser("smoke")
     a.add_argument("--reps", type=int, default=100)
     args = p.parse_args(argv)
@@ -549,6 +679,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_run(args.part, args.stage)
     if args.cmd == "merge":
         return cmd_merge(args.stage)
+    if args.cmd == "item7":
+        return cmd_item7()
     return cmd_smoke(args.reps)
 
 

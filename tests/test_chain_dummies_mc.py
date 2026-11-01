@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import subprocess
 import sys
 import types
 from pathlib import Path
@@ -159,16 +160,16 @@ def d6_mapping(a) -> None:
     check(s_a < 0.4 and 0.55 < s_w <= 0.8, f"доля нейтральных в метках следует отображению; ограничение 1 − |e| её снижает ({s_w:.3f}, {s_a:.3f})")
 
 
-CAL = {"scenarios": {k: {"lambda": [0.5, 0.25, 0.4]} for k in ("model_cv", "model_cv_up", "model_check", "model_check_up")}}
+CAL = {"scenarios": {k: {"lambda": [0.5, 0.25, 0.4]} for k in ("model_cv", "model_cv_up", "model_check", "model_check_up", "model_cv_W")}}
 
 
 def d7_cells(a) -> None:
     all_c = a.cells(CAL)
     keys = [c["key"] for c in all_c]
     n = {g: sum(c["group"] == g for c in all_c) for g in ("scenario", "sweep", "T", "bracket", "mapping", "star")}
-    check(n == {"scenario": 360, "sweep": 48, "T": 48, "bracket": 120 + 80 + 128, "mapping": 168, "star": 80}, f"состав {n}")
+    check(n == {"scenario": 360, "sweep": 48, "T": 48, "bracket": 120 + 80 + 128, "mapping": 168, "star": 84}, f"состав {n}")
     check(len(keys) == len(set(keys)), f"ключи различны: {len(keys)}")
-    check(len(a.cells()) == len(keys) - 80, "без калибровки нет ячеек star")
+    check(len(a.cells()) == len(keys) - 84, "без калибровки нет ячеек star")
     check(not any(c["scenario"] == "weekday" or c["T"] in (335, 456) for c in all_c), "нет weekday, 335 и 456")
     nulls_up = [k for k in keys if k.endswith("_model_cv_up") and k.startswith(("N0_", "N1_", "N2_", "N1f_", "N2f_", "N1f6_", "N2f6_", "M_"))]
     check(len(nulls_up) == 32, f"нулевые ячейки верхней границы при T = 274: {len(nulls_up)}")
@@ -287,8 +288,91 @@ def d12_tables(a) -> None:
     check(a.guard_mismatches(ref, ref) == [] and len(a.guard_mismatches(got, ref)) == 1, "страж ловит расхождение, в том числе в ряду dow")
 
 
+FROZEN_COMMIT = "fa6b223"
+DEPENDENCIES = ("tests/_chain_amend_mc.py", "tests/_chain_mc.py", "tests/test_sentiment_estimate.py", "scripts/sentiment_chain.py")
+
+
+def _frozen_module() -> types.ModuleType:
+    src = subprocess.run(["git", "show", f"{FROZEN_COMMIT}:tests/_chain_dummies_mc.py"], cwd=PROJECT_ROOT, capture_output=True, check=True).stdout.decode("utf-8")
+    return load(src)
+
+
+def d13_stage3(a) -> None:
+    cal = {"scenarios": {**CAL["scenarios"], "model_cv_W": {"lambda": [0.262, 0.170, 0.252]}}}
+    all_c = a.cells(cal)
+    third = a.cells_of_stage(all_c, 3)
+    check(sorted(c["key"] for c in third) == sorted(f"Rstar_{s}_model_cv_W" for s in am.SHAPES), f"третий прогон: четыре ячейки Rstar W ({len(third)})")
+    check(all(c["scenario"] == "model_cv" and c["mapping"] == "W" and c["T"] == 274 and c["config"] == "P" for c in third), "W, нижняя граница OOF, T = 274")
+    st = a.star_effects([0.262, 0.170, 0.252])
+    check(all(c["A1"] == st["A1"] and c["B2"] == st["B2"] and c["G"] == st["G"] for c in third), "A1*, B2*, G* из λ отображения W")
+    other = {c["key"] for st_ in (1, 2) for c in a.cells_of_stage(all_c, st_)}
+    check(not other & {c["key"] for c in third} and len(other) == 1032, "в первых двух прогонах этих ячеек нет: 1032")
+    cs = {c["key"]: {**c, "rates": {"main/HC3": {"P1": 0.5, "P2": 0.5, "chain": 0.5, "holm_chain": 0.5}}} for c in third}
+    check(a.null_table(cs) == {} and a.gate_table(cs) == {} and a.upper_below_lower(cs) == [], "ячейки ничего не решают: нет в таблицах нулевых долей и пункта 14")
+
+
+def d14_frozen(a) -> None:
+    old = _frozen_module()
+    for name, cal in (("проба", CAL), *((("calib.json", __import__("json").loads(old.CALIB.read_text(encoding="utf-8"))),) if old.CALIB.is_file() else ())):
+        was, now = old.cells(cal), a.cells(cal)
+        for st in (1, 2):
+            w, n = old.cells_of_stage(was, st), a.cells_of_stage(now, st)
+            check(w == n, f"{name}: прогон {st}, определения и порядок = {FROZEN_COMMIT} ({len(w)})")
+            check(all([c["key"] for c in am.part_of(w, k, 4)] == [c["key"] for c in am.part_of(n, k, 4)] for k in range(4)), f"{name}: прогон {st}, части те же")
+    check((a.SEED0, a.REPS, a.BASE_T, a.CAL_SEED0, a.CAL_REPS) == (old.SEED0, old.REPS, old.BASE_T, old.CAL_SEED0, old.CAL_REPS), "сиды и число повторений те же")
+    check(a.MODES == old.MODES and (a.MAP_W_MU == old.MAP_W_MU).all() and (a.MAP_W_NEUTRAL == old.MAP_W_NEUTRAL).all(), "режимы и отображение W те же")
+    inp = _inp(T=120)
+    bk = am.bank(113, draws=200)
+    same = True
+    for sc_name, mapping in (("base", "A"), ("model_cv", "W"), ("model_check_up", "A")):
+        c = _cell(a, sc_name, 120, mapping=mapping)
+        same = same and repr(a.replicate(inp, c, 9000, None, bk)) == repr(old.replicate(inp, c, 9000, None, bk))
+    check(same, "replicate побитно на ячейках base, OOF W, check верхняя")
+    diff = subprocess.run(["git", "diff", "--quiet", FROZEN_COMMIT, "--", *DEPENDENCIES], cwd=PROJECT_ROOT).returncode
+    check(diff == 0, "модули-зависимости сетки не менялись с " + FROZEN_COMMIT)
+
+
+def d15_attenuated(a) -> None:
+    rec = {"lambda": [0.5, 0.25, 0.4], "r2_series_on_e": [0.2, 0.6, 0.9]}
+    got = a.implied_attenuated(rec)
+    check(abs(got["A1_observed"] - 0.175) < 1e-12 and abs(got["B2_observed"] - 0.32) < 1e-12, "наблюдаемый эффект: A1·λb/λg, B2·λm/λb")
+    check(abs(got["A1_attenuated"] - 0.035) < 1e-12 and abs(got["B2_attenuated"] - 0.192) < 1e-12, "ослабленный: умножен на R² запаздывающего регрессора своего пути")
+    base = a.implied_attenuated({"lambda": [1.0, 1.0, 1.0], "r2_series_on_e": [0.579, 0.856, 0.663]})
+    check(abs(base["A1_attenuated"] - 0.35 * 0.579) < 1e-12 and abs(base["B2_attenuated"] - 0.20 * 0.856) < 1e-12, "base тоже ослаблен: R² < 1")
+    table = a.attenuated_table({"scenarios": {"base": rec, "model_cv": rec}})
+    check(set(table) == {"base", "model_cv"}, "таблица по всем калиброванным сценариям, base включён")
+
+
+def d16_chain_iut(a) -> None:
+    g = a.gate_table(_gate_cells(a))
+    check(g["chain|L1|T274"]["gate"] == 0.82, "решает цепочка после Holm")
+    check(g["chain_iut|L1|T274"]["gate"] == 0.85 and g["chain_iut|L1|T274"]["reading"] == "reported, does not gate", "цепочка без поправки рядом и не решает")
+
+
+def d17_pools(a) -> None:
+    lay = np.array([2] * 13 + [0] * 10 + [2] * 25)
+    lang = np.array(["ru"] * 48)
+    y = np.array([1] * 23 + [-1] * 25)
+    s = np.array([0.5] * 13 + [0.1] * 10 + [-0.5] * 25)
+    rows = a.pool_table(lay, lang, y, s)
+    r = next(x for x in rows if (x["layer"], x["language"], x["label"]) == (2, "ru", 1))
+    check(r["level"] == "all" and r["n_cell"] == 13 and r["n_pool"] == 23 and abs(r["mean_pool"] - (13 * 0.5 + 1.0) / 23) < 1e-12, "13 документов: пул всех слоёв, n и среднее пула видны")
+    u = a.unpooled(s, lay == 2, y == 1, seed=1)
+    check(u["n"] == 13 and u["mean"] == 0.5 and u["ci"] == [0.5, 0.5], "несведённая цифра: только свой слой")
+    x = np.arange(40, dtype=float)
+    u1, u2 = a.unpooled(x, np.ones(40, bool), np.ones(40, bool), seed=1), a.unpooled(x, np.ones(40, bool), np.ones(40, bool), seed=1)
+    check(u1 == u2 and u1["ci"][0] < 19.5 < u1["ci"][1], "CI воспроизводится и содержит среднее")
+    w = np.where(x < 20, 3.0, 1.0)
+    uw = a.unpooled(x, np.ones(40, bool), np.ones(40, bool), seed=1, w=w)
+    check(abs(uw["mean"] - (x * w).sum() / w.sum()) < 1e-12 and uw["mean"] < 19.5, "веса входят в среднее")
+    tiny = a.unpooled(np.array([0.7, 0.2]), np.ones(2, bool), np.ones(2, bool), seed=1)
+    check(tiny == {"n": 2, "mean": None, "ci": None}, "меньше трёх документов: среднее не показывается")
+    check(abs(a.slope_from_labels(0.5, -0.7) - 0.6) < 1e-12, "приближённый наклон (m₊ − m₋)/2")
+
+
 GROUPS = (("D1", d1_exog), ("D2", d2_same), ("D3", d3_labels), ("D4", d4_rank), ("D5", d5_calib), ("D6", d6_mapping), ("D7", d7_cells),
-          ("D8", d8_replicate), ("D9", d9_type), ("D10", d10_rule1), ("D11", d11_gate), ("D12", d12_tables))
+          ("D8", d8_replicate), ("D9", d9_type), ("D10", d10_rule1), ("D11", d11_gate), ("D12", d12_tables),
+          ("D13", d13_stage3), ("D14", d14_frozen), ("D15", d15_attenuated), ("D16", d16_chain_iut), ("D17", d17_pools))
 MUTANTS = [("ранг в обратную сторону", "np.sort(vals[pos])", "np.sort(vals[pos])[::-1]", d4_rank),
            ("ничьи без случайности", "np.lexsort((rng.random(len(pos)), e[pos]))", "np.argsort(e[pos], kind=\"stable\")", d4_rank),
            ("labels не метка", "            S[idx] = y\n", "            S[idx] = 0.5 * y\n", d3_labels),
@@ -300,7 +384,17 @@ MUTANTS = [("ранг в обратную сторону", "np.sort(vals[pos])",
            ("лучший источник", "g = min(v[\"gate\"] for v in row.values())", "g = max(v[\"gate\"] for v in row.values())", d11_gate),
            ("A1* перевёрнут", '"A1": 0.35 * g / b, "B2"', '"A1": 0.35 * b / g, "B2"', d7_cells),
            ("нет нулевых ячеек верхней границы", '("labels", "model_cv_up", "model_check_up"):\n        out += [_cell(f"{cfg}_{s}_{sc}", "bracket", sc, cfg, s, BASE_T) for cfg in am.CONFIG_NAMES',
-            '("labels", "model_cv_up", "model_check_up"):\n        out += [_cell(f"{cfg}_{s}_{sc}", "bracket", sc, cfg, s, BASE_T) for cfg in ("P",)', d7_cells)]
+            '("labels", "model_cv_up", "model_check_up"):\n        out += [_cell(f"{cfg}_{s}_{sc}", "bracket", sc, cfg, s, BASE_T) for cfg in ("P",)', d7_cells),
+           ("Rstar W в первом прогоне", 'if c["group"] == "star" and c.get("mapping") == "W":\n        return 3', 'if c["group"] == "star" and c.get("mapping") == "W":\n        return 1', d13_stage3),
+           ("Rstar W с λ основного отображения", 'st = star_effects(calib["scenarios"]["model_cv_W"]["lambda"])\n        for s', 'st = star_effects(calib["scenarios"]["model_cv"]["lambda"])\n        for s', d13_stage3),
+           ("сдвиг сидов", "SEED0 = am.SEED0", "SEED0 = am.SEED0 + 1", d14_frozen),
+           ("изменён эффект FP", '"FP1": 0.20 * g / b', '"FP1": 0.25 * g / b', d14_frozen),
+           ("порядок ячеек изменён", "    return out\n\n\ndef stage_of", "    return out[1:] + out[:1]\n\n\ndef stage_of", d14_frozen),
+           ("R² не того слоя", '0.35 * b / g * r2[0]', '0.35 * b / g * r2[1]', d15_attenuated),
+           ("ослабление не применено", '0.20 * m / b * r2[1]', '0.20 * m / b', d15_attenuated),
+           ("цепочка без поправки решает", '"reading": ("reported, does not gate" if test == "chain_iut" else', '"reading": (', d16_chain_iut),
+           ("несведённая цифра из всех слоёв", "x, w_ = s[lay_mask & lab_mask], None if w is None else w[lay_mask & lab_mask]", "x, w_ = s[lab_mask], None if w is None else w[lab_mask]", d17_pools),
+           ("среднее одного документа показано", "if len(x) < MIN_SHOW:", "if len(x) < 1:", d17_pools)]
 
 
 def main() -> None:
