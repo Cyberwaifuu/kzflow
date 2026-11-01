@@ -267,6 +267,8 @@ def l1_lines() -> None:
     good = {"model": "tfidf_lr", "oof": str(oof), "folds": 5, "folds_reused": 0, "oof_nan": 0, "oof_rows": 1}
 
     def run_main(fn) -> tuple[str, str | None]:
+        from loguru import logger
+        before = set(logger._core.handlers)    # приватный API loguru 0.7.x, как в conftest: main() команды ставит свой sink
         out = io.StringIO()
         err = None
         with contextlib.redirect_stdout(out):
@@ -274,6 +276,9 @@ def l1_lines() -> None:
                 fn()
             except (RuntimeError, ValueError) as exc:
                 err = str(exc)
+            finally:
+                for hid in set(logger._core.handlers) - before:
+                    logger.remove(hid)
         return out.getvalue(), err
     argv = ["cv", "--model", "tfidf_lr", "--device", "cpu"]
     with mock.patch.object(sr.im, "require", lambda *_: None):
