@@ -4994,3 +4994,157 @@ Guard cell N2 L1, P2 size, R = 1,000: HC3 0.053 (unchanged, equal to `chain_v1.j
 **6. Seen data: author's statement, next to the check of the decisions record, point 14.** The seminar of 2026-04-10 (presentation outside the repository) had slides titled «Preliminary results», «Topic modelling» and «Sentiment half-life». The sentiment half-life was computed on synthetic data only, and no sentiment value computed from real data (series, plot, persistence estimate or lag coefficient) was shown. The topic-modelling slide concerns topics, not sentiment. **This rests on the author's statement; the presentation was not checked here.**
 
 **7. Speed after these changes (smoke, R = 100):** base 0.030 s per replication, AR 0.019, weekday 0.027, model error 0.028, S_gov noise 0.019, channel 0.057, T = 122 0.015, T = 396 0.029, T = 547 0.037. **Total 3.65 process-hours,** about 1-1.25 h with 4 parallel processes (estimate).
+
+## Pre-series amendment: grid results, decisions by the recorded rules, final text (2026-11-01)
+
+**Run.** `tests/_chain_amend_mc.py` at `4824bca` from the pinned checkout, code clean, 492 cells, R = 1,000, seeds 9000-9999, 05:04-06:12 on battery, all stages printed their final lines. Guard: 40 base cells equal `chain_v1.json`, 0 mismatches. 4.52 process-hours measured. Summary `logs/estimation_mc/chain_amend.json`, SHA-256 `c41cfd88df1269a32dba9374ddc7c804a267a2b47aead5ecc2b6c0aa4a45562a`. Simulation only: no real series exists and no statistic of the real scores was read. Monte Carlo SE of one rate near 0.05 is 0.007.
+
+### 1. Decisions by rules 1-4
+
+| rule | measured | decision |
+|---|---|---|
+| 1. Inference | HC3, base and AR: max 0.059 (N1f6 L5, ρ = 0.8, P1), 0 of 224 rates above 0.075 | **HC3 stays** |
+| 2. Weekday | without dummies: max 0.146 (N2f6 G, P2), 26 of 56 above 0.075; with dummies: max 0.057, 0 of 56 | **rule fires: day-of-week dummies enter the primary** |
+| 3. Channel | main series: max 0.058, 0 of 56 | **main series stays;** equal weights (0.055) and channel fixed effects (0.057) stay variants |
+| 4. Fallback | not reached | none |
+
+### 2. Size in all null cells at T = 274
+
+The null rates are those of `NULL_RATES`: 56 per scenario. Largest rate over the four shapes, HC3, main series.
+
+| scenario | N0 P1/P2/chain | N1 P1/chain | N2 P2/chain | N1f P1/chain | N2f P2/chain | N1f6 P1 | N2f6 P2 | M D |
+|---|---|---|---|---|---|---|---|---|
+| base | .056/.054/.004 | .055/.020 | .054/.045 | .055/.024 | .057/.047 | .058 | .055 | .044 |
+| AR 0.2 | .052/.041/.002 | .050/.026 | .055/.047 | .053/.026 | .053/.046 | .056 | .054 | .052 |
+| AR 0.5 | .053/.040/.003 | .055/.020 | .048/.039 | .049/.019 | .051/.043 | .048 | .052 | .048 |
+| AR 0.8 | .051/.044/.002 | .051/.013 | .047/.039 | .051/.012 | .050/.044 | .059 | .052 | .052 |
+| weekday, no dummies | .075/.137/.007 | .076/.027 | .128/.082 | .090/.030 | .134/.093 | .118 | .146 | .065 |
+| weekday, dummies | .052/.046/.003 | .053/.017 | .057/.047 | .053/.020 | .050/.040 | .052 | .048 | .041 |
+| model error, OOF | .044/.040/.002 | .045/.003 | .048/.003 | .048/.002 | .047/.008 | .052 | .039 | .044 |
+| model error, check | .052/.041/.003 | .052/.007 | .054/.017 | .058/.009 | .055/.015 | .063 | .056 | .058 |
+| S_gov noise m = 4 | .056/.053/.004 | .053/.021 | .063/.026 | .052/.020 | .062/.024 | .054 | .066 | .044 |
+| S_gov noise m = 16 | .055/.051/.001 | .055/.020 | **.082**/.012 | .056/.019 | **.082**/.016 | .061 | **.081** | .050 |
+| channel | .053/.050/.004 | .050/.020 | .053/.041 | .053/.020 | .054/.045 | .052 | .058 | .043 |
+
+Largest rate per scenario for the three inferences; the count is of rates above 0.075, of 56.
+
+| scenario | HC3 | EWC | fixed-b |
+|---|---:|---:|---:|
+| base | .058 (0) | .074 (0) | .081 (2) |
+| AR 0.2 | .056 (0) | .072 (0) | .076 (1) |
+| AR 0.5 | .055 (0) | .064 (0) | .075 (0) |
+| AR 0.8 | .059 (0) | .072 (0) | .074 (0) |
+| weekday, no dummies | .146 (26) | .148 (37) | .158 (36) |
+| weekday, dummies | .057 (0) | .076 (2) | .083 (5) |
+| model error, OOF | .052 (0) | .077 (2) | .079 (3) |
+| model error, check | .063 (0) | .086 (5) | .085 (5) |
+| S_gov noise m = 4 | .066 (0) | .078 (4) | .085 (5) |
+| S_gov noise m = 16 | .082 (3) | .095 (11) | .093 (12) |
+| channel | .058 (0) | .065 (0) | .073 (0) |
+
+- **S_gov noise m = 16:** the only HC3 failure outside the weekday cell without dummies: path 2, shape L1, with path 1 present (N2, N2f, N2f6). The excess over 0.075 is within one Monte Carlo SE of it. Rules 1-4 do not cover this cell, so it changes nothing and is **reported as a limitation.** The chain rate in these cells is 0.012-0.016.
+- **Other T, HC3, largest null rate:** T = 122 0.032; 335 0.043; 396 0.046; 456 0.044; 547 0.060. At T = 122 the test is conservative (0.025-0.032). EWC at T = 122 reaches 0.069 and fixed-b 0.077.
+- **The a - b floor variant:** HC3 max 0.059 (0 of 56), 267 rows.
+- **C7 tests (normal critical value), HC3:** base max 0.081 (2 of 32 above 0.075), AR 0.8 0.058, channel 0.090 (2), weekday with dummies 0.079 (2), S_gov noise m = 16 0.104 (9). These are secondary tests and no rule uses them; reported as measured.
+
+### 3. Power of the chain at the recorded effects (A1 = 0.35, B2 = 0.20), T = 274 unless stated, HC3
+
+| scenario | L1 | L5 | U | G |
+|---|---:|---:|---:|---:|
+| base, no dummies | .494 | .409 | .016 | .061 |
+| base, after Holm | .432 | .333 | .007 | .032 |
+| **weekday, dummies (the only cell of the final specification)** | **.434** | **.363** | **.018** | **.047** |
+| same, after Holm | .393 | .291 | .003 | .024 |
+| AR 0.2 | .422 | .302 | .012 | .039 |
+| AR 0.5 | .317 | .194 | .006 | .032 |
+| AR 0.8 | .214 | .131 | .005 | .023 |
+| **model error, OOF** | **.013** | **.003** | **.004** | **.003** |
+| **model error, check** | **.078** | **.068** | **.014** | **.020** |
+| S_gov noise m = 4 | .364 | .257 | .017 | .063 |
+| S_gov noise m = 16 | .128 | .107 | .011 | .032 |
+| channel | .476 | .388 | .012 | .064 |
+| T = 396, step dummy | .743 | .670 | .033 | .132 |
+| T = 122 | .053 | .031 | .001 | .007 |
+
+Paths in base: P1 .860, .810, .218, .409; P2 .566, .506, .089, .168. Chain on C7 tests in base: .187, .361, .352, .291, so the sum has more power for spread-out shapes and max |t| for concentrated ones.
+
+**Model error is the largest loss in the grid.** With S drawn from the model's scores given the label, median C7_P1 under A1 = 0.35 falls from 0.257 to 0.088 (OOF) and 0.178 (check), shape L1, and the chain falls to 0.013 and 0.078. Size holds there. The effects in these cells are on the label scale. So at the recorded effect sizes and with the model error measured on labelled documents, the chain would rarely be detected. When the result is «not detected», **the recorded power quoted is both rows,** base and model error.
+
+### 4. MDE at 80 % power, base, no dummies (interpolated on the sweep; «> 0.40» = not reached by 0.40)
+
+| | max \|t\| | C7 test |
+|---|---|---|
+| P1 | L1 .329, L5 .358, U > .40, G > .40 | L1 .388, L5 .283, U .297, G .335 |
+| P2 | L1 .269, L5 .275, U > .40, G > .40 | L1 > .40, L5 .359, U .365, G .400 |
+
+### 5. Type S and Type M, base, among rejections, C7 against the true value
+
+| | Type S | Type M |
+|---|---|---|
+| P1 at A1 = 0.35, T = 274 | 0-0.005 | 0.76-0.89 (below 1: attenuation) |
+| P2 at B2 = 0.20, T = 274 | 0.012-0.034 | 1.10-1.32 |
+| C7 test, P2, T = 274 | 0 | 1.51-1.62 |
+| P1, T = 396 | 0-0.001 | 0.75-0.89 |
+| P2, T = 396 | 0-0.020 | 1.04-1.42 |
+| P1, T = 122 | 0-0.012 | 0.96-1.11 |
+| P2, T = 122 | 0.063-0.078 | 1.21-1.78 |
+| C7 test, P2, T = 122 | 0-0.010 | 2.59-2.79 |
+| sweep, effect 0.05, T = 274 | P1 0.26-0.37; P2 0.16-0.24 | P1 1.58-2.14; P2 2.27-2.55 |
+
+### 6. TOST at SESOI 0.20 on C7, true zero (N0), by shape L1, L5, U, G; T > 274 with the step dummy
+
+| T | P1 | P2 |
+|---:|---|---|
+| 122 | .019, .035, .036, .026 | .000, .000, .000, .000 |
+| 274 | .516, .601, .588, .550 | .022, .021, .029, .027 |
+| 335 | .657, .730, .716, .681 | .063, .072, .080, .075 |
+| **396** | **.779, .833, .835, .805** | **.147, .143, .157, .155** |
+| 456 | .839, .893, .895, .865 | .254, .256, .281, .272 |
+| 547 | .935, .964, .961, .950 | .382, .408, .426, .406 |
+
+- **First T with pass rate >= 0.5:** P1 274, all shapes (T = 122 is far below). P2 not reached by 547.
+- **First T with pass rate >= 0.8:** P1 L1 456; L5, U, G 396. P2 not reached by 547.
+- Median 90 % half-width, N0 L1: P1 .138 at T = 274, .113 at 396, .093 at 547; P2 .222, .183, .151.
+- **Extrapolation, not a grid result:** with half-width falling as 1/√n from T = 547, P2 reaches 0.5 near T ~ 620 and 0.8 near T ~ 980.
+- With dummies, T = 274 (weekday cell): P1 .502, .598, .576, .529; P2 .019, .015, .024, .024.
+
+**False passes, measured.** Pass rate when the true effect is not below the SESOI, T = 274.
+
+| truth | base | AR 0.2 | AR 0.5 | AR 0.8 | S_gov m = 4 | S_gov m = 16 | OOF | check |
+|---|---|---|---|---|---|---|---|---|
+| A1 = 0.20, sweep | **.103-.131** | | | | | | | |
+| B2 = 0.20, sweep | .008-.017 | | | | | | | |
+| A1 = 0.35 (N2) | .003-.009 | .007-.037 | **.075-.165** | **.337-.612** | **.069-.194** | **.872-.933** | **.178-.207** | .006-.019 |
+| B2 = 0.20 (N1) | .002-.006 | .031-.040 | **.176-.199** | **.566-.676** | .002-.008 | .003-.006 | .000 | .000 |
+
+At T = 396, B2 = 0.20: .036-.044.
+
+Two causes, both visible in the medians of C7. Noise in the lagged regressor attenuates C7: base A1 = 0.20 gives a median near 0.15, and m = 16 takes A1 = 0.35 to 0.05-0.07. With persistent errors the own lags absorb part of the effect: at ρ = 0.8 median C7_P1 is 0.056 against 0.257 in base, in line with the algebra of an AR(1) error, where the sum of the lag coefficients shrinks by about 1 - ρ.
+
+**Consequence for the reading, recorded.** SESOI and TOST stay as fixed. **The wording of the checks record, «no cumulative effect of the SESOI size», is too strong on its own:** a pass means C7 of this regression lies within ±0.20, and this can occur under a larger true effect at the rates above. Every TOST status is reported with this table next to it. A P1 pass needs the most care, because P1 carries the regressor noise of S_gov.
+
+### 7. The n/(n - k) correction of EWC and fixed-b
+
+**It was added after their guard-cell sizes (0.081, 0.087) were seen, on simulation only, as the standard small-sample correction matching HC3's leverage correction.** The full grid decides their size in every null cell (table in section 2): with the correction EWC stays <= 0.075 in base and AR (max 0.074) and exceeds it in the measurement cells; fixed-b exceeds it in base (0.081, 2 of 56). Neither was chosen, because HC3 holds.
+
+### 8. The `carry_forward` difference: fixed test-first (`ca78869`)
+
+`sentiment_series.floor_variant` takes the output of `deconvolution_series`, blanks a layer-day with a - b < `GAP_FLOOR` (0.15) in **any** layer and carries **all** layers. Test D2: government, blogger (two days in a row) and mass days below the floor, equal bit for bit to the grid's `apply_floor`; same rows, no empty values; strict <; a first day below the floor stays, as in the grid; flags; the primary series unchanged and `carry_forward`'s default unchanged. Three mutants caught (government only, first-day guard removed, <=). It failed before the code. `test_sentiment_series.py` PASS 121, FAIL 0 in script mode, passed under pytest; ruff clean. Not yet wired into `build_all` or `sentiment_chain`: that is class (ii), after the primary test, and it has not run on real series.
+
+### 9. Backups
+
+`backups/agreement_v13_review_2026-11-01/` **was inside the repository tree** (ignored by git, created there on 2026-11-01), against the rule since 2026-10-30. Moved to `~/Projects/diss/backups/backups/agreement_v13_review_2026-11-01/`, next to the other backups; hashes unchanged (`62b519b1...`, `2c5b5183...`); the empty folder removed. This replaces the path in point 5 of the checks record.
+
+### 10. The amendment, final
+
+Where this differs from earlier records of 2026-11-01, this stands.
+
+**Primary, fixed before any series.** Deconvolution series with relevance v1 p and `xlmr_ft` S; 274 days, 267 rows. OLS of S_blog and S_mass on a constant, lags 1-7 of the three series and **six day-of-week dummies by calendar date** (28 regressors). **HC3,** max |t| with the simulated critical value (5,000 Z). P1, P2, D; chain as IUT; Holm over {chain, D}. Decisions from the same rules and wording as the decisions record, point 7. Replication: T = 396 primary with the step dummy at 2026-09-01 and the dummies; the out-of-period window alone (T = 122) is secondary.
+
+**Reported with it.** C7 tests; TOST at 0.20 on both paths with the false-pass table; power with the model-error rows; S_gov noise m = 16 as a limitation.
+
+**Variants.** They inherit the dummies. Added: the primary without dummies, because it is the other arm of rule 2. The weekly variant has no dummies. Channel weights and fixed effects, the a - b floor (carrying all layers) and the subsets stay variants.
+
+**One check remains before any series, because rule 2 fired.** All other results above are for the regression **without** dummies, except the weekday row. HC3 with dummies under AR errors, the sweep and T = 122 and 396 with dummies have not been measured. Rule 1 requires the primary to hold size in every AR null cell before series construction, so it is applied to the primary as it now stands: **the base and AR null cells, the sweep and the T cells are run with the dummies. If HC3 exceeds 0.075 in an AR null cell, rule 1 applies with the dummies (EWC or fixed-b, by size, then power), before any series.** Otherwise nothing changes, and power, MDE, Type S/M and TOST are quoted from that run. Simulation only.
+
+**Unchanged.** No aggregate of the real scores by layer, day or channel until this check is read. Class (ii) after the primary test; class (iii) in the 5th trimester; the 7,864 post-window documents stay unviewed.
