@@ -346,6 +346,10 @@ def d15_attenuated(a) -> None:
 def d16_chain_iut(a) -> None:
     g = a.gate_table(_gate_cells(a))
     check(g["chain|L1|T274"]["gate"] == 0.82, "решает цепочка после Holm")
+    check(g["P1|L1|T274"]["gate"] == 0.9 and g["P1|L1|T274"]["reading"] == "not stated without family power", "путь не ниже 0.80: без мощности семьи не объявляется информативным")
+    low = _gate_cells(a)
+    low["P_L5_model_cv"]["rates"]["main/HC3"]["P2"] = 0.7
+    check(a.gate_table(low)["P2|L5|T274"]["reading"] == "not informative", "путь ниже 0.80: not informative")
     check(g["chain_iut|L1|T274"]["gate"] == 0.85 and g["chain_iut|L1|T274"]["reading"] == "reported, does not gate", "цепочка без поправки рядом и не решает")
 
 
@@ -393,6 +397,7 @@ MUTANTS = [("ранг в обратную сторону", "np.sort(vals[pos])",
            ("R² не того слоя", '0.35 * b / g * r2[0]', '0.35 * b / g * r2[1]', d15_attenuated),
            ("ослабление не применено", '0.20 * m / b * r2[1]', '0.20 * m / b', d15_attenuated),
            ("цепочка без поправки решает", '"reading": ("reported, does not gate" if test == "chain_iut" else', '"reading": (', d16_chain_iut),
+           ("путь объявляется информативным", 'PATH_ABOVE = "not stated without family power"', 'PATH_ABOVE = "likely detected"', d16_chain_iut),
            ("несведённая цифра из всех слоёв", "x, w_ = s[lay_mask & lab_mask], None if w is None else w[lay_mask & lab_mask]", "x, w_ = s[lab_mask], None if w is None else w[lab_mask]", d17_pools),
            ("среднее одного документа показано", "if len(x) < MIN_SHOW:", "if len(x) < 1:", d17_pools)]
 

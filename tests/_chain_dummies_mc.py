@@ -36,6 +36,7 @@ BASE_T = am.BASE_T
 SHAPES = am.SHAPES
 SIZE_MAX = am.SIZE_MAX
 REF_POWER = 0.80
+PATH_ABOVE = "not stated without family power"   # доли P1, P2 - верхние границы мощности в семье Holm: решают только вниз
 CAL_SEED0 = 8000
 CAL_REPS = 200
 # Взвешенные on-topic метки W, 455 документов (government 102, blogger 117, mass 236); порядок t.LAYER_ORDER; запись 2026-11-01.
@@ -353,7 +354,8 @@ def gate_table(cs: dict, inf: str = "HC3") -> dict:
                 if row:
                     g = min(v["gate"] for v in row.values())
                     out[f"{test}|{s}|T{T_}"] = {**row, "gate": g, "reading": ("reported, does not gate" if test == "chain_iut" else
-                                                                              "likely detected" if g >= REF_POWER else "not informative")}
+                                                                              "not informative" if g < REF_POWER else
+                                                                              PATH_ABOVE if test in ("P1", "P2") else "likely detected")}
     return out
 
 
