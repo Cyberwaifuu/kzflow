@@ -5185,4 +5185,55 @@ Label shares (-1, 0, +1):
 
 **Recorded as an assumption that the model-error power figures depend on:** the neutral share matches the OOF labels at the blogger and mass means, but the mapping does not reproduce the labelled shares, and at the government mean the neutral constraint binds (|e| > 0.291), so that layer has no negative labels at e = μ.
 
-**Item 3 awaits the answer on the equivalent proposed for the missing document-level latent.**
+**Item 3, confirmed by the author.** Rank by the layer-day mean e: the same labels, the same drawn values and the same seeds as the lower bound, only the assignment differs; within layer x language x label over the whole window, ties within a day broken at random. **It is a deliberately extreme upper bound: a real model sees the text, not e. It gates nothing under item 14.** Its null cells run too, because a significant real result would be read against it. Any cell where the upper bound falls below the lower bound is shown separately.
+
+**Item 4, confirmed by the author.** λ of a layer: the slope of the daily on-topic mean of S on e, within replications, configuration P, shape L1, seeds 8000-8199, per scenario. A1* = A1*λ_gov/λ_blog, B2* = B2*λ_blog/λ_mass, G* = G*λ_gov/λ_mass. Signal share: R² of the daily deconvolution series on e. Clip hits are reported before the run.
+
+**Off-topic documents.** They keep mood + σ*z without model error in the error scenarios. **This makes power under measured error optimistic,** because real scores on off-topic documents also carry error that the deconvolution has to absorb.
+
+**(a) The 233 documents.** The on-topic documents of two files at `95f6f91`: gold 214 (the 2026 draw of 500 from the eligible documents of corpus v1, stratified mass 55 %, blogger 30 %, government 15 %) and recall 19 (the 120 documents the keyword filter rejected).
+- **μ is a mean of human labels, not of S,** unweighted (`_correction_mc.inputs`).
+- **Not a strict subset of the 722:** 229 of the 233 are in it. 4 are no longer on-topic after the v1.3 recheck (gold blogger 2, gold mass 2). 15 of the 229 have changed labels.
+- **Why the means differ: mainly composition, then the recheck.**
+
+| layer | 233, labels at `95f6f91` | same documents, labels now | documents added | 722 |
+|---|---:|---:|---|---:|
+| government | .442 (52) | .385 | gold 11 at .455; W 102 at .206 | .279 |
+| mass | -.602 (83, of the 85) | -.590 | gold 15 at -.067; W 236 at -.237 | -.317 |
+
+The gold draw comes from corpus v1, the keyword-filtered corpus. W is drawn from the whole v5 frame, 282,414 documents, with weights 1/π.
+
+**(b) W.** W's on-topic documents carry sentiment labels (no null) and all are in the 722: **government 102, blogger 117, mass 236, total 455.** No layer is below the minimum of 20, so the unweighted fallback is not used. Design-weighted, CI by the bootstrap of the W check (B = 1,000, seed 42).
+
+| layer | | W-weighted [95 % CI] | unweighted 722 |
+|---|---|---|---:|
+| government | μ | .180 [.089, .274] | .279 |
+| | neutral | .791 [.698, .872] | .709 |
+| | +1, -1 | .195 [.122, .283], .015 [.000, .046] | .285, .006 |
+| blogger | μ | -.040 [-.125, .051] | -.045 |
+| | neutral | .805 [.722, .876] | .812 |
+| | +1, -1 | .077 [.032, .142], .117 [.056, .184] | .072, .117 |
+| mass | μ | -.272 [-.413, -.121] | -.317 |
+| | neutral | .271 [.202, .351] | .281 |
+| | +1, -1 | .228 [.159, .301], .500 [.405, .587] | .201, .518 |
+
+**Second mapping, fixed now:** μ and the neutral share from these W values, the same formula. It runs for labels-only and both bounds with OOF pools, all four shapes, T = 274 and 396, null cells included. Both mappings are reported. The constraint P(0) <= 1 - |e| still binds on days when |e| is large, so the neutral share reached over days is below the input; `calib.json` reports the document shares.
+
+**Item 14, the rule replaced before the run.** The rule recorded above, word for word: «For the test being read (P1, P2 or the chain), «power» is power under measured error at the recorded effect sizes, the minimum over L1, L5, U, G and over the two bracketing bounds. The upper-bound power is reported and does not gate.» Forms U and G are below 0.80 even in base without model error (chain 0.016 and 0.061 at T = 274, 0.033 and 0.132 at T = 396), so this rule would always return «not informative».
+
+**The rule now.** Reference power 0.80, per lag form. For each form F, power is taken at the lower bound and under the worse mapping, cell by cell; where only the primary mapping is run (check pools, T = 122 and 547), the primary gates.
+- **At least 0.80:** a non-significant result may be stated as: an effect of the recorded size and form F would likely have been detected.
+- **Below 0.80:** the result is reported as not informative for form F.
+- **All four forms are always reported,** whichever way they fall. The upper-bound power is reported and does not gate.
+- **A statement of absence of an effect of SESOI size** still requires a TOST pass reported next to its false-pass rate under measured error.
+- **A significant result** is reported at any power, with Type S and Type M under measured error, for both bounds and all four forms.
+
+**Choices needed to compute the rule, fixed now, before any result.**
+- **Two error sources.** A form's value is the lower of OOF and the check, because neither source is to be chosen after the results. Each source is reported.
+- **The chain gates on the decision after Holm** (`holm_chain`), because point 7 of the decisions record applies to Holm-adjusted decisions. P1 and P2 gate on their own tests.
+- **Measured error at T = 122 and 547.** The rule names these T, and the earlier T cells were base only. Both bounds with both error sources, primary mapping, are added for N0, N1, N2, P, and P, N1, N2 are added at T = 547 in base.
+- **False pass at the SESOI.** The rule needs it on the observed scale, which no cell gave. Cells FP1* and FP2* are added: observed path effect 0.20 (A1 = 0.20*λ_gov/λ_blog; B2 = 0.20*λ_blog/λ_mass), the other path zero, four bounds, four shapes, T = 274 and 396.
+- **Power at the observed effect equal to base:** primary mapping, the four bounds, T = 274.
+- **Type M** is given against the nominal effect and against the implied observed effect.
+
+**Grid.** `tests/_chain_dummies_mc.py`, `tests/test_chain_dummies_mc.py`: 1,032 cells: scenarios 360, sweep 48, T 48, brackets 328, second mapping 168, observed-scale 80. HC3, EWC and fixed-b in the same replications, so rule 1 can be applied from one run. Guard: without dummies, 6 cells must equal `chain_amend.json`, including the dummies series of the weekday cell; the W values must equal the labels.
