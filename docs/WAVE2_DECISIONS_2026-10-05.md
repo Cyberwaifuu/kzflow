@@ -5148,3 +5148,41 @@ Where this differs from earlier records of 2026-11-01, this stands.
 **One check remains before any series, because rule 2 fired.** All other results above are for the regression **without** dummies, except the weekday row. HC3 with dummies under AR errors, the sweep and T = 122 and 396 with dummies have not been measured. Rule 1 requires the primary to hold size in every AR null cell before series construction, so it is applied to the primary as it now stands: **the base and AR null cells, the sweep and the T cells are run with the dummies. If HC3 exceeds 0.075 in an AR null cell, rule 1 applies with the dummies (EWC or fixed-b, by size, then power), before any series.** Otherwise nothing changes, and power, MDE, Type S/M and TOST are quoted from that run. Simulation only.
 
 **Unchanged.** No aggregate of the real scores by layer, day or channel until this check is read. Class (ii) after the primary test; class (iii) in the 5th trimester; the 7,864 post-window documents stay unviewed.
+
+## Check with dummies: author's scope, fixed before the run; the current model-error scenarios (2026-11-01)
+
+**Accepted.** The check with dummies runs. The revised TOST reading stands, with this addition: **a TOST statement refers to the coefficient on the observed S scale, which measurement error attenuates, not to the true effect.**
+
+**Code done.** `2b46fe9`: `sentiment_chain.calendar_exog`, six dummies by calendar date (Sunday base) and the step at 2026-09-01 when the window crosses it; `run_chain` uses them by default; the regression without them is in the summary as `without_dummies`. Without `exog`, `chain_tests` equals the grid's function bit for bit. Checked against the grid's `inference`. `read_series` still accepts only the 274-day window; T = 396 needs that changed in class (iii).
+
+**Scope, fixed now, simulation only.**
+1. With dummies and the same seeds: every null cell (base, AR 0.2/0.5/0.8, both model-error scenarios, S_gov m = 4 and 16, channel), the MDE sweep, T cells 122, 274, 396, 547, and TOST.
+2. A labels-only scenario, separating discretisation from model error.
+3. A bracketing scenario for within-label dependence, for both error sources; neither bound is chosen after the results.
+4. Per layer and scenario: E[S | label], attenuation on the daily-mean scale, the implied observed effect, the signal share of daily-mean variance, and power at an observed-scale effect equal to the base case.
+5. Power and TOST at T = 396 under both model-error scenarios and both bracketing scenarios.
+6. Type S and Type M for P1, P2 and the chain under the same four scenarios, four shapes, T = 274 and 396.
+7. Why OOF loses more power than the check (0.013 against 0.078, L1), using the figures of item 4; candidates: purposive CV queues; check documents selected through agreement; fold models against the final model; cell pooling under the minimum of 20.
+
+**Interpretation rules (item 14), fixed now.** Reference power 0.80. For the test being read (P1, P2 or the chain), «power» is power under measured error at the recorded effect sizes, the minimum over L1, L5, U, G and over the two bracketing bounds. The upper-bound power is reported and does not gate. Below 0.80: a non-significant result is «not detected» and is not read as evidence of absence. At 0.80 or more: a non-significant result alone is still not read as absence; absence of an effect of SESOI size on the observed scale may be stated only with a TOST pass, next to the false-pass rate under measured error. A significant result is reported at any power, with Type S and Type M under measured error, for both bounds and all four shapes. After the run and before any series, the full wording of item 14 is written with these figures and recorded.
+
+**Runtime rule.** Above 3 hours after the smoke: first the null cells with dummies, labels-only and bracketing at T = 274 and 396; the sweep and T = 122 and 547 in a second run.
+
+**The current model-error scenarios, from the code (`tests/_chain_amend_mc.py`, `draw_labels`, `draw_scores`, `doc_series`).**
+- **(a) Independent within a label: yes.** Given the label, S is a uniform draw from the pool of that layer x language x label, whatever the latent value.
+- **(b) Document-level latent sentiment: no, for the labels.** The label depends only on the layer-day mean e = μ_layer + signal and a uniform draw. The DGP's document value e + σ*z is overwritten for on-topic documents and has no link to the label. Off-topic documents keep mood + σ*z and do not pass through a pool.
+- **The mapping has no thresholds.** E[y] = clip(e, -1, 1); P(y = 0) = min(neutral share, 1 - |e|); the rest is split so that the mean holds.
+- **Effect scale.** A1 and B2 enter the latent signal. In base, E[S] = e, so they are on the observed scale. Under model error, e is the expected label, so they are on the label scale.
+- **Sources.** μ: mean label of on-topic documents in the 233-document labelled set of the chain grid (government 0.4423, blogger -0.0729, mass -0.6118). Neutral share: the 722 OOF documents. The check scenario uses the same mapping, so the two scenarios differ only in their S | label pools.
+
+Label shares (-1, 0, +1):
+
+| layer | implied at e = μ | OOF labels, 722 | check labels, 168 |
+|---|---|---|---|
+| government | .000, .558, .442 | .006, .709, .285 | .053, .825, .123 |
+| blogger | .131, .812, .058 | .117, .812, .072 | .232, .714, .054 |
+| mass | .665, .281, .053 | .518, .281, .201 | .527, .236, .236 |
+
+**Recorded as an assumption that the model-error power figures depend on:** the neutral share matches the OOF labels at the blogger and mass means, but the mapping does not reproduce the labelled shares, and at the government mean the neutral constraint binds (|e| > 0.291), so that layer has no negative labels at e = μ.
+
+**Item 3 awaits the answer on the equivalent proposed for the missing document-level latent.**
