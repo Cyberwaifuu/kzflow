@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import ast
 import subprocess
 import sys
 import types
@@ -289,7 +290,23 @@ def d12_tables(a) -> None:
 
 
 FROZEN_COMMIT = "fa6b223"
-DEPENDENCIES = ("tests/_chain_amend_mc.py", "tests/_chain_mc.py", "tests/test_sentiment_estimate.py", "scripts/sentiment_chain.py")
+DEPENDENCIES = ("tests/_chain_amend_mc.py", "tests/_chain_mc.py", "tests/test_sentiment_estimate.py")
+# Сетка sentiment_chain не импортирует; проверка D1 берёт calendar_exog. Семья Holm добавлена в тот же файл (запись 2026-11-01), поэтому здесь - по частям.
+CHAIN_FROZEN = ("lagged", "cov_ols", "maxt_cv", "pw_block_length", "cbb_index", "_gmax", "holm2", "chain_tests", "calendar_exog")
+
+
+def chain_frozen_problems(old: str, new: str) -> list[str]:
+    """Функции теста и все константы коммита заморозки, которых нет в новом файле в том же виде."""
+    def parts(src: str) -> dict:
+        out = {}
+        for n in ast.parse(src).body:
+            if isinstance(n, ast.FunctionDef) and n.name in CHAIN_FROZEN:
+                out[n.name] = ast.get_source_segment(src, n)
+            elif isinstance(n, ast.Assign):
+                out[n.targets[0].id] = ast.get_source_segment(src, n)
+        return out
+    a, b = parts(old), parts(new)
+    return [k for k in a if a[k] != b.get(k)]
 
 
 def _frozen_module() -> types.ModuleType:
@@ -330,6 +347,11 @@ def d14_frozen(a) -> None:
     check(same, "replicate побитно на ячейках base, OOF W, check верхняя")
     diff = subprocess.run(["git", "diff", "--quiet", FROZEN_COMMIT, "--", *DEPENDENCIES], cwd=PROJECT_ROOT).returncode
     check(diff == 0, "модули-зависимости сетки не менялись с " + FROZEN_COMMIT)
+    was = subprocess.run(["git", "show", f"{FROZEN_COMMIT}:scripts/sentiment_chain.py"], cwd=PROJECT_ROOT, capture_output=True, check=True).stdout.decode("utf-8")
+    now = (PROJECT_ROOT / "scripts" / "sentiment_chain.py").read_text(encoding="utf-8")
+    check(chain_frozen_problems(was, now) == [], f"sentiment_chain: функции теста и константы те же, что в {FROZEN_COMMIT}")
+    check(chain_frozen_problems(was, now.replace("if p_lo <= alpha / 2:", "if p_lo <= alpha:")) == ["holm2"] and chain_frozen_problems(was, now.replace("ALPHA = 0.05", "ALPHA = 0.10")) == ["ALPHA"],
+          "контроль: изменённая функция и константа находятся")
 
 
 def d15_attenuated(a) -> None:

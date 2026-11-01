@@ -32,6 +32,8 @@ DECONV_PREFIX = "deconvolution:"
 THRESHOLD_VARIANT = "hard_threshold"
 SUBSET_SIZE = "own size from the subset grid (tests/_chain_subset_mc.py); the full-set grid does not cover subsets"
 THRESHOLD_SIZE = "not size-controlled: the chain grid did not simulate the threshold series (descriptive only)"
+FAMILY = ("chain", "D", "P1", "P2")    # семья Holm решений п. 7 (запись 2026-11-01)
+DECISION_RULE = "item 7 decisions: Holm over {chain, D, P1, P2}; holm_chain and holm_direct (holm2) are kept for comparison with the grid and do not decide"
 
 
 # Функции симуляции (95f6f91) - те же операции / Симуляция функциялары
@@ -177,6 +179,25 @@ def chain_tests(series: dict, Z: np.ndarray, K: int = LAG_RANGE, alpha: float = 
 
 
 # Реальные ряды
+def holm(ps: dict, alpha: float = ALPHA) -> dict:
+    vals = list(ps.values())
+    if not vals or not all(np.isfinite(vals)) or not all(0 <= v <= 1 for v in vals):
+        raise ValueError(f"p вне [0, 1], пусто или нет гипотез: {ps}")
+    m = len(ps)
+    out = dict.fromkeys(ps, False)
+    for i, (p, name) in enumerate(sorted((p, name) for name, p in ps.items())):
+        if p > alpha / (m - i):
+            break
+        out[name] = True
+    return out
+
+
+def family_decisions(res: dict, alpha: float = ALPHA) -> dict:
+    rej = holm({"chain": res["p_chain"], "D": res["D_p"], "P1": res["P1_p"], "P2": res["P2_p"]}, alpha)
+    outcome = "chain" if rej["chain"] else "only_P1" if rej["P1"] else "only_P2" if rej["P2"] else "nothing"
+    return {"holm4_chain": rej["chain"], "holm4_direct": rej["D"], "holm4_P1": rej["P1"], "holm4_P2": rej["P2"], "item7_outcome": outcome}
+
+
 def calendar_exog(periods) -> np.ndarray:
     days = pd.PeriodIndex(periods, freq="D")
     wd = days.dayofweek
@@ -206,7 +227,7 @@ def run_chain(frame: pd.DataFrame, *, boot: bool, dummies: bool = True) -> dict:
     Z = np.random.default_rng(Z_SEED).standard_normal((N_Z, LAG_RANGE))
     exog = calendar_exog(frame_periods(frame)) if dummies else None
     res = chain_tests(series, Z, B=B_BOOT if boot else 0, boot_rng=np.random.default_rng([Z_SEED, 4]), exog=exog)
-    return {**res, "n_regressors": 1 + len(SERIES_ORDER) * LAG_RANGE + (0 if exog is None else exog.shape[1])}
+    return {**res, **family_decisions(res), "n_regressors": 1 + len(SERIES_ORDER) * LAG_RANGE + (0 if exog is None else exog.shape[1])}
 
 
 def read_series(path: Path) -> pd.DataFrame:
@@ -267,7 +288,7 @@ def run(series_dir: Path, out: Path, *, variants: bool = False) -> dict:
         frames[name] = read_series(path)
     res = {DECISION: run_chain(frames[DECISION], boot=True), REPORT: run_chain(frames[REPORT], boot=False)}
     periods = frames[DECISION]["period"].astype(str)
-    summary = {"run_identity": identity, "decision_series": DECISION, "report_series": REPORT,
+    summary = {"run_identity": identity, "decision_rule": DECISION_RULE, "decision_series": DECISION, "report_series": REPORT,
                "seeds": {"z": Z_SEED, "boot": [Z_SEED, 4]}, "n_z": N_Z, "b_boot": B_BOOT, "lags": LAG_RANGE,
                "alpha": ALPHA, "periods": [periods.iloc[0], periods.iloc[-1]], "inputs": inputs,
                "without_dummies": {DECISION: run_chain(frames[DECISION], boot=True, dummies=False)},
@@ -290,7 +311,7 @@ def main(argv: list[str] | None = None) -> int:
     im.require("chain")
     s = run(a.series_dir, a.out, variants=a.variants)
     d = s[DECISION]
-    print(f"сводка: {a.out}; цепочка {d['chain']} (p {d['p_chain']:.4f}), P1 {d['P1']}, P2 {d['P2']}, D {d['D']}; "
+    print(f"сводка: {a.out}; исход п. 7 {d.get('item7_outcome')}; цепочка {d['chain']} (p {d['p_chain']:.4f}), P1 {d['P1']}, P2 {d['P2']}, D {d['D']}; "
           f"строк {d['n_rows']}", flush=True)
     if a.variants:
         print(f"вариантов {len(s['variants'])}, тест не определён: "
