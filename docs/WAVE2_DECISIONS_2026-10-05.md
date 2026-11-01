@@ -5608,3 +5608,5 @@ The series itself has not been built; this is the count of documents behind it.
 *Holm.* The family {chain, D, P1, P2} is the code brought into line with `8677fe7`, settled after stage 1 outputs were seen; it could not have been steered by them, since every gate is below 0.80 under either family and no real data had been seen.
 
 **Correction to the item 14 text above, same day.** «P2 passes at most .002 under measured error at these T» holds for N0 and FP2*. Over all cells with B2 = 0 under measured error at T = 274 and 396 the largest is .014 (`T396_N2_L1_model_check`). The conclusion stands: a statement of absence on P2 is not available there.
+
+**Second correction, same day.** The largest is .022 (`T396_N2_U_model_check`), not .014, as the check printed after the sentence above was written. The conclusion stands.
