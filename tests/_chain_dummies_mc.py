@@ -184,6 +184,15 @@ def cells(calib: dict | None = None) -> list[dict]:
     return out
 
 
+def stage_of(c: dict) -> int:
+    """Правило времени: развёртка и T = 122, 547 - второй прогон."""
+    return 2 if c["group"] == "sweep" or c["T"] in (am.T_NEW, 547) else 1
+
+
+def cells_of_stage(all_cells: list[dict], stage: int) -> list[dict]:
+    return [c for c in all_cells if stage_of(c) == stage]
+
+
 # 4. Сводка ячейки
 def type_chain(reps: list[dict], inf: str, a1: float, b2: float) -> dict:
     """Среди отвержений цепочки: Type S - неверный знак C7_P1*C7_P2, Type M - медиана |C7_P1*C7_P2| / |A1*B2|."""
@@ -453,34 +462,34 @@ def cmd_calib() -> int:
     return 0
 
 
-def cmd_run(part: str) -> int:
+def cmd_run(part: str, stage: int) -> int:
     import relevance_v0 as rv
     k, n = (int(x) for x in part.split("/"))
     identity = rv.run_identity()
     if not identity.get("code_clean"):
         raise SystemExit("код не закоммичен — сетка запускается чистым коммитом")
-    run_cells(am.real_inputs(), am.part_of(cells(load_calib()), k, n), REPS, identity, OUT_DIR)
-    sd.verified(f"dummies part {part}", [])
+    run_cells(am.real_inputs(), am.part_of(cells_of_stage(cells(load_calib()), stage), k, n), REPS, identity, OUT_DIR)
+    sd.verified(f"dummies stage {stage} part {part}", [])
     return 0
 
 
-def cmd_merge() -> int:
+def cmd_merge(stage: int) -> int:
     import relevance_v0 as rv
     identity = rv.run_identity()
     calib = load_calib()
-    res = {c["key"]: am.read_part(OUT_DIR, c, identity, REPS) for c in cells(calib)}
+    res = {c["key"]: am.read_part(OUT_DIR, c, identity, REPS) for c in cells(calib) if stage_of(c) <= stage}
     miss = [k for k, v in res.items() if v is None]
     if miss:
         raise SystemExit(f"нет ячеек: {len(miss)}, напр. {miss[:5]}")
     r1 = rule1(res)
     inf = r1["chosen"]
-    out = {"run_identity": identity, "replications_per_cell": REPS, "seeds": [SEED0, SEED0 + REPS - 1], "cells_total": len(res),
+    out = {"run_identity": identity, "replications_per_cell": REPS, "seeds": [SEED0, SEED0 + REPS - 1], "stages_merged": stage, "cells_total": len(res),
            "calib": calib, "rule1": r1, "null_table": null_table(res), "gate": gate_table(res, inf), "upper_below_lower": upper_below_lower(res, inf),
            "tost": am.tost_table(res), "tost_measured": tost_measured(res, inf), "mde_80": am.mde_table(res), "type": type_table(res, calib, inf),
            "seconds_total": round(sum(c["seconds"] for c in res.values()), 1), "cells": res}
     rv.write_summary(out, SUMMARY)
     print(json.dumps({"rule1": r1["chosen"], "max_size": r1.get("max_size"), "cells": len(res)}))
-    sd.verified("dummies merge", [])
+    sd.verified(f"dummies merge stage {stage}", [])
     return 0
 
 
@@ -526,7 +535,9 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("calib")
     a = sub.add_parser("run")
     a.add_argument("--part", required=True)
-    sub.add_parser("merge")
+    a.add_argument("--stage", type=int, choices=(1, 2), required=True)
+    a = sub.add_parser("merge")
+    a.add_argument("--stage", type=int, choices=(1, 2), required=True)
     a = sub.add_parser("smoke")
     a.add_argument("--reps", type=int, default=100)
     args = p.parse_args(argv)
@@ -535,9 +546,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "calib":
         return cmd_calib()
     if args.cmd == "run":
-        return cmd_run(args.part)
+        return cmd_run(args.part, args.stage)
     if args.cmd == "merge":
-        return cmd_merge()
+        return cmd_merge(args.stage)
     return cmd_smoke(args.reps)
 
 

@@ -176,6 +176,10 @@ def d7_cells(a) -> None:
     check({c["scenario"] for c in w} == {"labels", "model_cv", "model_cv_up"} and {c["T"] for c in w} == {274, 396}, "W: labels и обе границы OOF, T = 274 и 396")
     parts = [c["key"] for k in range(4) for c in am.part_of(all_c, k, 4)]
     check(sorted(parts) == sorted(keys), "части покрывают всё")
+    second = [c for c in all_c if a.stage_of(c) == 2]
+    check(len(second) == 208 and {c["group"] for c in second} == {"sweep", "T", "bracket"} and all(c["group"] == "sweep" or c["T"] in (122, 547) for c in second),
+          f"второй прогон: развёртка и T = 122, 547 ({len(second)})")
+    check(len(a.cells_of_stage(all_c, 1)) == 824 and len(a.cells_of_stage(all_c, 2)) == 208, "первый прогон: 824 ячейки")
     st = a.star_effects([0.5, 0.25, 0.4])
     check(abs(st["A1"] - 0.7) < 1e-12 and abs(st["B2"] - 0.125) < 1e-12 and abs(st["G"] - 0.3125) < 1e-12, "A1* = A1·λg/λb, B2* = B2·λb/λm, G* = G·λg/λm")
     by = {c["key"]: c for c in all_c}

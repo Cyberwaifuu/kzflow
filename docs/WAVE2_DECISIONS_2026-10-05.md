@@ -5237,3 +5237,29 @@ The gold draw comes from corpus v1, the keyword-filtered corpus. W is drawn from
 - **Type M** is given against the nominal effect and against the implied observed effect.
 
 **Grid.** `tests/_chain_dummies_mc.py`, `tests/test_chain_dummies_mc.py`: 1,032 cells: scenarios 360, sweep 48, T 48, brackets 328, second mapping 168, observed-scale 80. HC3, EWC and fixed-b in the same replications, so rule 1 can be applied from one run. Guard: without dummies, 6 cells must equal `chain_amend.json`, including the dummies series of the weekday cell; the W values must equal the labels.
+
+**Order of writing.** The grid module was written before its test file, against the author's order. The tests then ran against it, with 11 mutants caught; the later fixes in this record (λ on days without on-topic documents, the stages) were test-first.
+
+**Calibration, before the run (`calib.json`, seeds 8000-8199; labelled pools and simulated series only).**
+
+| scenario | λ government, blogger, mass | R² government, blogger, mass | implied observed A1, B2 |
+|---|---|---|---|
+| base | 1.00, 1.00, 1.00 | .579, .856, .663 | .349, .200 |
+| labels | .98, 1.00, 1.00 | .602, .808, .643 | .356, .199 |
+| labels, W | 1.00, 1.00, 1.00 | .642, .806, .583 | .351, .200 |
+| OOF, lower | .172, .177, .252 | .103, .249, .185 | .360, .284 |
+| OOF, upper | .532, .839, 1.957 | .513, .847, .873 | .552, .466 |
+| OOF, lower, W | .262, .170, .252 | .193, .234, .176 | .227, .296 |
+| OOF, upper, W | .653, .840, 2.133 | .584, .850, .901 | .450, .508 |
+| check, lower | .261, .455, .579 | .162, .596, .459 | .610, .254 |
+| check, upper | 1.050, 1.185, 1.903 | .765, .903, .805 | .395, .321 |
+| S_gov m = 4 | 1.00, 1.00, 1.00 | .280, .856, .663 | .349, .200 |
+| S_gov m = 16 | 1.01, 1.00, 1.00 | .093, .856, .663 | .347, .200 |
+
+E[S | label] (-1, 0, +1): OOF government -.433, .201, .300; blogger -.172, .068, .156; mass -.478, -.230, .028. Check government -.472, .228, .422; blogger -.471, .020, .423; mass -.672, .069, .422.
+
+Effects in the DGP for an observed effect equal to base (A1*, B2*, G*): OOF lower .340, .141, .171; OOF upper .222, .086, .068; check lower .201, .157, .113; check upper .310, .125, .138.
+
+**Clip hits.** In the DGP at the nominal and the starred effects, all four shapes: government 0.01 % of days, blogger and mass 0.00 %: no hits that matter. e at ±1, primary mapping: government 1.3 %, blogger 0.0 %, mass 0.6 %; second mapping: 0.1 %, 0.0 %, 0.0 %. The neutral constraint binds on 72.5 %, 41.6 %, 18.5 % of days under the primary mapping and 51.4 %, 38.2 %, 0.2 % under the second. **Document label shares reached over days (-1, 0, +1), primary:** government .022, .518, .461; blogger .158, .758, .084; mass .649, .264, .086. **Second:** government .062, .698, .240; blogger .141, .758, .100; mass .476, .271, .252.
+
+**Speed and the split.** Smoke, R = 100: 10.27 process-hours. The previous grid measured 1.24 times its smoke estimate, so about 12.7 process-hours, 3.2 h with 4 processes. **This exceeds 3 hours, so the recorded split applies.** First run 824 cells: the null cells with dummies, labels-only, bracketing, second mapping and observed-scale cells at T = 274 and 396. Second run 208 cells: the MDE sweep and T = 122, 547.
