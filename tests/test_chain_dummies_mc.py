@@ -137,6 +137,10 @@ def d5_calib(a) -> None:
     check(all(0 <= x <= 1 for x in lo["r2_series_on_e"]), "R² в [0, 1]")
     up = a.calib_one(inp, "model_cv_up", "A", reps=30)
     check(all(u > v for u, v in zip(up["lambda"], lo["lambda"])), f"верхняя граница: λ выше ({np.round(up['lambda'], 3)})")
+    thin = _inp(neutral=(0.3, 0.3, 0.3))
+    thin["p"][(thin["layer"] == 0) & (thin["day"] == 3)] = 1e-9
+    th = a.calib_one(thin, "base", "A", reps=10)
+    check(all(abs(x - 1) < 0.15 for x in th["lambda"]), f"день без on-topic документов не портит λ ({np.round(th['lambda'], 3)})")
     hit = a.dgp_clip_share(5.0, 5.0, 0.25, "L1", reps=3, seed0=8000)
     calm = a.dgp_clip_share(0.0, 0.0, 0.0, "L1", reps=3, seed0=8000)
     check(hit[1] > 0.1 and calm[2] < hit[2], f"упоры в ±1 считаются (контроль: большой эффект {np.round(hit, 3)})")

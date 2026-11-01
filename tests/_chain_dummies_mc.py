@@ -221,12 +221,15 @@ def calib_one(inp: dict, sc: str, mapping: str, reps: int = CAL_REPS, seed0: int
         inp2, ds = scenario_series(inp, cell, seed0 + i, None, collect=col)
         on, S = col["on"], col["S"]
         e = inp2["mu"][:, None] + col["signal"]
-        mean_on = (np.bincount(key[on], S[on], size) / np.bincount(key[on], minlength=size)).reshape(3, T)
+        n_on = np.bincount(key[on], minlength=size).reshape(3, T)
+        sum_on = np.bincount(key[on], S[on], size).reshape(3, T)
         for lay in range(3):
+            ok = n_on[lay] > 0                       # слой-день без on-topic документов в наклон не входит
+            xo = e[lay][ok] - e[lay][ok].mean()
+            yo = sum_on[lay][ok] / n_on[lay][ok]
+            cxy[lay] += float(xo @ (yo - yo.mean()))
+            cxx[lay] += float(xo @ xo)
             x = e[lay] - e[lay].mean()
-            yo = mean_on[lay] - mean_on[lay].mean()
-            cxy[lay] += float(x @ yo)
-            cxx[lay] += float(x @ x)
             d = ds["main"][lay] - ds["main"][lay].mean()
             r2[i, lay] = float((x @ d) ** 2 / ((x @ x) * (d @ d)))
             clip_e[lay] += float((np.abs(e[lay]) >= 1).mean())
