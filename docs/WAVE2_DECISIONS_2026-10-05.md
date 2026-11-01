@@ -5346,3 +5346,30 @@ Candidate causes, mass +1:
 - The OOF lower bound may be pessimistic for the mass layer of the final model, on 13 and 29 documents.
 - The lagged regressors of the two paths are S_gov and S_blog, and there the final model shows no such gain. The check's λ and R² for these layers are inflated by pooling across layers, so **the check cells' power is likely overstated and is not a statement about each layer.** Its R² for government and bloggers come from the same pools.
 - Nothing changes in the rule: the form's value stays the lower of OOF and check, fixed before the results. The check cells are reported with this limitation.
+
+## Chain decision settled; path family; calibration finding; item 7 diagnostics planned (2026-11-01). Before stage 1 is read
+
+**1. Clarifying note on the design record.** The sentence «So no multiplicity correction applies to the chain claim» in `docs/SENTIMENT_MODEL_DESIGN_2026-10-11.md` («Chain simulation: design», `8677fe7`) stays as written; records are append-only. **It refers to combining P1 and P2 inside the intersection-union test:** no correction is applied for testing the two paths when the chain's own decision is formed. It does not exempt the chain from the Holm family recorded directly below it, {H_chain, H_direct}. The article states the two steps separately, so that it does not reproduce the ambiguity. **Accepted by the author:** `holm_chain` gates under item 14; the unadjusted `chain` is shown next to it. New figures are compared with .432 (`holm_chain`, 4824bca, L1 without dummies).
+
+**2. Paths inside the three-member family.** The stored P1 and P2 rejection rates are upper bounds on their power within the Holm family, so they gate only downward, for that path and form:
+- **Below 0.80:** «not informative».
+- **At or above 0.80:** the path result is not stated as informative unless the family power is computed in a targeted rerun that stores p-values.
+
+**3. Calibration finding, which the grid will confirm (item 4 table).**
+- **Discretisation is not the source of the power loss:** labels-only keeps the attenuated coefficients at base level (A1 .214 against .202, B2 .161 against .171).
+- **The loss comes from the within-label independence of S in the lower bound.** The bracket on the attenuated A1 is wide, .037 to .284 out of fold.
+- **The government layer is the bottleneck:** R² .103, attenuated A1 .037.
+
+**4. Item 7 diagnostics, fixed before they run.** They run only after STAGE 3 DONE, with no CPU or MPS load during the grid. Descriptive; **they gate nothing.** Code `scripts/dev/fold_models_check.py`, tests `tests/test_fold_models_check.py`.
+
+*(a) Fold against final model.* The earlier repeatability check, word for word from the record above: «Both `compare` runs printed `"bitwise": true` and exited 0, so no tolerance is set. This covers fold 0 on this machine and in separate processes; the other folds are not checked twice.» For `xlmr_ft`: 145 test documents, 0 differing values, max abs diff 0.0, temperature 0.7297787362875282 in both runs. **So bitwise is expected.**
+- **Retraining.** The five fold models of `xlmr_ft`, from the pinned CV checkout `~/Projects/diss/cv_pinned` at `e484b7b`, not `grid_pinned`, with its code and data: `sc.run_neural` with the trainer of `make_ft_tp`, the recorded seeds, MPS, one process per fold. The environment must equal the OOF file's, or the run stops. Output in `~/Projects/mac_logs/folds_e484b7b/`, outside both the checkout and the CV output root, so `select` never reads it.
+- **Verification.** p, p_dec and the temperature of the retrained folds against the stored OOF on the 722, bitwise; the maximum absolute difference is reported. **If the match is not exact: stop and report before any scoring.** Any tolerance would be recorded before a rerun.
+- **Scoring.** After an exact match: each saved fold model is reloaded, must reproduce its fold's stored p (tolerance on reload 1e-4, as for the check's rescoring), and scores the 300 agreement documents. The final model is rescored by the same path and must equal the scores file (same tolerance). Scores per document stay in that output directory and are not displayed.
+- **Report, 168 documents, second annotator's labels** (labels next to them): each layer x label, per fold model and for the mean over the five: n, mean S, percentile bootstrap CI (B = 10,000), next to the final model; mass +1 next to .507. Paired CI of final minus mean of folds.
+- **Reading, fixed now.** If the fold models on these documents reach about the final model's figure (the paired CI contains 0), the fold-against-final explanation is rejected and the gap is about the documents. If they stay near the out-of-fold .037 (the paired CI is above 0), the final model does separate more than the folds on fresh documents. Anything between is reported as it stands. n = 13 limits both.
+- **Runtime, not measured yet because nothing may load the machine during the grid:** from the recorded runs, about 5.3 min per fold, so about 27 min for training, and about 2-3 min for scoring: **about 30 min.** On AC.
+
+*(b) Within-label signal.* On the 168, with the final model's S: within each author-label stratum, mean S by the second annotator's label, n and bootstrap CI per cell; a mean over fewer than 3 documents is not shown. Contrasts between the second annotator's labels within a stratum, with CI. This is evidence of whether S carries signal beyond the primary annotator's label, which is what separates the two bounds: at the lower bound S is independent of the latent within a label. Limits: the disagreements are all adjacent (37 of 168), and the second annotator's label has its own error.
+
+**Blinding.** Aggregates only, enforced by `assert_aggregates`. No per-document score is shown to the author until the disagreement review is done (by 2026-11-10), so that the review stays blind to the model.
