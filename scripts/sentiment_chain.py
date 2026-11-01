@@ -34,6 +34,23 @@ SUBSET_SIZE = "own size from the subset grid (tests/_chain_subset_mc.py); the fu
 THRESHOLD_SIZE = "not size-controlled: the chain grid did not simulate the threshold series (descriptive only)"
 FAMILY = ("chain", "D", "P1", "P2")    # семья Holm решений п. 7 (запись 2026-11-01)
 DECISION_RULE = "item 7 decisions: Holm over {chain, D, P1, P2}; holm_chain and holm_direct (holm2) are kept for comparison with the grid and do not decide"
+SESOI = 0.20
+TOST_Z = float(stats.norm.ppf(0.95))     # 90 % CI, как в сетке
+TOST_READING = ("A pass means C7 of this regression lies within ±0.20: the coefficient on the observed S scale, which measurement error attenuates, not the true effect. "
+                "It is too strong on its own: it is reported next to its false-pass rate under measured error, and it does not exclude an effect at single lags.")
+DOWNGRADE = "association not separable from common shocks"
+D_SENTENCE = ("Because the measured blogger series is unreliable, a lead over and above it can also arise from influence through bloggers that the series does not capture; "
+              "the simulated rate of this is reported.")
+ITEM7_STATEMENT = {
+    "chain": "Evidence consistent with the two-step path at the pre-registered level; this is temporal precedence, not proof of causation.",
+    "only_P1": "Government sentiment leads blogger sentiment; no evidence for the second step.",
+    "only_P2": "Blogger sentiment leads mass sentiment; the first step is not shown.",
+    "nothing": "The chain was not detected. This is not evidence of absence.",
+    "only_D": "The chain was not detected; government sentiment leads mass sentiment over and above blogger sentiment. This is temporal precedence, not proof of causation, and not evidence of absence of the chain. " + D_SENTENCE,
+    "only_P1_and_D": "Government sentiment leads blogger sentiment and, over and above blogger sentiment, mass sentiment; no evidence for the second step. " + D_SENTENCE,
+    "only_P2_and_D": "Blogger sentiment leads mass sentiment, and government sentiment leads mass sentiment over and above blogger sentiment; the first step is not shown. " + D_SENTENCE,
+    "chain_and_D": "Evidence consistent with the two-step path at the pre-registered level, and government sentiment leads mass sentiment over and above blogger sentiment; this is temporal precedence, not proof of causation. " + D_SENTENCE}
+SIZE_CONTROLLED = tuple(DECONV_PREFIX + v for v in ("ru_only", "no_coordinated", "no_charity", "host:blogger", "host:news"))   # прогон с дамми, запись 2026-11-02
 
 
 # Функции симуляции (95f6f91) - те же операции / Симуляция функциялары
@@ -194,8 +211,134 @@ def holm(ps: dict, alpha: float = ALPHA) -> dict:
 
 def family_decisions(res: dict, alpha: float = ALPHA) -> dict:
     rej = holm({"chain": res["p_chain"], "D": res["D_p"], "P1": res["P1_p"], "P2": res["P2_p"]}, alpha)
-    outcome = "chain" if rej["chain"] else "only_P1" if rej["P1"] else "only_P2" if rej["P2"] else "nothing"
-    return {"holm4_chain": rej["chain"], "holm4_direct": rej["D"], "holm4_P1": rej["P1"], "holm4_P2": rej["P2"], "item7_outcome": outcome}
+    return {"holm4_chain": rej["chain"], "holm4_direct": rej["D"], "holm4_P1": rej["P1"], "holm4_P2": rej["P2"], "item7_outcome": item7_outcome(rej)}
+
+
+def item7_outcome(rej: dict) -> str:
+    """Восемь исходов: пути x D. С отвергнутым D исход не бывает «nothing»."""
+    name = "chain" if rej["chain"] else "only_P1" if rej["P1"] else "only_P2" if rej["P2"] else None
+    if name is None:
+        return "only_D" if rej["D"] else "nothing"
+    return name + "_and_D" if rej["D"] else name
+
+
+def _empty_exog(series: dict, exog) -> np.ndarray:
+    return np.empty((len(series["S_mass"]), 0)) if exog is None else np.asarray(exog, dtype=float)
+
+
+def path_details(series: dict, exog=None, K: int = LAG_RANGE) -> dict:
+    E = _empty_exog(series, exog)
+    X, names = lagged(series, K)
+    X = np.column_stack([X, E[K:]])
+    Y = np.column_stack([np.asarray(series["S_blog"][K:], dtype=float), np.asarray(series["S_mass"][K:], dtype=float)])
+    XtXi = np.linalg.inv(X.T @ X)
+    B = XtXi @ (X.T @ Y)
+    U = Y - X @ B
+    h = np.einsum("ij,jk,ik->i", X, XtXi, X)
+    Ut = U / (1 - h)[:, None]
+    out: dict = {}
+    for path, e, lead in (("P1", 0, "S_gov"), ("P2", 1, "S_blog")):
+        V = XtXi @ ((X * (Ut[:, e] ** 2)[:, None]).T @ X) @ XtXi
+        idx = [names.index(f"{lead}_L{j}") for j in range(1, K + 1)]
+        v = np.zeros(X.shape[1])
+        v[idx] = 1.0
+        c, se = float(v @ B[:, e]), float(np.sqrt(v @ V @ v))
+        tv = B[idx, e] / np.sqrt(np.diag(V)[idx])
+        at = int(np.argmax(np.abs(tv)))
+        out.update({f"C7_{path}": c, f"se_C7_{path}": se, f"hw90_{path}": TOST_Z * se, f"tost_{path}": bool(abs(c) + TOST_Z * se < SESOI),
+                    f"max_lag_{path}": at + 1, f"sign_max_lag_{path}": int(np.sign(tv[at])), f"sign_C7_{path}": int(np.sign(c)),
+                    f"sign_conflict_{path}": bool(np.sign(tv[at]) != np.sign(c))})
+    indirect = out["sign_C7_P1"] * out["sign_C7_P2"]
+    out.update({"indirect_sign": indirect, "opposite_signs": indirect < 0, "tost_reading": TOST_READING})
+    return out
+
+
+def lead_design(series: dict, y_name: str, lead: str, E: np.ndarray, K: int = LAG_RANGE) -> tuple[np.ndarray, np.ndarray, list[str]]:
+    T = len(series["S_mass"])
+    if T - 2 * K <= 1 + 4 * K + E.shape[1]:
+        raise ValueError(f"T = {T}: строк меньше регрессоров")
+    X, names = lagged(series, K)
+    X = X[:T - 2 * K]
+    leads = [np.asarray(series[lead])[K + j:T - K + j] for j in range(1, K + 1)]
+    ex = E[K:T - K]
+    return (np.column_stack([X, ex, *leads]), np.asarray(series[y_name])[K:T - K],
+            names + [f"exog_{i}" for i in range(E.shape[1])] + [f"lead_{lead}_{j}" for j in range(1, K + 1)])
+
+
+def lead_tests(series: dict, Z: np.ndarray, E: np.ndarray, K: int = LAG_RANGE, alpha: float = ALPHA) -> dict:
+    out: dict = {}
+    for path, y_name, lead in (("P1", "S_blog", "S_gov"), ("P2", "S_mass", "S_blog"), ("D", "S_mass", "S_gov")):
+        X, y, names = lead_design(series, y_name, lead, E, K)
+        b = np.linalg.lstsq(X, y, rcond=None)[0]
+        V = cov_ols(X, y - X @ b, "HC3")
+        idx = [names.index(f"lead_{lead}_{j}") for j in range(1, K + 1)]
+        rej, p, tm = _gmax(b, V, idx, Z, alpha)
+        Xl, nl = lagged(series, K)
+        Xl = np.column_stack([Xl, E[K:]])
+        yl = np.asarray(series[y_name])[K:]
+        bl = np.linalg.lstsq(Xl, yl, rcond=None)[0]
+        Vl = cov_ols(Xl, yl - Xl @ bl, "HC3")
+        il = [nl.index(f"{lead}_L{j}") for j in range(1, K + 1)]
+        cv = maxt_cv(Vl[np.ix_(il, il)], Z, alpha)
+        out.update({f"lead_{path}": rej, f"lead_{path}_p": p, f"lead_{path}_maxt": tm, f"lag_cv_{path}": cv, f"lead_{path}_lagcv": bool(tm > cv)})
+    out["n_lead_rows"] = len(y)
+    return out
+
+
+def downgraded(res: dict) -> list[str]:
+    out = []
+    for path in ("P1", "P2"):
+        if res["holm4_" + path] and res["lead_" + path]:
+            out.append(path)
+    if res["holm4_chain"] and (res["lead_P1"] or res["lead_P2"]):
+        out.append("chain")
+    if res["holm4_direct"] and res["lead_D"]:
+        out.append("D")
+    return out
+
+
+def reverse_directions(series: dict, Z: np.ndarray, E: np.ndarray, K: int = LAG_RANGE, alpha: float = ALPHA) -> dict:
+    """Обратные направления, только описательно: без решения (вне всех семей, 8677fe7)."""
+    out = {}
+    X, names = lagged(series, K)
+    X = np.column_stack([X, E[K:]])
+    for key, y_name, lag in (("blog_to_gov", "S_gov", "S_blog"), ("mass_to_blog", "S_blog", "S_mass")):
+        y = np.asarray(series[y_name])[K:]
+        b = np.linalg.lstsq(X, y, rcond=None)[0]
+        _, p, tm = _gmax(b, cov_ols(X, y - X @ b, "HC3"), [names.index(f"{lag}_L{j}") for j in range(1, K + 1)], Z, alpha)
+        out[key] = {"maxt": tm, "p": p}
+    return out
+
+
+def report_details(res: dict, series: dict, Z: np.ndarray, exog=None) -> dict:
+    E = _empty_exog(series, exog)
+    fam = family_decisions(res)
+    leads = lead_tests(series, Z, E)
+    return {**path_details(series, exog), **leads, "downgraded": downgraded({**fam, **leads}), "reverse": reverse_directions(series, Z, E),
+            "item7_statement": ITEM7_STATEMENT[fam["item7_outcome"]]}
+
+
+def variants_disagree(primary: dict, variants: dict) -> dict:
+    out: dict = {"fragile": False, "checked": 0, "disagreeing": [], "undefined": [], "missing": []}
+    for name in SIZE_CONTROLLED:
+        rec = variants.get(name)
+        if rec is None:
+            out["missing"].append(name)
+            continue
+        if not rec.get("defined"):
+            out["undefined"].append(name)
+            continue
+        out["checked"] += 1
+        why = []
+        if rec["item7_outcome"] != primary["item7_outcome"]:
+            why.append(f"item 7 outcome {rec['item7_outcome']}")
+        for w in ("C7_P1", "C7_P2"):
+            if np.sign(rec[w]) != np.sign(primary[w]):
+                why.append(f"sign of {w}")
+        if why:
+            out["disagreeing"].append({"variant": name, "why": why})
+    out["fragile"] = bool(out["disagreeing"])
+    return out
 
 
 def calendar_exog(periods) -> np.ndarray:
@@ -227,7 +370,7 @@ def run_chain(frame: pd.DataFrame, *, boot: bool, dummies: bool = True) -> dict:
     Z = np.random.default_rng(Z_SEED).standard_normal((N_Z, LAG_RANGE))
     exog = calendar_exog(frame_periods(frame)) if dummies else None
     res = chain_tests(series, Z, B=B_BOOT if boot else 0, boot_rng=np.random.default_rng([Z_SEED, 4]), exog=exog)
-    return {**res, **family_decisions(res), "n_regressors": 1 + len(SERIES_ORDER) * LAG_RANGE + (0 if exog is None else exog.shape[1])}
+    return {**res, **family_decisions(res), **report_details(res, series, Z, exog), "n_regressors": 1 + len(SERIES_ORDER) * LAG_RANGE + (0 if exog is None else exog.shape[1])}
 
 
 def read_series(path: Path) -> pd.DataFrame:
@@ -297,6 +440,7 @@ def run(series_dir: Path, out: Path, *, variants: bool = False) -> dict:
                           "nonfinite_series": "0 (chain_tests refuses NaN/inf)"}, **res}
     if variants:
         summary["variants"] = run_variants(series_dir)
+        summary["variants_disagree"] = variants_disagree(res[DECISION], summary["variants"])
     rv.write_summary(summary, Path(out))
     return summary
 

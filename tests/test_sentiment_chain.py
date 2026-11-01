@@ -184,6 +184,114 @@ def g_command(m, chk) -> None:
 BANK: dict = {}
 
 
+def fam(p1, p2, d) -> dict:
+    return {"p_chain": max(p1, p2), "D_p": d, "P1_p": p1, "P2_p": p2}
+
+
+def g_outcomes(m, chk) -> None:
+    want = {"nothing": (0.5, 0.5, 0.5), "only_P1": (0.001, 0.5, 0.5), "only_P2": (0.5, 0.001, 0.5), "chain": (0.001, 0.002, 0.5),
+            "only_D": (0.5, 0.5, 0.001), "only_P1_and_D": (0.001, 0.5, 0.002), "only_P2_and_D": (0.5, 0.001, 0.002), "chain_and_D": (0.001, 0.002, 0.003)}
+    chk(all(m.family_decisions(fam(*v))["item7_outcome"] == k for k, v in want.items()), "все восемь исходов")
+    chk(set(m.ITEM7_STATEMENT) == set(want), "у каждого исхода формулировка")
+    with_d = [k for k in want if k == "only_D" or k.endswith("_and_D")]
+    chk(all(m.D_SENTENCE in m.ITEM7_STATEMENT[k] and "over and above blogger sentiment" in m.ITEM7_STATEMENT[k] and "directly" not in m.ITEM7_STATEMENT[k] for k in with_d), "с D: общая фраза, без «directly»")
+    chk(all(m.D_SENTENCE not in m.ITEM7_STATEMENT[k] for k in want if k not in with_d), "без D — без неё")
+    chk(m.ITEM7_STATEMENT["nothing"] == "The chain was not detected. This is not evidence of absence.", "«Nothing» дословно")
+    chk(m.ITEM7_STATEMENT["chain"] == "Evidence consistent with the two-step path at the pre-registered level; this is temporal precedence, not proof of causation.", "«Chain» дословно")
+    r = np.random.default_rng(4)
+    bad = 0
+    for p1, p2, d in r.uniform(0, 0.03, (5000, 3)):
+        f = m.family_decisions(fam(p1, p2, d))
+        bad += f["holm4_direct"] and not f["item7_outcome"].endswith(("D",))
+    chk(bad == 0, "ни один случай с отвергнутым D не идёт без D")
+
+
+def _small():
+    fr = series_frame().iloc[:120]
+    ser = {c: fr[c].to_numpy(float) for c in ("S_mass", "S_gov", "S_blog")}
+    return ser, np.random.default_rng(6).standard_normal((2000, 7))
+
+
+def g_details(m, chk) -> None:
+    import _chain_amend_mc as am
+    import _chain_dummies_mc as cd
+    ser, Z = _small()
+    E = cd.primary_exog(120)
+    got = m.path_details(ser, E)
+    g = am.inference(ser, Z, am.bank(113, draws=200), exog=E)
+    h = g["HC3"]
+    chk(repr((got["C7_P1"], got["C7_P2"])) == repr((g["C7_P1"], g["C7_P2"])), "C7 = сетке побитно")
+    chk(repr((got["se_C7_P1"], got["se_C7_P2"])) == repr((h["se_C7_P1"], h["se_C7_P2"])), "SE C7 = сетке побитно")
+    chk(got["tost_P1"] == h["tost_P1"] and got["tost_P2"] == h["tost_P2"], "TOST = сетке")
+    chk(got["hw90_P1"] == h["hw90_P1"] and got["hw90_P2"] == h["hw90_P2"], "половина 90 % CI = сетке")
+    chk(m.SESOI == am.SESOI["P1"] == am.SESOI["P2"] == 0.20, "SESOI 0.20 на обоих путях")
+    chk(got["tost_P1"] == bool(abs(got["C7_P1"]) + got["hw90_P1"] < 0.20), "TOST: 90 % CI внутри ±0.20")
+    res = m.chain_tests(ser, Z, exog=E)
+    chk(abs(got["C7_P1"] - res["C7_P1"]) < 1e-12 and abs(got["C7_P2"] - res["C7_P2"]) < 1e-12, "C7 = chain_tests")
+    chk(got["sign_C7_P1"] == int(np.sign(got["C7_P1"])) and got["sign_C7_P2"] == int(np.sign(got["C7_P2"])), "знак C7")
+    chk(got["indirect_sign"] == got["sign_C7_P1"] * got["sign_C7_P2"] and got["opposite_signs"] == (got["indirect_sign"] < 0), "косвенный эффект и отметка противоположных знаков")
+    s2 = {**ser}
+    T = 120
+    rng = np.random.default_rng(9)
+    s2 = {c: rng.normal(size=T) for c in ser}
+    s2["S_blog"] = rng.normal(size=T) * 0.3
+    s2["S_blog"][3:] -= 2.0 * s2["S_gov"][:-3]
+    d2 = m.path_details(s2, E)
+    chk(d2["max_lag_P1"] == 3 and d2["sign_max_lag_P1"] == -1 and d2["sign_C7_P1"] == -1, "заложен лаг 3 со знаком минус: найден")
+    s3 = {c: rng.normal(size=T) * 0.2 for c in ser}
+    s3["S_gov"] = rng.normal(size=T)
+    s3["S_blog"][1:] += 3.0 * s3["S_gov"][:-1]
+    s3["S_blog"][2:] -= 1.2 * s3["S_gov"][:-2]
+    s3["S_blog"][3:] -= 1.2 * s3["S_gov"][:-3]
+    s3["S_blog"][4:] -= 1.2 * s3["S_gov"][:-4]
+    s3["S_mass"][1:] += 3.0 * s3["S_blog"][:-1]
+    d3 = m.path_details(s3, E)
+    chk(d3["max_lag_P1"] == 1 and d3["sign_max_lag_P1"] == 1 and d3["sign_C7_P1"] == -1 and d3["sign_conflict_P1"], "знак на лаге максимума ≠ знаку C7: отмечено")
+    chk(d3["indirect_sign"] == d3["sign_C7_P1"] * d3["sign_C7_P2"] and d3["sign_max_lag_P1"] * d3["sign_max_lag_P2"] != d3["indirect_sign"], "косвенный эффект — по C7, не по лагу")
+    ok = m.path_details(ser, E)
+    chk(ok["tost_reading"] == m.TOST_READING and "observed S scale" in m.TOST_READING and "false-pass" in m.TOST_READING, "чтение TOST: шкала наблюдаемого S и ложный проход рядом")
+
+
+def g_placebo(m, chk) -> None:
+    import _chain_dummies_mc as cd
+    import _placebo_mc as pm
+    ser, Z = _small()
+    E = cd.primary_exog(120)
+    got = m.lead_tests(ser, Z, E)
+    ref = pm.lead_tests(ser, Z, E)
+    chk(repr(sorted(got.items())) == repr(sorted(ref.items())), "опережения = функции калибровки побитно")
+    fr = series_frame()
+    run = m.run_chain(fr, boot=False)
+    chk({"lead_P1", "lead_P2", "lead_D", "lead_P1_p", "downgraded", "reverse"} <= set(run), "run_chain отдаёт плацебо и понижение")
+    base = {"holm4_P1": True, "holm4_P2": True, "holm4_chain": True, "holm4_direct": True, "lead_P1": False, "lead_P2": False, "lead_D": False}
+    chk(m.downgraded(base) == [], "нулевое плацебо: ничего не понижает и не повышает")
+    chk(m.downgraded({**base, "lead_P1": True}) == ["P1", "chain"], "опережение положительного пути понижает путь и цепочку")
+    chk(m.downgraded({**base, "lead_D": True}) == ["D"], "опережение D понижает утверждение D, цепочку нет")
+    chk(m.downgraded({**base, "holm4_P1": False, "holm4_chain": False, "lead_P1": True}) == [], "опережение на отрицательном пути ничего не понижает")
+    chk(m.DOWNGRADE == "association not separable from common shocks", "формулировка понижения дословно")
+    rev = m.reverse_directions(ser, Z, E)
+    chk(set(rev) == {"blog_to_gov", "mass_to_blog"} and all({"maxt", "p"} <= set(v) for v in rev.values()) and all("reject" not in v for v in rev.values()), "обратные направления: только описательно, без решения")
+
+
+def g_disagree(m, chk) -> None:
+    prim = {"item7_outcome": "chain", "C7_P1": 0.3, "C7_P2": 0.2}
+    good = {"defined": True, "series": "deconvolution", "item7_outcome": "chain", "C7_P1": 0.1, "C7_P2": 0.4}
+    vs = {f"deconvolution:{k}": good for k in ("ru_only", "no_coordinated", "no_charity", "host:blogger", "host:news")}
+    chk(m.SIZE_CONTROLLED == ("deconvolution:ru_only", "deconvolution:no_coordinated", "deconvolution:no_charity", "deconvolution:host:blogger", "deconvolution:host:news"), "записанные пять вариантов")
+    r = m.variants_disagree(prim, vs)
+    chk(not r["fragile"] and r["disagreeing"] == [] and r["checked"] == 5, "все согласны")
+    r = m.variants_disagree(prim, {**vs, "deconvolution:ru_only": {**good, "item7_outcome": "only_P1"}})
+    chk(r["fragile"] and r["disagreeing"] == [{"variant": "deconvolution:ru_only", "why": ["item 7 outcome only_P1"]}], "другой исход: хрупко, вариант назван")
+    r = m.variants_disagree(prim, {**vs, "deconvolution:host:news": {**good, "C7_P2": -0.1}})
+    chk(r["fragile"] and r["disagreeing"][0]["why"] == ["sign of C7_P2"], "другой знак C7: хрупко")
+    other = {**vs, "hard_threshold": {**good, "item7_outcome": "nothing"}, "deconvolution:gov_three_bodies": {**good, "item7_outcome": "nothing"}}
+    chk(not m.variants_disagree(prim, other)["fragile"], "hard_threshold и вариант без контроля размера не считаются")
+    r = m.variants_disagree(prim, {**vs, "deconvolution:no_charity": {"defined": False, "reason": "x"}})
+    chk(not r["fragile"] and r["undefined"] == ["deconvolution:no_charity"] and r["checked"] == 4, "неопределённый вариант назван, не считается")
+    r = m.variants_disagree(prim, {})
+    chk(not r["fragile"] and r["missing"] == list(m.SIZE_CONTROLLED), "нет варианта — назван")
+
+
 def g_family(m, chk) -> None:
     ps = {"chain": 0.01, "D": 0.02, "P1": 0.005, "P2": 0.01}
     chk(all(m.holm(ps).values()), "все четыре: .005 ≤ α/4, .01 ≤ α/3, .01 ≤ α/2, .02 ≤ α")
@@ -218,8 +326,6 @@ def g_family(m, chk) -> None:
     cases = {"chain": (0.001, 0.002, 0.5), "only_P1": (0.001, 0.5, 0.5), "only_P2": (0.5, 0.001, 0.5), "nothing": (0.02, 0.02, 0.5)}
     chk(all(m.family_decisions({"p_chain": max(a, b), "D_p": d, "P1_p": a, "P2_p": b})["item7_outcome"] == o for o, (a, b, d) in cases.items()),
         "исходы п. 7: chain, only_P1, only_P2, nothing; пути по .02 без семьи отвергались бы, в семье — nothing")
-    only_d = m.family_decisions({"p_chain": 0.5, "D_p": 0.001, "P1_p": 0.5, "P2_p": 0.01})
-    chk(only_d["item7_outcome"] == "only_P2" and only_d["holm4_direct"], "D не меняет исход пути, его решение отдаётся отдельно")
 
 
 def g_family_run(m, chk) -> None:
@@ -323,7 +429,7 @@ MUTANTS = [  # (имя, якорь, замена, группа)
     ("база — понедельник", "for i in range(6)]", "for i in range(1, 7)]", g_calendar),
     ("ступень со следующего дня", "after = days >= step", "after = days > step", g_calendar),
     ("основной тест без дамми", "boot: bool, dummies: bool = True", "boot: bool, dummies: bool = False", g_calendar),
-    ("дамми в строках, а не с t = K", "X = np.column_stack([X, E[K:]])", "X = np.column_stack([X, E[:n]])", g_calendar),
+    ("дамми в строках, а не с t = K", 'X = np.column_stack([X, E[K:]])\n    Y = np.column_stack([np.asarray(series["S_blog"][K:], dtype=float), np.asarray(series["S_mass"][K:], dtype=float)])\n    if not (', 'X = np.column_stack([X, E[:n]])\n    Y = np.column_stack([np.asarray(series["S_blog"][K:], dtype=float), np.asarray(series["S_mass"][K:], dtype=float)])\n    if not (', g_calendar),
     ("P1nc без дамми", "    Xn = np.column_stack([Xn, E[K:]])\n", "", g_calendar),
     ("семья из трёх", "alpha / (m - i)", "alpha / max(m - 1 - i, 1)", g_family),
     ("Holm без шага вниз: нет остановки", "            break\n", "            continue\n", g_family),
@@ -333,6 +439,18 @@ MUTANTS = [  # (имя, якорь, замена, группа)
     ("исход по решению без семьи", 'else "only_P1" if rej["P1"]', 'else "only_P1" if res["P1_p"] <= alpha', g_family),
     ("run_chain без семьи", "**family_decisions(res), ", "", g_family_run),
     ("сводка без правила", '"decision_rule": DECISION_RULE, ', '', g_family_run),
+    ("с D исход nothing", 'return "only_D" if rej["D"] else "nothing"', 'return "nothing"', g_outcomes),
+    ("D не добавляется к пути", 'name + "_and_D" if rej["D"] else name', 'name', g_outcomes),
+    ("TOST при 95 %", "TOST_Z = float(stats.norm.ppf(0.95))", "TOST_Z = float(stats.norm.ppf(0.975))", g_details),
+    ("SESOI 0.35", "SESOI = 0.20", "SESOI = 0.35", g_details),
+    ("SE C7 без рычага", "Ut = U / (1 - h)[:, None]", "Ut = U", g_details),
+    ("косвенный по лагу, а не по C7", 'indirect = out["sign_C7_P1"] * out["sign_C7_P2"]', 'indirect = out["sign_max_lag_P1"] * out["sign_max_lag_P2"]', g_details),
+    ("опережение на один раньше", "np.asarray(series[lead])[K + j:T - K + j]", "np.asarray(series[lead])[K + j - 1:T - K + j - 1]", g_placebo),
+    ("плацебо D вне прогона", '("D", "S_mass", "S_gov"))', ')', g_placebo),
+    ("понижение цепочки только от P2", 'if res["holm4_chain"] and (res["lead_P1"] or res["lead_P2"]):', 'if res["holm4_chain"] and res["lead_P2"]:', g_placebo),
+    ("понижение на отрицательном пути", 'if res["holm4_" + path] and res["lead_" + path]:', 'if res["lead_" + path]:', g_placebo),
+    ("вариант без контроля размера считается", "for name in SIZE_CONTROLLED:", "for name in variants:", g_disagree),
+    ("знак C7 не считается", 'if np.sign(rec[w]) != np.sign(primary[w]):', 'if False:', g_disagree),
     ("остаток без HC3-масштаба: ошибка не масштабируется", "Vb, Vm, Cbm = sandwich(0, 0), sandwich(1, 1), sandwich(0, 1)", "Vb, Vm, Cbm = sandwich(0, 0) + 1e-5 * np.eye(k), sandwich(1, 1) + 1e-5 * np.eye(k), sandwich(0, 1)", g_scale),
 ]
 
@@ -341,7 +459,8 @@ def main() -> None:
     print("sentiment_chain: тест цепочки в производстве = функция сетки")
     for title, g in (("K1 эталон", g_reference), ("K2 воспроизведение", g_reproduce), ("K3 помощники", g_helpers),
                      ("K4 run_chain", g_run_chain), ("K5 команда", g_command), ("K6 дамми и ступень", g_calendar),
-                     ("K7 семья Holm", g_family), ("K8 семья в прогоне", g_family_run), ("K9 масштаб", g_scale)):
+                     ("K7 семья Holm", g_family), ("K8 семья в прогоне", g_family_run), ("K9 масштаб", g_scale),
+                     ("K10 исходы", g_outcomes), ("K11 TOST и знаки", g_details), ("K12 плацебо", g_placebo), ("K13 варианты", g_disagree)):
         print(f"\n[{title}]")
         g(load_module(MODULE.read_text(encoding="utf-8"), "sentiment_chain_under_test"), check)
     print("\n[N мутанты модуля]")
