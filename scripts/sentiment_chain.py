@@ -50,7 +50,13 @@ ITEM7_STATEMENT = {
     "only_P1_and_D": "Government sentiment leads blogger sentiment and, over and above blogger sentiment, mass sentiment; no evidence for the second step. " + D_SENTENCE,
     "only_P2_and_D": "Blogger sentiment leads mass sentiment, and government sentiment leads mass sentiment over and above blogger sentiment; the first step is not shown. " + D_SENTENCE,
     "chain_and_D": "Evidence consistent with the two-step path at the pre-registered level, and government sentiment leads mass sentiment over and above blogger sentiment; this is temporal precedence, not proof of causation. " + D_SENTENCE}
-SIZE_CONTROLLED = tuple(DECONV_PREFIX + v for v in ("ru_only", "no_coordinated", "no_charity", "host:blogger", "host:news"))   # прогон с дамми, запись 2026-11-02
+SIZE_CONTROLLED = tuple(DECONV_PREFIX + v for v in ("ru_only", "no_coordinated", "no_charity", "host:blogger", "host:news",   # прогон с дамми, запись 2026-11-02
+                                                    "floor", "equal_weights", "channel_fe"))                                # сетка с дамми, запись 2026-11-03
+OPPOSITE_SIGNS = ("Evidence consistent with a two-step path at the pre-registered level, with opposite signs on the two steps (first step {first}, second step {second}), "
+                  "implying an indirect association of {indirect}; this is temporal precedence, not proof of causation.")
+SIGN_WORD = {1: "positive", -1: "negative", 0: "zero"}
+OFFTOPIC_STATUS = "report only: calibrated before use, the rule is applied after the owner's decision on the calibration (record 2026-11-03)"
+BG_NOTE = "Breusch–Godfrey on the residuals of the P1 and P2 equations, orders 1–7; descriptive only, no switching rule: the inference was settled on the grid"
 
 
 # Функции симуляции (95f6f91) - те же операции / Симуляция функциялары
@@ -310,12 +316,61 @@ def reverse_directions(series: dict, Z: np.ndarray, E: np.ndarray, K: int = LAG_
     return out
 
 
+def sign_statement(outcome: str, det: dict) -> str | None:
+    if outcome not in ("chain", "chain_and_D"):
+        return None
+    if det["sign_conflict_P1"] or det["sign_conflict_P2"]:
+        w = SIGN_WORD
+        return ("Signs by path; no sign of the indirect association is stated: "
+                f"first step: C7 {w[det['sign_C7_P1']]}, at lag {det['max_lag_P1']} {w[det['sign_max_lag_P1']]}; "
+                f"second step: C7 {w[det['sign_C7_P2']]}, at lag {det['max_lag_P2']} {w[det['sign_max_lag_P2']]}.")
+    if det["opposite_signs"]:
+        return OPPOSITE_SIGNS.format(first=SIGN_WORD[det["sign_C7_P1"]], second=SIGN_WORD[det["sign_C7_P2"]], indirect=SIGN_WORD[det["indirect_sign"]])
+    return None
+
+
+def breusch_godfrey(series: dict, exog=None, K: int = LAG_RANGE) -> dict:
+    import statsmodels.api as sm
+    from statsmodels.stats.diagnostic import acorr_breusch_godfrey
+    E = _empty_exog(series, exog)
+    X, _ = lagged(series, K)
+    X = np.column_stack([X, E[K:]])
+    out: dict = {"note": BG_NOTE}
+    for path, name in (("P1", "S_blog"), ("P2", "S_mass")):
+        fit = sm.OLS(np.asarray(series[name][K:], dtype=float), X).fit()
+        rows = []
+        for k in range(1, LAG_RANGE + 1):
+            lm, p = acorr_breusch_godfrey(fit, nlags=k)[:2]
+            rows.append({"order": k, "lm": float(lm), "p": float(p)})
+        out[path] = rows
+    return out
+
+
+def offtopic_adds(fam: dict, off: dict) -> list[str]:
+    return [path for path in ("P1", "P2") if fam["holm4_" + path] and off[path]]
+
+
+def offtopic_test(frame, fam: dict) -> dict:
+    if frame is None:
+        return {"defined": False, "reason": "no off_topic series", "status": OFFTOPIC_STATUS}
+    series = {c: frame[c].to_numpy(dtype=float) for c in SERIES_ORDER}
+    Z = np.random.default_rng(Z_SEED).standard_normal((N_Z, LAG_RANGE))
+    try:
+        res = chain_tests(series, Z, exog=calendar_exog(frame_periods(frame)))
+    except ValueError as exc:
+        return {"defined": False, "reason": str(exc), "status": OFFTOPIC_STATUS}
+    out = {"defined": True, "P1": res["P1"], "P2": res["P2"], "P1_p": res["P1_p"], "P2_p": res["P2_p"], "status": OFFTOPIC_STATUS}
+    return {**out, "adds": offtopic_adds(fam, res) if fam else []}
+
+
 def report_details(res: dict, series: dict, Z: np.ndarray, exog=None) -> dict:
     E = _empty_exog(series, exog)
     fam = family_decisions(res)
     leads = lead_tests(series, Z, E)
-    return {**path_details(series, exog), **leads, "downgraded": downgraded({**fam, **leads}), "reverse": reverse_directions(series, Z, E),
-            "item7_statement": ITEM7_STATEMENT[fam["item7_outcome"]]}
+    det = path_details(series, exog)
+    return {**det, **leads, "downgraded": downgraded({**fam, **leads}), "reverse": reverse_directions(series, Z, E),
+            "item7_statement": ITEM7_STATEMENT[fam["item7_outcome"]], "sign_statement": sign_statement(fam["item7_outcome"], det),
+            "breusch_godfrey": breusch_godfrey(series, exog)}
 
 
 def variants_disagree(primary: dict, variants: dict) -> dict:
@@ -438,6 +493,8 @@ def run(series_dir: Path, out: Path, *, variants: bool = False) -> dict:
                "sanity": {"periods": int(len(periods)), "rows_per_regression": res[DECISION]["n_rows"],
                           "regressors": res[DECISION]["n_regressors"],
                           "nonfinite_series": "0 (chain_tests refuses NaN/inf)"}, **res}
+    off = Path(series_dir) / "off_topic.parquet"
+    summary["offtopic"] = offtopic_test(read_series(off) if off.exists() else None, res[DECISION])
     if variants:
         summary["variants"] = run_variants(series_dir)
         summary["variants_disagree"] = variants_disagree(res[DECISION], summary["variants"])

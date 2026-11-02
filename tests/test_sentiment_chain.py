@@ -277,9 +277,11 @@ def g_disagree(m, chk) -> None:
     prim = {"item7_outcome": "chain", "C7_P1": 0.3, "C7_P2": 0.2}
     good = {"defined": True, "series": "deconvolution", "item7_outcome": "chain", "C7_P1": 0.1, "C7_P2": 0.4}
     vs = {f"deconvolution:{k}": good for k in ("ru_only", "no_coordinated", "no_charity", "host:blogger", "host:news")}
-    chk(m.SIZE_CONTROLLED == ("deconvolution:ru_only", "deconvolution:no_coordinated", "deconvolution:no_charity", "deconvolution:host:blogger", "deconvolution:host:news"), "записанные пять вариантов")
+    chk(m.SIZE_CONTROLLED == ("deconvolution:ru_only", "deconvolution:no_coordinated", "deconvolution:no_charity", "deconvolution:host:blogger", "deconvolution:host:news",
+                              "deconvolution:floor", "deconvolution:equal_weights", "deconvolution:channel_fe"), "записанные восемь вариантов")
+    vs = {k: good for k in m.SIZE_CONTROLLED}
     r = m.variants_disagree(prim, vs)
-    chk(not r["fragile"] and r["disagreeing"] == [] and r["checked"] == 5, "все согласны")
+    chk(not r["fragile"] and r["disagreeing"] == [] and r["checked"] == 8, "все согласны")
     r = m.variants_disagree(prim, {**vs, "deconvolution:ru_only": {**good, "item7_outcome": "only_P1"}})
     chk(r["fragile"] and r["disagreeing"] == [{"variant": "deconvolution:ru_only", "why": ["item 7 outcome only_P1"]}], "другой исход: хрупко, вариант назван")
     r = m.variants_disagree(prim, {**vs, "deconvolution:host:news": {**good, "C7_P2": -0.1}})
@@ -287,9 +289,76 @@ def g_disagree(m, chk) -> None:
     other = {**vs, "hard_threshold": {**good, "item7_outcome": "nothing"}, "deconvolution:gov_three_bodies": {**good, "item7_outcome": "nothing"}}
     chk(not m.variants_disagree(prim, other)["fragile"], "hard_threshold и вариант без контроля размера не считаются")
     r = m.variants_disagree(prim, {**vs, "deconvolution:no_charity": {"defined": False, "reason": "x"}})
-    chk(not r["fragile"] and r["undefined"] == ["deconvolution:no_charity"] and r["checked"] == 4, "неопределённый вариант назван, не считается")
+    chk(not r["fragile"] and r["undefined"] == ["deconvolution:no_charity"] and r["checked"] == 7, "неопределённый вариант назван, не считается")
     r = m.variants_disagree(prim, {})
     chk(not r["fragile"] and r["missing"] == list(m.SIZE_CONTROLLED), "нет варианта — назван")
+
+
+def g_signs(m, chk) -> None:
+    base = {"sign_C7_P1": 1, "sign_C7_P2": -1, "sign_max_lag_P1": 1, "sign_max_lag_P2": -1, "max_lag_P1": 2, "max_lag_P2": 1,
+            "sign_conflict_P1": False, "sign_conflict_P2": False, "indirect_sign": -1, "opposite_signs": True}
+    st = m.sign_statement("chain", base)
+    chk(st == m.OPPOSITE_SIGNS.format(first="positive", second="negative", indirect="negative"), "противоположные знаки: утверждённая фраза")
+    chk("Evidence consistent with a two-step path at the pre-registered level, with opposite signs on the two steps" in m.OPPOSITE_SIGNS, "фраза дословно")
+    chk(m.sign_statement("chain_and_D", base) == st, "и при D")
+    same = {**base, "sign_C7_P2": 1, "sign_max_lag_P2": 1, "indirect_sign": 1, "opposite_signs": False}
+    chk(m.sign_statement("chain", same) is None, "знаки совпадают: ничего не добавляется")
+    conf = {**base, "sign_max_lag_P1": -1, "sign_conflict_P1": True}
+    t = m.sign_statement("chain", conf)
+    chk(t is not None and "indirect" not in t.lower().replace("no sign of the indirect association is stated", "") and "first step: C7 positive, at lag 2 negative" in t and "second step: C7 negative, at lag 1 negative" in t,
+        "знак на лаге ≠ знаку C7: оба знака каждого пути, косвенный не назван")
+    chk(m.sign_statement("chain", {**same, "sign_max_lag_P2": -1, "sign_conflict_P2": True}) is not None, "конфликт на втором пути — тоже")
+    chk(m.sign_statement("only_P1", base) is None, "не цепочка — знаки только в полях")
+
+
+def g_offtopic(m, chk) -> None:
+    fr = series_frame()
+    off = series_frame(9020)
+    got = m.offtopic_test(off, {"holm4_P1": True, "holm4_P2": False})
+    ref = m.run_chain(off, boot=False)
+    chk(got["defined"] and got["P1"] == ref["P1"] and got["P2"] == ref["P2"] and got["P1_p"] == ref["P1_p"] and got["P2_p"] == ref["P2_p"], "тот же тест путей: max |t|, лаги 1–7, дамми, тот же уровень")
+    f = lambda **k: m.offtopic_adds({"holm4_P1": True, "holm4_P2": True, **k}, {"P1": True, "P2": False, **{x: v for x, v in k.items() if x in ("P1", "P2")}})  # noqa: E731
+    chk(m.offtopic_adds({"holm4_P1": True, "holm4_P2": True}, {"P1": True, "P2": False}) == ["P1"], "отвержение на пути с положительным основным: добавка")
+    chk(m.offtopic_adds({"holm4_P1": False, "holm4_P2": True}, {"P1": True, "P2": False}) == [], "на отрицательном пути — ничего")
+    chk(m.offtopic_adds({"holm4_P1": True, "holm4_P2": True}, {"P1": False, "P2": False}) == [], "нулевой off-topic ничего не меняет")
+    chk(not m.offtopic_test(None, {})["defined"], "нет ряда off-topic — не определён, причина")
+    hole = off.copy()
+    hole.iloc[5, hole.columns.get_loc("S_mass")] = np.nan
+    r = m.offtopic_test(hole, {"holm4_P1": True, "holm4_P2": True})
+    chk(not r["defined"] and "пустыми" in r["reason"], "пустой день S_mass в ряду off-topic — не определён, причина, без падения")
+    chk(m.OFFTOPIC_STATUS.startswith("report only"), "статус: только отчёт до решения по калибровке")
+    with tempfile.TemporaryDirectory() as tmp:
+        d = Path(tmp)
+        for name, frame in (("deconvolution", fr), ("main", series_frame(9010)), ("off_topic", off)):
+            pio.to_parquet(frame.assign(period=frame.index.astype(str)).reset_index(drop=True), d / f"{name}.parquet")
+        s = m.run(d, d / "c.json")
+        chk(s["offtopic"]["defined"] and s["offtopic"]["P1_p"] == got["P1_p"], "сводка: off-topic с файла ряда")
+
+
+def g_bg(m, chk) -> None:
+    import statsmodels.api as sm
+    from statsmodels.stats.diagnostic import acorr_breusch_godfrey
+    import _chain_dummies_mc as cd
+    ser, _ = _small()
+    E = cd.primary_exog(120)
+    got = m.breusch_godfrey(ser, E)
+    X, _ = m.lagged(ser, 7)
+    X = np.column_stack([X, E[7:]])
+    for path, y in (("P1", ser["S_blog"][7:]), ("P2", ser["S_mass"][7:])):
+        fit = sm.OLS(y, X).fit()
+        ref = [acorr_breusch_godfrey(fit, nlags=k)[:2] for k in range(1, 8)]
+        chk([r["order"] for r in got[path]] == list(range(1, 8)) and all(abs(r["lm"] - a) < 1e-9 and abs(r["p"] - b) < 1e-9 for r, (a, b) in zip(got[path], ref)), f"{path}: LM и p порядков 1–7 = statsmodels")
+    rng = np.random.default_rng(12)
+    T = 240
+    e = np.zeros(T)
+    for i in range(1, T):
+        e[i] = 0.8 * e[i - 1] + rng.normal()
+    ar = {"S_gov": rng.normal(size=T), "S_mass": rng.normal(size=T), "S_blog": np.zeros(T)}
+    ar["S_blog"] = e + np.r_[np.zeros(30), np.cumsum(rng.normal(size=T - 30)) * 0]
+    bg = m.breusch_godfrey(ar, None)
+    chk(bg["P1"][0]["p"] > 0 and bg["note"] == m.BG_NOTE and "no switching rule" in m.BG_NOTE, "описательно, без правила переключения")
+    white = m.breusch_godfrey({c: rng.normal(size=T) for c in ar}, None)
+    chk(white["P1"][0]["p"] > 0.01, "белый шум: порядок 1 не отвергается")
 
 
 def g_family(m, chk) -> None:
@@ -451,6 +520,11 @@ MUTANTS = [  # (имя, якорь, замена, группа)
     ("понижение на отрицательном пути", 'if res["holm4_" + path] and res["lead_" + path]:', 'if res["lead_" + path]:', g_placebo),
     ("вариант без контроля размера считается", "for name in SIZE_CONTROLLED:", "for name in variants:", g_disagree),
     ("знак C7 не считается", 'if np.sign(rec[w]) != np.sign(primary[w]):', 'if False:', g_disagree),
+    ("конфликт знаков не проверяется", 'if det["sign_conflict_P1"] or det["sign_conflict_P2"]:', 'if False:', g_signs),
+    ("противоположные без проверки цепочки", 'if outcome not in ("chain", "chain_and_D"):', 'if False:', g_signs),
+    ("off-topic без дамми", "res = chain_tests(series, Z, exog=calendar_exog(frame_periods(frame)))", "res = chain_tests(series, Z)", g_offtopic),
+    ("off-topic добавка на отрицательном пути", 'if fam["holm4_" + path] and off[path]]', 'if off[path]]', g_offtopic),
+    ("BG одного порядка", "for k in range(1, LAG_RANGE + 1)", "for k in range(1, 2)", g_bg),
     ("остаток без HC3-масштаба: ошибка не масштабируется", "Vb, Vm, Cbm = sandwich(0, 0), sandwich(1, 1), sandwich(0, 1)", "Vb, Vm, Cbm = sandwich(0, 0) + 1e-5 * np.eye(k), sandwich(1, 1) + 1e-5 * np.eye(k), sandwich(0, 1)", g_scale),
 ]
 
@@ -460,7 +534,8 @@ def main() -> None:
     for title, g in (("K1 эталон", g_reference), ("K2 воспроизведение", g_reproduce), ("K3 помощники", g_helpers),
                      ("K4 run_chain", g_run_chain), ("K5 команда", g_command), ("K6 дамми и ступень", g_calendar),
                      ("K7 семья Holm", g_family), ("K8 семья в прогоне", g_family_run), ("K9 масштаб", g_scale),
-                     ("K10 исходы", g_outcomes), ("K11 TOST и знаки", g_details), ("K12 плацебо", g_placebo), ("K13 варианты", g_disagree)):
+                     ("K10 исходы", g_outcomes), ("K11 TOST и знаки", g_details), ("K12 плацебо", g_placebo), ("K13 варианты", g_disagree),
+                     ("K14 знаки в формулировке", g_signs), ("K15 off-topic", g_offtopic), ("K16 Бройш–Годфри", g_bg)):
         print(f"\n[{title}]")
         g(load_module(MODULE.read_text(encoding="utf-8"), "sentiment_chain_under_test"), check)
     print("\n[N мутанты модуля]")
