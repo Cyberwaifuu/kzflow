@@ -35,6 +35,7 @@ V1_KEY: bytes = b"relevance_v1"
 ALPHA_KEY: bytes = b"relevance_v1_alpha"
 ALPHA_CALIBRATION: str = "v1_layer_logit_intercept"
 META_KEYS: tuple[bytes, ...] = (V1_KEY, ALPHA_KEY, b"relevance_final", b"relevance_v0")
+P_OFF: float = 0.05         # ряд off-topic: документы с p < P_OFF (как P_OFF сетки; запись 2026-11-03)
 GAP_MIN: float = 1e-9       # a - b не больше - период деконволюции вырожден, значение пусто (0/0 не определено)
 GAP_FLOOR: float = 0.15     # вариант: a - b ниже порога - как пустой период, перенос (запись 2026-11-01, сетка chain_amend)
 
@@ -247,6 +248,11 @@ def deconvolution_series(docs: pd.DataFrame, *, freq: str = "D", start: str = ST
     return out
 
 
+def off_topic_series(docs: pd.DataFrame) -> pd.DataFrame:
+    keep = docs["p_on_topic"].to_numpy(dtype=float) < P_OFF
+    return carry_forward(layer_series(docs[keep], np.ones(int(keep.sum()))))
+
+
 def series(docs: pd.DataFrame, *, threshold: float | dict | None = None, freq: str = "D") -> pd.DataFrame:
     """Три ряда (+ счётчики) с переносом S_gov. / Үш қатар."""
     return carry_forward(layer_series(docs, weights_of(docs, threshold), freq=freq))
@@ -313,7 +319,7 @@ def build_all(docs: pd.DataFrame, meta: dict, *, threshold: float | dict, host_m
     masks = subset_masks(docs, hosts=hosts, gov_bodies=gov_bodies, coordinated_col=coordinated_col, charity_col=charity_col)
     out = {"main": series(docs), "hard_threshold": series(docs, threshold=threshold),
            "ru_only": series(docs[masks["ru_only"]]), "weekly": series(docs, freq="W-SUN"),
-           "deconvolution": carry_forward(deconvolution_series(docs))}
+           "off_topic": off_topic_series(docs), "deconvolution": carry_forward(deconvolution_series(docs))}
     for name, keep in masks.items():
         if name != "ru_only":
             out[name] = series(docs[keep])

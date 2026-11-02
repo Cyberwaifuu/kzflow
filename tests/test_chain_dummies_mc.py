@@ -290,27 +290,37 @@ def d12_tables(a) -> None:
 
 
 FROZEN_COMMIT = "fa6b223"
-DEPENDENCIES = ("tests/_chain_amend_mc.py", "tests/_chain_mc.py", "tests/test_sentiment_estimate.py", "scripts/sentiment_series.py", "scripts/parquet_io.py", "scripts/config.py")
+DEPENDENCIES = ("tests/_chain_amend_mc.py", "tests/_chain_mc.py", "tests/test_sentiment_estimate.py", "scripts/parquet_io.py", "scripts/config.py")
+SERIES_INSERTIONS = ('"off_topic": off_topic_series(docs), ',)    # добавлено в build_all после заморозки (запись 2026-11-03): сверка без неё
 # Сетка sentiment_chain не импортирует; проверка D1 берёт calendar_exog. Семья Holm добавлена в тот же файл (запись 2026-11-01), поэтому здесь - по частям.
 CHAIN_FROZEN = ("lagged", "cov_ols", "maxt_cv", "pw_block_length", "cbb_index", "_gmax", "holm2", "chain_tests", "calendar_exog", "frame_periods", "read_series", "run_chain")
 CHAIN_INSERTIONS = ("**family_decisions(res), ", "**report_details(res, series, Z, exog), ")   # добавлены в run_chain после заморозки: сверка без них
 
 
-def chain_frozen_problems(old: str, new: str) -> list[str]:
-    """Функции теста и все константы коммита заморозки, которых нет в новом файле в том же виде."""
+def frozen_parts_problems(old: str, new: str, functions, insertions) -> list[str]:
     def parts(src: str) -> dict:
         out = {}
         for n in ast.parse(src).body:
-            if isinstance(n, ast.FunctionDef) and n.name in CHAIN_FROZEN:
+            if isinstance(n, ast.FunctionDef) and (functions is None or n.name in functions):
                 seg = ast.get_source_segment(src, n)
-                for ins in CHAIN_INSERTIONS:
+                for ins in insertions:
                     seg = seg.replace(ins, "")
                 out[n.name] = seg
             elif isinstance(n, ast.Assign):
                 out[n.targets[0].id] = ast.get_source_segment(src, n)
+            elif isinstance(n, ast.AnnAssign):
+                out[n.target.id] = ast.get_source_segment(src, n)
         return out
     a, b = parts(old), parts(new)
     return [k for k in a if a[k] != b.get(k)]
+
+
+def chain_frozen_problems(old: str, new: str) -> list[str]:
+    return frozen_parts_problems(old, new, CHAIN_FROZEN, CHAIN_INSERTIONS)
+
+
+def series_frozen_problems(old: str, new: str) -> list[str]:
+    return frozen_parts_problems(old, new, None, SERIES_INSERTIONS)
 
 
 def _frozen_module() -> types.ModuleType:
@@ -358,6 +368,12 @@ def d14_frozen(a) -> None:
           and chain_frozen_problems(was, now.replace("Z = np.random.default_rng(Z_SEED).standard_normal((N_Z, LAG_RANGE))", "Z = np.random.default_rng(1).standard_normal((N_Z, LAG_RANGE))")) == ["run_chain"]
           and chain_frozen_problems(was, now.replace('periods = fr["period"]', 'periods = fr["period2"]')) == ["read_series"],
           "контроль: изменённая функция и константа находятся")
+    was_s = subprocess.run(["git", "show", f"{FROZEN_COMMIT}:scripts/sentiment_series.py"], cwd=PROJECT_ROOT, capture_output=True, check=True).stdout.decode("utf-8")
+    now_s = (PROJECT_ROOT / "scripts" / "sentiment_series.py").read_text(encoding="utf-8")
+    check(series_frozen_problems(was_s, now_s) == [], f"sentiment_series: все функции и константы те же, что в {FROZEN_COMMIT}, build_all — без вставки off_topic")
+    check(series_frozen_problems(was_s, now_s.replace("GAP_MIN: float = ", "GAP_MIN: float = 2 * ")) == ["GAP_MIN"]
+          and series_frozen_problems(was_s, now_s.replace('"deconvolution": carry_forward(deconvolution_series(docs))}', '"deconvolution": deconvolution_series(docs)}')) == ["build_all"],
+          "контроль: изменённая константа и build_all находятся")
 
 
 def d15_attenuated(a) -> None:

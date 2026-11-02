@@ -185,7 +185,7 @@ def r5_variants() -> None:
                                       for c in want.columns),
               f"deconvolution:{name} = деконволюция на том же подмножестве, S_gov перенесён")
     check(set(built) == {"main", "hard_threshold", "ru_only", "weekly", "gov_three_bodies", "no_coordinated", "no_charity",
-                         "host:blogger", "host:news", "deconvolution"} | {f"deconvolution:{k}" for k in sub},
+                         "host:blogger", "host:news", "deconvolution", "off_topic"} | {f"deconvolution:{k}" for k in sub},
           f"все варианты построены {sorted(built)}")
     check(sr.CHARITY_MARKERS.pattern == "благотвор|марафон|инклюзи|қайырымдылық|демеушілік|charity|samruk-kazyna trust"
           and bool(sr.CHARITY_MARKERS.flags & re.IGNORECASE), "маркеры благотворительности и CSR = §11 п. 2, без учёта регистра")
@@ -417,6 +417,9 @@ MUTANTS = [("знаменатель b = Σp", "    b = (sp - sp2) / s1", "    b 
            ("вариант порога переносит только S_gov", "return carry_forward(out, layers=LAYERS)", "return carry_forward(out)",
             lambda: d2_floor_variant()),
            ("порог и первый день", "    below.iloc[0] = False\n", "", lambda: d2_floor_variant()),
+           ("off-topic по p, а не < P_OFF", "keep = docs[\"p_on_topic\"].to_numpy(dtype=float) < P_OFF", "keep = docs[\"p_on_topic\"].to_numpy(dtype=float) <= P_OFF", lambda: r12_offtopic()),
+           ("off-topic взвешен p", "layer_series(docs[keep], np.ones(int(keep.sum())))", "layer_series(docs[keep], docs[\"p_on_topic\"].to_numpy(dtype=float)[keep])", lambda: r12_offtopic()),
+           ("off-topic без переноса", "return carry_forward(layer_series(docs[keep]", "return (layer_series(docs[keep]", lambda: r12_offtopic()),
            ("порог включительно", "below = out[f\"{name}_a_minus_b\"] < floor", "below = out[f\"{name}_a_minus_b\"] <= floor",
             lambda: d2_floor_variant())]
 
@@ -559,6 +562,37 @@ def d2_floor_variant() -> None:
           "a − b, равное порогу, не ниже порога (строгое <, как в сетке)")
 
 
+def r12_offtopic() -> None:
+    print("\n[R12] Ряд off-topic")
+    sr = _sr()
+    docs = synth(600, seed=11)
+    check(sr.P_OFF == 0.05, "P_OFF = 0.05, как в сетке (test_sentiment_estimate.P_OFF)")
+    off = sr.off_topic_series(docs)
+    ok = True
+    for lay, name in sr.SERIES_NAMES.items():
+        for day in DAYS:
+            g = docs[(docs["actor_type"] == lay) & (docs["local_day"] == day) & (docs["p_on_topic"] < sr.P_OFF)]
+            want = float(g["S"].mean()) if len(g) else float("nan")
+            got = at(off, name, day)
+            if lay == "government" and not len(g):
+                continue
+            ok = ok and same(got, want) and at(off, f"{name}_n_docs", day) == len(g)
+    check(ok, "значение = простому среднему S документов с p < P_OFF (цикл в тесте), счётчик")
+    edge = docs.assign(p_on_topic=0.05)
+    check(sr.off_topic_series(edge)["S_mass"].isna().all(), "p = P_OFF не входит: строго меньше")
+    gov = docs[(docs["actor_type"] == "government") & (docs["p_on_topic"] < sr.P_OFF)]
+    days_with = set(gov["local_day"])
+    gap = [d for d in DAYS if d not in days_with and d > min(days_with)] if days_with else []
+    if gap:
+        prev = max(d for d in days_with if d < gap[0])
+        check(same(at(off, "S_gov", gap[0]), float(gov[gov["local_day"] == prev]["S"].mean())) and bool(at(off, "S_gov_carried", gap[0])), "пустой день S_gov ← последний непустой, флаг")
+    else:
+        check(True, "пустой день S_gov: в данных нет, перенос проверен в R3")
+    built = sr.build_all(docs, FINAL, threshold=0.6, news={"@media_b", "@unused_news"})
+    check("off_topic" in built and built["off_topic"].equals(off), "build_all строит off_topic тем же вызовом")
+    check(not built["main"].equals(off), "основной ряд не затронут")
+
+
 def main(out_dir: Path | None = None) -> None:
     """Все случаи; провал - AssertionError. / Барлық жағдай; сәтсіздік - AssertionError."""
     global OUT_DIR
@@ -588,6 +622,7 @@ def main(out_dir: Path | None = None) -> None:
             r11_subset_diagnostics()
             d1_degenerate()
             d2_floor_variant()
+            r12_offtopic()
             n1_mutants()
         print("\n" + "=" * 78)
         if FAILURES:
