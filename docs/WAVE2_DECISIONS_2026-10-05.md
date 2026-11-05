@@ -6151,3 +6151,30 @@ Holm-4 outcome `nothing`, as the primary: «The chain was not detected. This is 
 - **Cells:** configurations `N0` (no effect) and `P` (A1 0.35, B2 0.20, G 0.25), form L1, scenarios `base`, `ar02`, `ar05`, `ar08`, `model_cv` (out-of-fold lower bound) and `model_check` (check lower bound): 12 grid cells.
 - **Replications and seeds:** 200 per cell, the grid's seeds 9000-9199.
 - **Reported:** per cell and layer the median, 5th and 95th percentiles of the own-lag sum, next to the real values (S_gov 0.379, S_blog 0.376, S_mass 0.381).
+
+## Like-for-like persistence, run once (2026-11-05). Descriptive, post hoc, no decision
+**Run.** `venv/bin/python tests/_persistence_mc.py run`, code `8572311` (clean), 2026-11-05 20:09:35-20:10:14; 12 cells x 200 replications, seeds 9000-9199. Output `logs/estimation_mc/persistence_observed.json` (not in git), SHA-256 `cf7aea40fe2f76408b87043d1c7c96d47d21e3f1608374e4a8921750a753256a`.
+
+**Own-lag sum of an AR(7) with the primary's dummies, observed series, median [5th, 95th percentile]:**
+
+| cell | S_gov | S_blog | S_mass |
+|---|---|---|---|
+| N0 base | .399 [.215, .570] | .244 [.039, .405] | .083 [-.195, .285] |
+| N0 AR 0.2 | .399 [.215, .570] | .378 [.205, .508] | .181 [-.072, .350] |
+| N0 AR 0.5 | .399 [.215, .570] | .572 [.449, .672] | .365 [.155, .507] |
+| N0 AR 0.8 | .399 [.215, .570] | .782 [.698, .849] | .618 [.457, .728] |
+| N0 out-of-fold lower | .115 [-.167, .335] | .040 [-.221, .289] | .004 [-.287, .237] |
+| N0 check lower | .157 [-.106, .378] | .154 [-.101, .347] | .050 [-.249, .291] |
+| P base | .399 [.215, .570] | .392 [.187, .525] | .168 [-.062, .360] |
+| P AR 0.2 | .399 [.215, .570] | .460 [.283, .583] | .250 [.017, .423] |
+| P AR 0.5 | .399 [.215, .570] | .593 [.466, .695] | .411 [.214, .545] |
+| P AR 0.8 | .399 [.215, .570] | .776 [.675, .847] | .639 [.478, .729] |
+| P out-of-fold lower | .115 [-.167, .335] | .122 [-.149, .373] | .037 [-.260, .274] |
+| P check lower | .157 [-.106, .378] | .294 [.067, .459] | .102 [-.174, .348] |
+| **real** | **.379** | **.376** | **.381** |
+
+**Reading, descriptive only.**
+- S_gov (.379) lies inside the 5-95 % band of the base and AR cells and above the 95th percentile of both model-error lower bounds (.335 out-of-fold; .378 check, by .001).
+- S_blog (.376) lies inside the band of the base, AR 0.2 and check cells and above the 95th percentile of the out-of-fold cells (.289 N0, .373 P).
+- **S_mass (.381) lies above the 95th percentile of the base cells (.285 N0, .360 P) and of both lower bounds (.237-.348); it is inside the band only in the AR cells (P from ρ = 0.2, N0 from ρ = 0.5).**
+- The grid did not simulate model error together with AR errors, so no cell combines the observed persistence of the real S_mass with the measured model error. Size held in the AR cells (at most .058); whether it holds in that combination is not measured.
