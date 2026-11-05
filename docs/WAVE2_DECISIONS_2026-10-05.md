@@ -5667,3 +5667,22 @@ The series itself has not been built; this is the count of documents behind it.
 2. **Single-path cells are not descriptive-only.** The downgrade is applied per path and the Holm-4 outcomes include single-path results, so leakage matters wherever the tested path is true. For each path, **(a)** is read over every cell where that path is false, including cells where only the other path is true (P1: `N0`, `N1`; P2: `N0`, `N2`); **(b)** over every cell where that path is true: the true-chain cells and the single-path cells (P1: `N2`, `P`, `M`; P2: `N1`, `P`, `M`). No cell stays descriptive-only.
 3. **Per-cell reading:** a bound is met if no cell exceeds it, the convention of rule (a) of the grid. Agreed; n is reported per cell.
 4. **n >= 30 among detected chains counts distinct replications,** not replication x form pairs, because the four forms share replications (the same seeds). The rate among detected chains is reported per form (cell) where n >= 30; a row pooled over the forms is given only with that caveat, its n the number of distinct replications.
+
+## Off-topic calibration read: which branch of the rule applies, per path (2026-11-05). After its outputs were seen, before any series
+**Run.** Code `6e96fec` (clean), 4 parts and merge exit 0, 2026-11-05 14:19:55-14:28:55, AC power. Summary `logs/estimation_mc/offtopic_calibration.json` (not in git), SHA-256 `f4d9bc6c118ac3a41fd585a98579a772b762e9590c9553523ff1c05aa840839e`. 60 cells at T = 274, 1,000 replications each, seeds of the grid. Mismatches with the grid 0, with the placebo calibration 0; off-topic test undefined in 0 replications.
+
+| path | part | base: max (cell), cells above | model_cv: max (cell), cells above | model_check: max (cell), cells above | holds |
+|---|---|---|---|---|---|
+| P1 | (a) path false, 8 cells, bound 0.075 | .040 (`N0_U_base`), 0 | .039 (`N0_L1_model_cv`), 0 | .037 (`N0_L1_model_check`), 0 | yes |
+| P1 | (b) path true, 12 cells, bound 0.10 | .042 (`M_L5_base`), 0 | .040 (`N2_U_model_cv`), 0 | .039 (`P_U_model_check`), 0 | yes |
+| P2 | (a) path false, 8 cells, bound 0.075 | .097 (`N2_L1_base`), 8 | .099 (`N2_U_model_cv`), 8 | .099 (`N2_U_model_check`), 8 | **no** |
+| P2 | (b) path true, 12 cells, bound 0.10 | .097 (`P_L1_base`), 0 | .100 (`M_L1_model_cv`), 0 | .098 (`P_U_model_check`), 0 | yes |
+
+n = 1,000 in every cell.
+
+**Detected chains (Holm-4), per form with n >= 30 distinct replications:** `M_L1_base` n = 243: off-topic P1 .041, P2 .074, off-topic downgrade .115, lead placebo downgrade .091, combined .189; `M_L5_base` n = 214: .028, .079, .107, .070, .173; `P_L1_base` n = 307: .036, .088, .124, .078, .192; `P_L5_base` n = 208: .029, .082, .111, .067, .173. Every other form has n < 30 (largest 22, `P_L1_model_check`): not computed, in particular at both lower bounds.
+
+**Branch, by the rule of `2e3a4d3` with the definitions of `6e96fec`:**
+- **P1: the recorded downgrade stays.** (a) and (b) hold in base and at both lower bounds.
+- **P2: the off-topic test is reported descriptively and its downgrade is not applied,** because (a) fails: all 8 cells where P2 is false exceed 0.075 in base and at both lower bounds. Recorded as a deviation decided before any series (deviation table, row 24).
+- **Production:** `scripts/sentiment_chain.py` still carries the off-topic test as report only (`OFFTOPIC_STATUS`); applying the P1 downgrade and labelling P2 descriptive is a code change to be made test-first before any series.
