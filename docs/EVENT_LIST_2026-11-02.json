@@ -80,5 +80,6 @@
  "left_out": [
   {"event": "Tax Code of the Republic of Kazakhstan, 2026", "law_url": "https://adilet.zan.kz/rus/docs/K2500000214", "reason": "not dated from the law text: adilet.zan.kz needs JavaScript and the text was not read; recorded as a deviation (owner, 2026-11-03)"}
  ],
- "not_included": "«Other official announcements» of item 4: no list compiled, recorded as a limitation (owner, 2026-11-03): no source list or inclusion rule for them was fixed in advance."
+ "inclusion_rule": {"fixed": "owner's decision 4 of 2026-11-03, before any series", "rule": "only events whose dates were fixed in advance by an official schedule or by law, from primary sources; nothing chosen by salience or from the corpus; a category that cannot be dated from a primary source is left out and recorded as a deviation", "categories_considered": ["base-rate decisions of the National Bank: included", "monthly official inflation releases of the Bureau of National Statistics: included", "entry into force of the 2026 tax changes (Tax Code / VAT): left out, not dated from the law text"]},
+ "not_included": "«Other official announcements» of item 4 beyond the categories considered under the inclusion rule: none added; the rule narrows item 4 to events dated in advance by an official schedule or by law (deviation table, row 22). Correction of 2026-11-05: the earlier text «no source list or inclusion rule for them was fixed in advance» was wrong."
 }
