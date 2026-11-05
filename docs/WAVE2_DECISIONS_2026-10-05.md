@@ -6052,3 +6052,23 @@ The author's hand value for P1 (p ~ .044-.045) uses t with 239 df (.045); the re
 | item i «variants disagree» | `164d529` | report per item i; variants (ii) per `707ecac` | step E | run in step E | |
 
 No row is now class (i) or in the report and not computed, except «variants disagree», which step E computes.
+
+## Variants, class (ii), run once (2026-11-05). After the primary test
+**Run.** `venv/bin/python scripts/sentiment_chain.py --series-dir logs/series_v1 --out logs/chain_v1/chain_test_variants.json --variants`, at `417c7cd` (code of `df791b2`; `sentiment_chain.py` unchanged since `460081e`), clean, on the series of `335f6be`; 2026-11-05 17:51:08-17:51:10, exit 0; integrity manifest 9 of 9. Reads `series_summary.json` and the series files of `logs/series_v1` only: no `seed_scores.npz`, no `fold_scores.npz`, no α series. The primary, recomputed in the same run, equals `chain_test.json` (p, C7, outcome). Output `logs/chain_v1/chain_test_variants.json` (not in git), SHA-256 `2155150e148b0f3c7fa5a861f3734ab952083410e9fd11159866026bb8b5c23c`; `chain_test.json` unchanged.
+
+**Size-controlled variants** (item 14, «Variants»; Holm-4 outcome and sign of C7; primary: `nothing`, C7_P1 +, C7_P2 -):
+
+| variant | Holm-4 outcome | P1 / P2 / D / chain p | C7_P1, C7_P2 | signs | disagrees |
+|---|---|---|---|---|---|
+| `ru_only` | nothing | .0304 / .6152 / .627 / .6152 | 0.081, 0.181 | +, + | **yes: sign of C7_P2** |
+| `no_coordinated` | nothing | .1718 / .6142 / .2408 / .6142 | 0.174, -0.164 | +, - | no |
+| `no_charity` | nothing | .1554 / .6648 / .1906 / .6648 | 0.168, -0.206 | +, - | no |
+| `host:blogger` | nothing | .0982 / .5358 / .2478 / .5358 | 0.178, -0.685 | +, - | no |
+| `host:news` | nothing | .2186 / .8432 / .7258 / .8432 | 0.178, -0.063 | +, - | no |
+| floor | nothing | .1376 / .7752 / .2438 / .7752 | 0.178, -0.306 | +, - | no |
+| equal weights | nothing | .7326 / .38 / .5068 / .7326 | 0.108, -0.219 | +, - | no |
+| channel FE | nothing | .2596 / .961 / .4302 / .961 | 0.113, -0.133 | +, - | no |
+
+**Variants disagree** (8 checked, 0 undefined, 0 missing): `deconvolution:ru_only`, sign of C7_P2. By the approved wording (`27a0c2e`, `88666fd`): «The primary result stands as reported; the claim is fragile.», the variant named.
+
+**Not size-controlled or descriptive:** `gov_three_bodies` (not size-controlled): `only_P1` (Holm-4 P1 rejected, P1 p .0108, P2 .6768, D .9638), C7 0.004, -0.027, no downgrade; `hard_threshold` (descriptive): `nothing`, P1 .1514, P2 .8652, D .5294, C7 0.131, 0.034. **`host:government`: not testable** (S_mass empty in 260 periods).
