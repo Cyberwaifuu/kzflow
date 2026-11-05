@@ -6190,3 +6190,23 @@ Holm-4 outcome `nothing`, as the primary: «The chain was not detected. This is 
 - **Both variants: not size-controlled** (never simulated); reported next to the primary; by item 14 they do not count toward fragility.
 - **Bai-Perron, diagnostic only:** each of the three primary deconvolution series (S_gov, S_blog, S_mass), breaks in the mean (constant only, no regressors), the series as built; trimming 0.15 (minimum segment ⌊0.15 * 274⌋ = 41 days); at most 5 breaks; global minimisation of the sum of squared residuals by dynamic programming (Bai and Perron 2003); **number of breaks by BIC** (Yao 1988; penalty (2m + 1) * ln T / T on ln(SSR/T)), the criterion that admits more breaks than LWZ, so the reaction is more likely to be triggered. A break is dated by the first day of the new regime.
 - **«Coincides with a listed entry date»:** the first day of a new regime lies within 7 days (the lag range) of a listed entry date after the window start: 2026-02-05, 2026-04-28, 2026-05-10, 2026-05-14, 2026-07-24, 2026-08-29. The reaction is «named as such»; nothing else changes.
+
+## Audit item 6 run once (2026-11-05). Class (ii)
+**Run.** `venv/bin/python scripts/channel_entry.py --series-dir logs/series_v1 --scores ~/Projects/diss/cv_pinned/data/filtered/all_documents_v5_sentiment_v1.parquet --out logs/chain_v1/channel_entry.json`, code `8d0df7e` (clean), 2026-11-05 20:16:50-20:16:55, exit 0; integrity manifest 9 of 9. The full-set series reproduced `deconvolution.parquet` exactly; the fixed panel removed 17,133 documents, as recorded. Output `logs/chain_v1/channel_entry.json` (not in git), SHA-256 `76fe755eaf658aae2d13e543aa8737ce75a4eddd853c04915c72818e83107a45`.
+
+**Variants (item 14, «Variants»): both not size-controlled; neither counts toward fragility.**
+
+| variant | Holm-4 outcome | P1 / P2 / D / chain p | C7_P1, C7_P2 | signs | as the primary |
+|---|---|---|---|---|---|
+| fixed panel (mass without the seven channels; 267 rows; no empty day) | nothing | .1626 / .4988 / .5702 / .4988 | 0.171097, -0.144186 | +, - | yes |
+| step dummies at 2026-02-05, 04-28, 07-24 (31 regressors) | nothing | .3228 / .5396 / .2834 / .5396 | 0.128479, -0.176373 | +, - | yes |
+
+**Bai-Perron, diagnostic only** (breaks in the mean, minimum segment 41 days, at most 5, BIC):
+
+| series | breaks by BIC | first day of the new regime | within 7 days of a listed entry date |
+|---|---|---|---|
+| S_gov | 1 | 2026-05-12 | **yes: 2026-05-10 and 2026-05-14** |
+| S_blog | 1 | 2026-04-20 | no (2026-04-28 is 8 days later) |
+| S_mass | 0 | - | - |
+
+**Reaction:** the S_gov break is **named as coinciding with the listed entry dates 2026-05-10 and 2026-05-14** (@tv24kz_rus and @tv24kz_kaz). As recorded, nothing else changes. Stated as fact, without a reading: the listed channels are mass-layer channels, and the break is in the government series, whose channels all start by 2025-12-04; the coincidence is one of dates.
