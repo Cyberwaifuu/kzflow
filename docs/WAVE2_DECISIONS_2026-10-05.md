@@ -5986,3 +5986,15 @@ P2 .069 and chain .005 (out-of-fold, mapping A, L1) are the mapping-A rates; the
 | item 16 agreement statistics | `a09bfe6` | (ii) | - | not in this report | |
 
 **The class question, recorded as an inconsistency.** For the lead placebo the later record was applied: item i (`164d529`) over the class (ii) of `a09bfe6` item 5. Item i also puts «variants disagree» in the production report, but the variants were treated as class (ii) by `707ecac` («Class (ii) after the primary test») and not run. «Later record wins» was applied to the placebo and not to «variants disagree»; the author decides.
+
+## Add-on to the primary report: rules fixed before it is computed (2026-11-05). After the primary run; before Ljung-Box, the C7 tests or the Holm-4 adjusted p are computed
+**Ljung-Box (audit item 2), as recorded:** «Ljung-Box at lags 7 and 14 on both real equations is reported; a rejection flags the result and does not change the test.» and «Ljung-Box reported, no switch on real data» (`a09bfe6`). **«Flags the result»:** the decision of the primary test stays as run; the report attaches the flag to it. **The record fixes neither the level nor the degrees of freedom.**
+- **Level, fixed now:** 0.05, `ALPHA` of the recorded tests.
+- **Degrees of freedom, fixed now:** Ljung-Box at lags 7 and 14 with `model_df` = 0, and at lag 14 also with `model_df` = 7 (at lag 7 the adjustment leaves no degrees of freedom). **The flag is raised if any of the three rejects at 0.05.** Reason: with lagged dependent variables `model_df` = 0 under-rejects, so it alone would be the lenient choice; the Ljung-Box reference distribution is approximate, which is why Breusch-Godfrey is reported alongside. Breusch-Godfrey stays descriptive; decision 8 of 2026-11-03 assumed that no residual check was recorded, which was wrong.
+- **Residuals:** of the P1 (S_blog) and P2 (S_mass) equations of the primary regression, the same design as `breusch_godfrey` (constant, lags 1-7 of the three series, six dummies), 267 rows.
+
+**C7 tests (audit item 12), as recorded:** «t on C7 with HC3 for P1 and P2, chain by intersection-union; **two-sided** ... Holm over the three» (`a09bfe6`); in the grid «C7 tests (normal critical value), HC3 ... secondary tests and no rule uses them» (`707ecac`). **Fixed now:** t = C7 / SE(C7) with the stored HC3 SE; two-sided p from the standard normal, as in the grid; chain p = the larger of the two (IUT); Holm at 0.05 over {P1, P2, chain}, the production `holm`; Holm-adjusted p reported.
+
+**Holm-4 adjusted p:** step-down Holm adjustment of the stored raw p of {chain, D, P1, P2}, capped at 1, monotone.
+
+**Reproduction first.** The add-on (`scripts/chain_addon.py`) reruns the production `run_chain` on `logs/series_v1/deconvolution.parquet` and must reproduce, exactly, the stored C7, SE(C7), p of P1, P2, D and the chain, and the Breusch-Godfrey p of `chain_test.json` (`21006f44...`); its own regression fits must give the same Breusch-Godfrey values. Any mismatch stops it before anything is written. Output `logs/chain_v1/chain_addon.json`; `chain_test.json` is not touched.
