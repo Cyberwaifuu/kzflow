@@ -5998,3 +5998,57 @@ P2 .069 and chain .005 (out-of-fold, mapping A, L1) are the mapping-A rates; the
 **Holm-4 adjusted p:** step-down Holm adjustment of the stored raw p of {chain, D, P1, P2}, capped at 1, monotone.
 
 **Reproduction first.** The add-on (`scripts/chain_addon.py`) reruns the production `run_chain` on `logs/series_v1/deconvolution.parquet` and must reproduce, exactly, the stored C7, SE(C7), p of P1, P2, D and the chain, and the Breusch-Godfrey p of `chain_test.json` (`21006f44...`); its own regression fits must give the same Breusch-Godfrey values. Any mismatch stops it before anything is written. Output `logs/chain_v1/chain_addon.json`; `chain_test.json` is not touched.
+
+## Add-on read; m = 16 in item 14; θ; compliance completed (2026-11-05). After the primary run
+**A. Add-on.** `venv/bin/python scripts/chain_addon.py --series-dir logs/series_v1 --chain logs/chain_v1/chain_test.json --out logs/chain_v1/chain_addon.json`, code `df791b2` (clean), 2026-11-05 17:47:04-17:47:05, exit 0; integrity manifest 9 of 9. **Reproduction: 0 mismatches** (C7, SE(C7), p of P1, P2, D and the chain, Breusch-Godfrey p; its own fits give the same Breusch-Godfrey values; input hash equal). Output `logs/chain_v1/chain_addon.json` (not in git), SHA-256 `82d4ed4afe510c817e09c552168791a100c1e18852681b1d5cdbcb6b532669c3`; `chain_test.json` unchanged (`21006f44...`). 267 rows.
+
+**A1. Ljung-Box (audit item 2), by the rule recorded before it was computed.**
+
+| equation | lag 7, model_df 0 | lag 14, model_df 0 | lag 14, model_df 7 | flag |
+|---|---|---|---|---|
+| P1 (S_blog) | Q 0.231, p 1.000 | Q 6.995, p .935 | Q 6.995, p .429 | no |
+| P2 (S_mass) | Q 0.193, p 1.000 | Q 5.643, p .975 | Q 5.643, p .582 | no |
+
+**The recorded flag is not raised.** The decision stands; Breusch-Godfrey (orders 1-7, p >= .320) stays descriptive.
+
+**A2. C7 tests (audit item 12):** t = C7 / SE(C7), HC3, two-sided normal p (as in the grid); chain by IUT; Holm over {P1, P2, chain} at 0.05.
+
+| test | C7 | SE | t | p | Holm-adjusted p | Holm decision |
+|---|---|---|---|---|---|---|
+| P1 | 0.174 | 0.0863 | 2.015 | .0439 | .132 | not rejected |
+| P2 | -0.181 | 0.558 | -0.324 | .746 | 1.000 | not rejected |
+| chain (IUT) | - | - | - | .746 | 1.000 | not rejected |
+
+The author's hand value for P1 (p ~ .044-.045) uses t with 239 df (.045); the recorded convention is the normal (.0439). The Holm decision is the same under both.
+
+**A3. Holm-4 adjusted p** (raw -> adjusted): P1 .1704 -> .682; D .2444 -> .733; P2 .6162 -> 1.000; chain .6162 -> 1.000. No rejection, as run. Equal to the author's hand values.
+
+**A4. Post hoc, descriptive, no decision.** Observed S scale, 274 days: SD of S_gov 0.138, S_blog 0.0777, S_mass 0.251; residual SD of the P1 equation 0.0636, of the P2 equation 0.235. **The grid did not store series or residual SDs** in any cell, observed-scale cells included; it stores, per cell, the median and SD of C7 over replications (for example `Rstar_L1_model_cv`: SD of C7_P1 0.095, of C7_P2 0.202; `Rstar_L1_model_check`: 0.114, 0.169) and the median 90 % half-width. **The DGP on the latent scale** (`t.dgp_chain`): S_gov AR(1) 0.6 with η ~ N(0, 0.20²); S_blog AR(1) 0.3 plus the path terms and ν ~ N(0, 0.18²); S_mass 0.05 plus the path terms and u ~ N(0, 0.15²), all clipped to [-1, 1]. Mapping to the observed series (`calib`, configuration P, L1, seeds 8000-8199): slope λ of the daily on-topic mean of S on the latent e, gov / blog / mass, base 1.002 / 1.000 / 1.000, out-of-fold 0.172 / 0.177 / 0.252, check 0.261 / 0.455 / 0.579; R² of the deconvolution series on e, base .579 / .856 / .663, out-of-fold .103 / .249 / .185, check .162 / .596 / .459. In the P2 equation the real residual SD (0.235) is large against the real SD of its regressor S_blog (0.0777); this is where SE(C7_P2) = 0.558 comes from, against simulated half-widths .178-.391. No figure here is used for any decision.
+
+**Deviation, recorded (row 28).** Ljung-Box (A1) and the C7 tests (A2) were pre-registered (`a09bfe6` item 2, item 12; `707ecac` «Reported with it») but missing from the production code; they were computed after the primary run. Their definitions and reactions were fixed before any series; the degrees-of-freedom rule and the level of A1 were fixed after the primary run but before Ljung-Box was computed (`df791b2`). Decision 8 of 2026-11-03 assumed no residual check was recorded, which was wrong: Ljung-Box sets the flag, Breusch-Godfrey stays descriptive.
+
+**B. Item 14, appended correction: S_gov noise m = 16 as a limitation.** `707ecac`: «Reported with it. C7 tests; TOST at 0.20 on both paths with the false-pass table; power with the model-error rows; S_gov noise m = 16 as a limitation.» and «**S_gov noise m = 16:** the only HC3 failure outside the weekday cell without dummies: path 2, shape L1, with path 1 present (N2, N2f, N2f6). The excess over 0.075 is within one Monte Carlo SE of it. Rules 1-4 do not cover this cell, so it changes nothing and is **reported as a limitation.** The chain rate in these cells is 0.012-0.016.» Those figures are from the grid without dummies (`4824bca`): P2 null rate .082 (N2 and N2f, L1), .081 (N2f6); chain (IUT, unadjusted) power under m = 16 .128 / .107 / .011 / .032 (L1, L5, U, G). Item 14 adds: «*S_gov noise m = 16.* With noise sixteen times the document variance in S_gov, the government series is a weak measure of its latent mood. Without dummies the path-2 test exceeded 0.075 in that cell (.082, within one Monte Carlo SE). With the primary's dummies (`chain_dummies.json`, T = 274, HC3, 1,000 replications) the largest path-2 rate where path 2 is false is .073 (`N2f6_L1_gov_m16`; N2, N2f, N2f6 x four forms .059-.073), the size of a false path-2 rejection. Power at A1 = 0.35, B2 = 0.20 (`P`): the unadjusted chain .115 / .088 / .012 / .026 and `holm_chain` .071 / .043 / .003 / .009 (L1, L5, U, G), the share of replications in which the chain is declared; P1 alone .161 / .189 / .107 / .125. Holm-4 was not measured in these cells (only the `holm_chain` upper bound, record of items a-h). The noise attenuates C7_P1 (median 0.05-0.07 at A1 = 0.35, `4824bca`), which also drives the TOST false passes stated under *Absence*.»
+
+**C. θ.** As «θ for the article» (`59ffeda`) records it: the approximate CBB interval [-0.266, 0.176] (B = 199), stated with its undercoverage (simulated coverage of the nominal 95 % interval 0.88-0.92, 3-7 points below), never as a 95 % interval without it. By decision 1 of 2026-11-03 no sign of the indirect association is stated in words, because on P2 the sign at the maximal-|t| lag (+, lag 2) differs from the sign of C7 (-).
+
+**D. Compliance table, rows completed** (the table of the previous record, with A1 and A2 now computed).
+
+| requirement | record | class | where | value | flag |
+|---|---|---|---|---|---|
+| 1 max \|t\|, lags 1-7, own lags, HC3, critical value from 5,000 Z | `a09bfe6` item 1 | covered | `chain_test.json` `deconvolution` | p .1704, .6162, .2444, .6162 | |
+| 2 Ljung-Box lags 7 and 14 | `a09bfe6` item 2 | (i), report | `chain_addon.json` `ljung_box` | no flag | computed after the run (row 28) |
+| 5 lead placebo, D lead, downgrade | `a09bfe6` item 5; item i `164d529`; `88666fd` | report | `chain_test.json` `lead_*`, `downgraded` | P1 lead .0192, no downgrade | |
+| 5 reverse directions | `a09bfe6` item 5; item i | report | `reverse` | .0272, .229 | |
+| 5 off-topic | `54b8554`, `89c9431` | report | `offtopic` | .9048, .5338 | |
+| 7 model-error rows, out-of-fold and check, both mappings | `a09bfe6` item 7; `707ecac` | (i), report | grid; item 14 and the gate table of the previous record | gates and upper bounds per form | |
+| 9 a - b floor variant | `a09bfe6` item 9 | (ii) | built (`deconvolution:floor`) | run in step E | |
+| 10 statement: sentiment error independent of p | `a09bfe6` item 10 | (ii), statement | article | statement, not a computation | |
+| 12 C7 tests, Holm over three | `a09bfe6` item 12; `707ecac` | report | `chain_addon.json` `c7_tests` | P1 .0439 (Holm .132), P2 .746, chain .746; no rejection | computed after the run (row 28) |
+| 13 TOST at 0.20 on both paths with the false-pass table | `707ecac`; `4824bca` | report | `chain_test.json` `tost_*`, `hw90_*`; false-pass table in item 14 | P1 C7 0.174 ± 0.142, P2 -0.181 ± 0.918: both fail | |
+| 14 interpretation rules and item 14 text | `27a0c2e`; `d36f5f8`, `460081e`, this record | report | `item7_outcome`, `item7_statement` | `nothing` | |
+| 16 agreement statistics (Krippendorff's α, AC1 for sentiment) | `a09bfe6` item 16 | (ii) | - | not computed | |
+| power with the model-error rows | `707ecac` | report | grid (`chain_dummies.json` `gate`), item 14 | gate .000-.097 per test and form, all «not informative» | |
+| S_gov noise m = 16 as a limitation | `707ecac` | report, statement | item 14, B above | stated | |
+| item i «variants disagree» | `164d529` | report per item i; variants (ii) per `707ecac` | step E | run in step E | |
+
+No row is now class (i) or in the report and not computed, except «variants disagree», which step E computes.
