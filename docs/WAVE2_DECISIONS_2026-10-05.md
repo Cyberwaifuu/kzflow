@@ -6072,3 +6072,33 @@ No row is now class (i) or in the report and not computed, except «variants dis
 **Variants disagree** (8 checked, 0 undefined, 0 missing): `deconvolution:ru_only`, sign of C7_P2. By the approved wording (`27a0c2e`, `88666fd`): «The primary result stands as reported; the claim is fragile.», the variant named.
 
 **Not size-controlled or descriptive:** `gov_three_bodies` (not size-controlled): `only_P1` (Holm-4 P1 rejected, P1 p .0108, P2 .6768, D .9638), C7 0.004, -0.027, no downgrade; `hard_threshold` (descriptive): `nothing`, P1 .1514, P2 .8652, D .5294, C7 0.131, 0.034. **`host:government`: not testable** (S_mass empty in 260 periods).
+
+## Checks of the variants output; ADF/KPSS (audit item 3) fixed before it runs (2026-11-05). After the primary test and the variants
+**1. ru_only against the primary, C7_P2.** Primary -0.181125 (SE 0.558243, t -0.324); `ru_only` +0.180758 (SE 0.567425, t +0.319). The magnitudes differ in the fourth decimal and the SEs differ; they agree to three decimals only, so no trace was required. The two read different files (`deconvolution.parquet` `026899b1...`, `deconvolution_ru_only.parquet` `aa7a8e37...`), and `ru_only` differs from the primary on all 274 days of every layer.
+
+**2. C7 by variant** (C7, SE, t; descriptive): primary P1 +0.173976 (0.086334, +2.015), P2 -0.181125 (0.558243, -0.324); `hard_threshold` +0.130634 (0.067667, +1.931), +0.034257 (0.582558, +0.059); floor +0.178143 (0.086816, +2.052), -0.306348 (0.559566, -0.547); equal weights +0.107595 (0.165236, +0.651), -0.218685 (0.321735, -0.680); channel FE +0.112845 (0.077106, +1.463), -0.132651 (0.510058, -0.260); `ru_only` +0.080941 (0.070111, +1.154), +0.180758 (0.567425, +0.319); `gov_three_bodies` +0.003803 (0.006121, +0.621), -0.027108 (0.480964, -0.056); `no_coordinated` +0.173806 (0.086339, +2.013), -0.163565 (0.560003, -0.292); `no_charity` +0.167543 (0.083338, +2.010), -0.205971 (0.553294, -0.372); `host:blogger` +0.178277 (0.088557, +2.013), -0.684649 (0.425959, -1.607); `host:news` +0.177662 (0.085984, +2.066), -0.063270 (0.796147, -0.079). **Days differing from the primary deconvolution series, government / blogger / mass:** floor 2 / 0 / 1; `no_coordinated` 0 / 0 / 28; `no_charity` 131 / 0 / 0; `gov_three_bodies` 274 / 0 / 0; `host:blogger`, `host:news`, `host:government` 0 / 0 / 274; `ru_only`, equal weights, channel FE and `hard_threshold` 274 / 274 / 274. The three values near 0.178 are 0.178143, 0.178277 and 0.177662: not equal. C7_P1 moves in the host variants, which change only the mass layer, because the P1 equation (S_blog) holds lags 1–7 of S_mass as controls (`chain_tests`: «лаги S_mass — контроли»); `no_coordinated` changes 28 mass days and moves it by 0.0002. **No variant is built on top of another:** in `build_all` the floor series is `floor_variant(deconvolution_series(docs))`, equal weights and channel FE start from all documents, and each subset from `docs[keep]`.
+
+**3. host:government:** 256 empty mass days (no documents) plus 4 mass days with documents and a - b <= `GAP_MIN` (empty by the degeneracy guard) = 260 periods with S_mass not finite.
+
+**4. Ljung-Box order.** `chain_addon.json` was written at 2026-11-05 17:47:05, after `df791b2` (committed 17:46:58). No code computing Ljung-Box ran on the real series before it: no smoke run of the add-on on real data; its tests use synthetic series; the build, the primary run and the variants run compute no Ljung-Box.
+
+**5. Audit item 16.** «AC1 relevance 0.703» is relevance: «relevance Gwet AC1 | 300 | 0.703 | [0.619, 0.782]», recorded in `20d913a` (2026-10-29). `logs/agreement_v13/agreement_kappa.json` holds `relevance_ac1` only; **Krippendorff's α and AC1 for sentiment are not computed.**
+
+**gov_three_bodies.** Item 14: «`gov_three_bodies` is stated as not size-controlled». Its `only_P1` (Holm-4 P1 rejected, P1 p .0108) is reported descriptively and **does not count toward fragility**: «variants disagree» checks the size-controlled variants only.
+
+**ADF/KPSS, audit item 3, as recorded.** `a09bfe6`: «`sentiment_estimate.stationarity` exists with a verdict (`stationary`, `unit_root`, `inconclusive`) ... Run on the three deconvolution series only after the amendment is final. Reaction fixed now: **the primary does not change.** Any verdict other than `stationary` on any series adds a Toda-Yamamoto variant (8 lags, the first 7 tested), reported next to the primary, labelled not size-controlled. Rejected: differencing on the verdict, a pretest that changes the estimand.» The function (`scripts/sentiment_estimate.py`, `5c8b6fd`, test E8): ADF with a constant, lag by AIC (statsmodels default maximum 12*(n/100)^¼, 15 at n = 274); KPSS with a constant, bandwidth `auto`; level `ALPHA` = 0.05; verdict `stationary` if ADF rejects and KPSS does not, `unit_root` if KPSS rejects and ADF does not, `inconclusive` if both or neither reject.
+
+| ADF rejects (unit root) | KPSS rejects (stationarity) | verdict | reaction |
+|---|---|---|---|
+| yes | no | `stationary` | none |
+| no | yes | `unit_root` | Toda-Yamamoto variant |
+| yes | yes | `inconclusive` | Toda-Yamamoto variant |
+| no | no | `inconclusive` | Toda-Yamamoto variant |
+
+**Fixed now, where the record leaves it open, toward triggering the reaction:**
+- **Series:** S_gov, S_blog and S_mass of `logs/series_v1/deconvolution.parquet` (`026899b1...`), all 274 days as built, not deseasonalised: the record names the series, and the chain test uses them as they are.
+- **Deterministic terms: a constant, no trend,** as the function: the primary regression has no trend, and a trend term would let a trending series pass both tests as trend-stationary, so the constant alone is the option more likely to trigger.
+- **ADF lag: AIC, as the function and so the record.** Not changed, because the record names the function; a fixed long lag would lower ADF power and trigger more often, which is stated here as the alternative not taken.
+- **«Any series»:** the reaction is triggered if any of the three verdicts is not `stationary`.
+- **KPSS p outside the statsmodels table** is reported at the bound with `p_bounded`; the verdict uses that p.
+- The reaction itself (the Toda-Yamamoto variant) is not run in this step.
