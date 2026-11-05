@@ -5610,3 +5610,54 @@ The series itself has not been built; this is the count of documents behind it.
 **Correction to the item 14 text above, same day.** «P2 passes at most .002 under measured error at these T» holds for N0 and FP2*. Over all cells with B2 = 0 under measured error at T = 274 and 396 the largest is .014 (`T396_N2_L1_model_check`). The conclusion stands: a statement of absence on P2 is not available there.
 
 **Second correction, same day.** The largest is .022 (`T396_N2_U_model_check`), not .014, as the check printed after the sentence above was written. The conclusion stands.
+
+## The decisions of 2026-11-03, recorded 2026-11-05; off-topic reading rule fixed before its calibration run; seeds; commit discipline. After grid, diagnostics and calibration outputs were seen, before any series
+
+**0. Order.** The off-topic reading rule (item 2) is committed before the off-topic calibration is run; the run is made at a commit that contains it; after the run only the outcome, which branch of the rule applies, is recorded.
+
+**1. Signs (decision 1).** Approved wording for a chain with opposite signs of C7 on the two steps, as implemented in `scripts/sentiment_chain.py` (`7add5c7`, `OPPOSITE_SIGNS`): «Evidence consistent with a two-step path at the pre-registered level, with opposite signs on the two steps (first step {first}, second step {second}), implying an indirect association of {indirect}; this is temporal precedence, not proof of causation.» If on either path the sign at the maximal-|t| lag differs from the sign of C7, the signs are given by path and no sign of the indirect association is stated (`sign_statement`).
+
+**2. Off-topic reading rule (decisions 2 and 6), fixed before the run.** Per path: the P1 and P2 path tests on the off-topic series (p < `P_OFF`). The off-topic test is a valid negative control only if it holds size and the economic transmission does not leak into it. **The recorded downgrade of item 5 stays if both hold:**
+- **(a)** its rejection rate in the null cells is at most 0.075 in base and at both lower bounds;
+- **(b)** its rejection rate over all replications in the true-chain cells is at most 0.10 in base and at both lower bounds. Unconditional, because detected chains are too few at the lower bounds; the rate among detected chains is reported alongside where n >= 30.
+
+**Otherwise** the off-topic test is reported descriptively and its downgrade is not applied, recorded as a deviation decided before any series (deviation table, row 23). **In either case** both rates are reported with n, and, where n allows, the combined rate at which detected chains are downgraded by the lead placebo or the off-topic test together. The combined rate is computed only from the same replications, never combined across separate runs; if it cannot be computed it is reported as «not computed».
+
+**Assumption.** The calibration rests on the DGP's assumption that off-topic mood is shared by the three layers; no data have checked it. The scheme's own limit stands (`tests/_offtopic_mc.py`): model error changes only on-topic S, so the error source barely acts on this series.
+
+**Terms as computed (`tests/_offtopic_mc.py`), fixed with the rule.** T = 274, the 60 grid cells of the placebo calibration at that T, 1,000 replications per cell, seeds of the grid. Base = `base`; the lower bounds = `model_cv` (out-of-fold) and `model_check`. Null cells of P1: A1 = 0 (`N0`, `N1`); of P2: B2 = 0 (`N0`, `N2`). True-chain cells: A1 ≠ 0 and B2 ≠ 0 (`P`, `M`). (a) and (b) are read per cell: a bound holds when no cell's rate is above it. A detected chain is a chain rejection under Holm-4; the rate among detected chains is pooled over the four shapes per configuration and scenario. A cell where only the tested path is true (P1 in `N2`, P2 in `N1`) is outside (a) and (b) and is reported descriptively. The lead placebo is computed on the same replications with the production `lead_tests` and `downgraded`, and its rates are checked against `placebo_calibration.json` (`9b044817...`).
+
+**3. Holidays (decision 3).** Constitution Day is not a holiday in 2026: Law of the Republic of Kazakhstan of 2026-06-11 № 306-VIII, in force 2026-07-01, moved it from 30 August to 15 March. **Limitation:** sourced from secondary reports (gos24.kz 2026-06-26, pro1c.kz 2026-06-25, mybuh.kz 2026-06-12, the pro1c.kz production calendar); the law text at adilet.zan.kz needs JavaScript and could not be read. December 2025: 16 December only. Entered in `docs/EVENT_LIST_2026-11-02.json` with the URLs.
+
+**4. Events (decision 4).**
+- **Base-rate decisions:** the nine rows of the event list. The 2026-09-04 (16,25 %) and 2026-10-23 (15,75 %) values were rechecked against the press-release titles on 2026-11-05. 2026-12-04 is marked «scheduled».
+- **Inflation releases** of the Bureau of National Statistics over the whole analysis window including the dissertation extension, 2025-12-01 to 2026-12-31, from stat.gov.kz/ru/release-calendar, read 2026-11-05: twelve dates, 2025-12-01 to 2026-11-02, all released.
+- **Status rule.** Dates already in an official schedule are entered, marked «scheduled» if after the date of entry; dates not yet in a schedule are added from it once published, before any replication series is built. **Pending now:** the inflation release of December 2026 (reference month November 2026), not in the calendar on 2026-11-05; the effective date and rate of the 2026-12-04 base-rate decision.
+- **Tax Code 2026: left out,** because it could not be dated from the law text. Recorded as a deviation (deviation table, row 22).
+- **Other official announcements: not included,** recorded as a limitation: no source list or inclusion rule was fixed in advance.
+
+**5. Variants floor, equal weights and channel FE (decision 5): size-controlled.** Grid with dummies `chain_dummies.json` (code `fa6b223`), T = 274, HC3, 1,000 replications, largest rate in the null cells: floor .053 (`N2_L1_base`, P2), equal weights .052 (`N1f6_G_channel`, P1), channel FE .051 (`N1f6_U_channel`, P1); none above 0.075. Floor is measured in `base`, equal weights and channel FE in `channel`. They are in `SIZE_CONTROLLED` (`7add5c7`). Their size under model error is not measured, as for the other variants. Production does not build them yet; ported before any series (item 9).
+
+**6. Deviation-table line (decision 6).** `docs/DEVIATIONS_2026-11-02.md`, rows 20-23 added in this commit.
+
+**7. Item f, the AR cells (decision 7).** Size held: with dummies, HC3, T = 274, largest null rate .056 (ρ = 0.2), .050 (ρ = 0.5), .058 (ρ = 0.8, `N1f6_L5_ar08`, P1), none above 0.075 (`chain_dummies.json`, `rule1`). **Whether residual autocorrelation remained after the seven own lags is unknown:** the grid stored no residual statistic.
+
+**8. Breusch-Godfrey (decision 8).** Orders 1-7 on the residuals of the P1 and P2 equations, descriptive only, no switching rule (`breusch_godfrey`, `BG_NOTE`, `7add5c7`).
+
+**9. Port of floor, equal weights and channel FE to production; freeze guard change recorded before the edit (2026-11-05).** Test first, before any series.
+- `scripts/sentiment_series.py` gains new functions for channel weights within a layer-day, the weighted deconvolution and within-channel S, each checked bit for bit against the grid's `channel_weights`, `deconv` with weights and `within_channel` (`tests/_chain_amend_mc.py`) on synthetic data, and the floor series through the existing `floor_variant`. `build_all` gains the three series under `DECONV_PREFIX` + `floor`, `equal_weights`, `channel_fe`, the names in `SIZE_CONTROLLED`.
+- **Guard (`d14_frozen`, `tests/test_chain_dummies_mc.py`), following `2ee175f`:** every function and constant of `sentiment_series.py` at `fa6b223` stays pinned; `build_all` is compared without the insertions, whose text is listed in `SERIES_INSERTIONS` next to the `off_topic` insertion. New functions are not frozen; they have their own tests. Re-pinned after: the guard holds the port commit's insertion list, and a mutant of a frozen function, constant or of `build_all` outside the listed insertions must still be found.
+
+**10. Relevance-count aggregate on the real corpus (item 2).** Computed on 2026-11-03 at 00:13 local time (2026-11-02 19:13 UTC), before the off-topic series was coded (`2ee175f`), to learn whether that series has empty layer-days: documents with p < 0.05 by layer and day from relevance v1, on the grid's inputs (283,093 documents, T = 274). Totals 101,479 (government 8,920, blogger 8,332, mass 84,227); empty layer-days 0, 0, 0; least documents in a layer-day 6, 4, 48; median 29, 29, 310. **It contains no sentiment value.** Not recorded at the time; recomputed on 2026-11-05 from the same inputs, identical. Deviation table, row 20.
+
+**11. Seeds.** `logs/estimation_mc/dummies/seed_check.json` (not in git), SHA-256 `405f4d11e22d5cd55ba5bd31256bbf5939d74451df7bc22bc0fe6769082fade0`. The 168 agreement documents (population 300); seed 42 reproduces the `e484b7b` final model (`default_seed_is_final_model`: true; largest difference to the check pool 4.1e-8).
+
+| seed | author κ argmax p / q | author MSE | author mass +1 (n = 14) | coder 2 κ argmax p / q | coder 2 MSE | coder 2 mass +1 (n = 13) |
+|---|---|---|---|---|---|---|
+| 42 | .684 / .546 | .174 | .520 | .537 / .398 | .230 | .507 |
+| 20261102 | .636 / .590 | .174 | .507 | .558 / .420 | .227 | .499 |
+| 20261103 | .673 / .566 | .173 | .522 | .527 / .379 | .224 | .507 |
+
+**Reading.** The three seeds agree closely (mass +1 .499-.507 against coder 2 and .507-.522 against the author; κ within .05; MSE within .006), so the final model is not an unusual training draw, and the fold 0 behaviour (mass +1, fold 0 -.252 against .283-.431) comes from its training data, not from the seed. **The seed variants therefore do not test sensitivity to the training data;** the fold models show that sensitivity. A fold-model robustness is a dissertation item, not added now. Seed corpus scoring and the chain test on the seeds stay class (ii), after the primary test.
+
+**12. Commit discipline.** `4d875d1` was committed with failing tests: two mutant checks of `tests/test_offtopic_mc.py` were not caught; fixed in `75ec2d7`. From now on a commit runs only if its tests pass: the test command and `git commit` are joined by `&&`, never by `;`.

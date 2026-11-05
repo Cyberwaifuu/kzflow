@@ -1,23 +1,45 @@
 {
  "compiled": "2026-11-02",
- "note": "Primary sources only; nothing derived from the corpus or from any sentiment score. Fixed before any series. For the class (ii) calendar and event variants of item 4.",
+ "revised": "2026-11-05: Constitution Day resolved, December 2025 holidays fixed, inflation releases added, base-rate statuses, Tax Code and other announcements recorded as left out (owner's decisions 3 and 4 of 2026-11-03, docs/WAVE2_DECISIONS_2026-10-05.md)",
+ "note": "Primary sources only, except Constitution Day 2026 (secondary sources, limitation below); nothing derived from the corpus or from any sentiment score. Fixed before any series. For the class (ii) calendar and event variants of item 4.",
  "window": ["2025-12-01", "2026-12-31"],
+ "status_rule": "Dates in an official schedule are entered; a date after the revision date is marked «scheduled». A date not yet in its schedule is added from the schedule once published, before any replication series is built; such dates are listed under «pending».",
  "base_rate_decisions": {
   "source_schedule_2026": "https://nationalbank.kz/ru/news/grafik-prinyatiya-resheniy-po-bazovoy-stavke/rubrics/2365",
   "source_schedule_2025": "https://nationalbank.kz/ru/news/grafik-prinyatiya-resheniy-po-bazovoy-stavke/rubrics/2237",
   "source_press_list": "https://nationalbank.kz/ru/news/press-relizy/rubrics/2367",
   "dates_meaning": "announced: date of the press release; effective: «Дата установления базовой ставки» in the schedule",
+  "rechecked": "2026-11-05: the 2026-09-04 and 2026-10-23 rates against the press-release titles: «О снижении базовой ставки до 16,25% по итогам прогнозного раунда», «О снижении базовой ставки до 15,75%»",
   "events": [
-   {"announced": "2025-11-28", "effective": "2025-12-01", "rate": 18.00, "in_main_window": "effective only", "source": "https://nationalbank.kz/en/news/press-relizy/18051"},
-   {"announced": "2026-01-23", "effective": "2026-01-26", "rate": 18.00, "in_main_window": true, "source": "https://nationalbank.kz/file/download/116801"},
-   {"announced": "2026-03-06", "effective": "2026-03-10", "rate": 18.00, "in_main_window": true, "source": "https://nationalbank.kz/file/download/121651"},
-   {"announced": "2026-04-24", "effective": "2026-04-27", "rate": 18.00, "in_main_window": true, "source": "https://nationalbank.kz/ru/news/press-relizy/19149"},
-   {"announced": "2026-06-05", "effective": "2026-06-08", "rate": 17.00, "in_main_window": true, "source": "https://nationalbank.kz/ru/news/press-relizy/19652"},
-   {"announced": "2026-07-24", "effective": "2026-07-27", "rate": 16.75, "in_main_window": true, "source": "https://nationalbank.kz/ru/news/press-relizy/19982"},
-   {"announced": "2026-09-04", "effective": "2026-09-07", "rate": 16.25, "in_main_window": false, "source": "https://nationalbank.kz/ru/news/press-relizy/20266"},
-   {"announced": "2026-10-23", "effective": "2026-10-27", "rate": 15.75, "in_main_window": false, "source": "https://nationalbank.kz/ru/news/press-relizy/20503"},
-   {"announced": "2026-12-04", "effective": null, "rate": null, "in_main_window": false, "status": "planned; the schedule marks it «дата объявления решения по базовой ставке»", "source": "https://nationalbank.kz/ru/news/grafik-prinyatiya-resheniy-po-bazovoy-stavke/rubrics/2365"}
+   {"announced": "2025-11-28", "effective": "2025-12-01", "rate": 18.00, "status": "taken", "in_main_window": "effective only", "source": "https://nationalbank.kz/en/news/press-relizy/18051"},
+   {"announced": "2026-01-23", "effective": "2026-01-26", "rate": 18.00, "status": "taken", "in_main_window": true, "source": "https://nationalbank.kz/file/download/116801"},
+   {"announced": "2026-03-06", "effective": "2026-03-10", "rate": 18.00, "status": "taken", "in_main_window": true, "source": "https://nationalbank.kz/file/download/121651"},
+   {"announced": "2026-04-24", "effective": "2026-04-27", "rate": 18.00, "status": "taken", "in_main_window": true, "source": "https://nationalbank.kz/ru/news/press-relizy/19149"},
+   {"announced": "2026-06-05", "effective": "2026-06-08", "rate": 17.00, "status": "taken", "in_main_window": true, "source": "https://nationalbank.kz/ru/news/press-relizy/19652"},
+   {"announced": "2026-07-24", "effective": "2026-07-27", "rate": 16.75, "status": "taken", "in_main_window": true, "source": "https://nationalbank.kz/ru/news/press-relizy/19982"},
+   {"announced": "2026-09-04", "effective": "2026-09-07", "rate": 16.25, "status": "taken", "in_main_window": false, "source": "https://nationalbank.kz/ru/news/press-relizy/20266"},
+   {"announced": "2026-10-23", "effective": "2026-10-27", "rate": 15.75, "status": "taken", "in_main_window": false, "source": "https://nationalbank.kz/ru/news/press-relizy/20503"},
+   {"announced": "2026-12-04", "effective": null, "rate": null, "status": "scheduled", "in_main_window": false, "note": "the schedule marks it «дата объявления решения по базовой ставке»; effective date and rate added once announced", "source": "https://nationalbank.kz/ru/news/grafik-prinyatiya-resheniy-po-bazovoy-stavke/rubrics/2365"}
   ]
+ },
+ "inflation_releases": {
+  "source": "https://stat.gov.kz/ru/release-calendar/?date=<month>.<year>, Bureau of National Statistics, release «Инфляция в Республике Казахстан (<reference month>)»",
+  "read": "2026-11-05, months 12.2025 to 12.2026",
+  "events": [
+   {"date": "2025-12-01", "reference_month": "2025-11", "status": "released"},
+   {"date": "2026-01-05", "reference_month": "2025-12", "status": "released"},
+   {"date": "2026-02-02", "reference_month": "2026-01", "status": "released"},
+   {"date": "2026-03-02", "reference_month": "2026-02", "status": "released"},
+   {"date": "2026-04-01", "reference_month": "2026-03", "status": "released"},
+   {"date": "2026-05-04", "reference_month": "2026-04", "status": "released"},
+   {"date": "2026-06-01", "reference_month": "2026-05", "status": "released"},
+   {"date": "2026-07-01", "reference_month": "2026-06", "status": "released"},
+   {"date": "2026-08-03", "reference_month": "2026-07", "status": "released"},
+   {"date": "2026-09-01", "reference_month": "2026-08", "status": "released"},
+   {"date": "2026-10-01", "reference_month": "2026-09", "status": "released"},
+   {"date": "2026-11-02", "reference_month": "2026-10", "status": "released"}
+  ],
+  "pending": [{"month": "2026-12", "reference_month": "2026-11", "note": "the calendar page of December 2026 lists no inflation release on 2026-11-05; added once published, before any replication series"}]
  },
  "official_holidays_2026": {
   "source_article": "https://www.gov.kz/article/33969?lang=ru",
@@ -38,8 +60,25 @@
    {"date": "2026-10-25", "name": "День Республики", "day_off": "2026-10-26"},
    {"date": "2026-12-16", "name": "День Независимости"}
   ],
-  "open": [{"date": "2026-08-30", "name": "День Конституции", "day_off": "2026-08-31", "conflict": "In the calendar of December 2025; absent from the article updated 2026-04-22. The text of the law at adilet.zan.kz could not be read by the fetch used here. Not resolved; the owner decides or supplies the current law."}],
-  "outside_2026": {"note": "The window starts 2025-12-01. 2025-12-16 День Независимости is the only fixed holiday of the law in December 2025; it comes from the calendar's list of fixed dates, not from a 2025 calendar. No 2025 document was read."}
+  "constitution_day_2026": {
+   "decision": "not a holiday in 2026 (owner, 2026-11-03)",
+   "basis": "Law of the Republic of Kazakhstan of 2026-06-11 № 306-VIII, in force 2026-07-01: Constitution Day moved from 30 August to 15 March; 15 March 2026 had passed when it took effect, and 30 August is no longer Constitution Day",
+   "secondary_sources": [
+    {"url": "https://gos24.kz/news/8733", "dated": "2026-06-26"},
+    {"url": "https://pro1c.kz/news/zakonodatelstvo/den-konstitutsii-rk-perenesen-na-15-marta/", "dated": "2026-06-25"},
+    {"url": "https://mybuh.kz/news/den-konstitutsii-v-kazakhstane-datu-peresmotryat/", "dated": "2026-06-12"},
+    {"url": "https://pro1c.kz/news/zakonodatelstvo/proizvodstvennyy-kalendar-na-2026-god/", "dated": null}
+   ],
+   "limitation": "The law text at https://adilet.zan.kz/rus/docs/Z2600000306 needs JavaScript and was not read (the page returned a 1,573-byte stub on 2026-11-02 and 2026-11-05); the decision rests on secondary reports. The production calendar of December 2025 still lists 2026-08-30 (day off 2026-08-31)."
+  }
  },
- "not_included": "«Other official announcements» of item 4: no list has been compiled, because the record names no source or rule for them. Adding any is the owner's decision, before any series."
+ "official_holidays_december_2025": {
+  "days": [{"date": "2025-12-16", "name": "День Независимости"}],
+  "decision": "16 December only (owner, 2026-11-03)",
+  "note": "The window starts 2025-12-01. 2025-12-16 is the only fixed holiday of the law in December 2025; it comes from the calendar's list of fixed dates, not from a 2025 calendar. No 2025 document was read."
+ },
+ "left_out": [
+  {"event": "Tax Code of the Republic of Kazakhstan, 2026", "law_url": "https://adilet.zan.kz/rus/docs/K2500000214", "reason": "not dated from the law text: adilet.zan.kz needs JavaScript and the text was not read; recorded as a deviation (owner, 2026-11-03)"}
+ ],
+ "not_included": "«Other official announcements» of item 4: no list compiled, recorded as a limitation (owner, 2026-11-03): no source list or inclusion rule for them was fixed in advance."
 }
