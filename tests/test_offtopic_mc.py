@@ -101,10 +101,13 @@ def o3_cells(a) -> None:
 
 def o4_summary(a) -> None:
     row = {"off_defined": True, "P1": True, "P2": False, "chain": False, "holm_chain": False, "holm4_P1": True, "holm4_P2": False, "off_P1": True, "off_P2": False, "adds": ["P1"]}
-    rows = [row, {**row, "off_P1": False, "adds": []}, {**row, "P1": False, "holm4_P1": False, "off_P1": False, "off_P2": True, "adds": []}]
+    rows = [row, {**row, "off_P1": False, "holm4_P1": False, "adds": []}, {**row, "P1": False, "holm4_P1": False, "off_P1": False, "off_P2": True, "adds": []}]
     s = a.summarize(rows)
     check(s["off_undefined"] == 0 and a.summarize([*rows, {**row, "off_defined": False, "off_P1": False}])["off_undefined"] == 1 and abs(s["rates"]["off_P1"] - 1 / 3) < 1e-12 and abs(s["rates"]["off_P2"] - 1 / 3) < 1e-12 and abs(s["rates"]["adds_any"] - 1 / 3) < 1e-12, "доли")
-    check(s["given"]["P1"] == {"n": 2, "rate": 0.5} and s["given"]["holm4_P1"] == {"n": 2, "rate": 0.5} and s["given"]["P2"] == {"n": 0, "rate": None}, "условные доли с n")
+    check(s["given"]["P1"] == {"n": 2, "rate": 0.5} and s["given"]["holm4_P1"] == {"n": 1, "rate": 1.0} and s["given"]["P2"] == {"n": 0, "rate": None}, "условные доли с n")
+    check(a.adds_of({"holm4_P1": True, "holm4_P2": False}, {"P1": True, "P2": True}) == ["P1"] and a.adds_of({"holm4_P1": False, "holm4_P2": False}, {"P1": True, "P2": True}) == [],
+          "добавка только на пути с положительным основным (Holm-4)")
+    check(a.adds_of is not None and "adds_of(fam, off)" in MODULE.read_text(encoding="utf-8"), "повторение берёт добавки из adds_of")
     check(len(a.guard_mismatches({"k": {"rates": {"P1": 0.1, "P2": 0.2, "chain": 0.1, "holm_chain": 0.1}}}, {"k": {"rates": {"main/HC3": {"P1": 0.1, "P2": 0.2, "chain": 0.1, "holm_chain": 0.2}}}})) == 1, "страж находит расхождение")
 
 

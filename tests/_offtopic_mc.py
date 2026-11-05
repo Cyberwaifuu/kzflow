@@ -64,9 +64,14 @@ def replicate(inp: dict, cell: dict, s: int) -> dict:
         off = sc.chain_tests(oser, Z, exog=E)
     except ValueError:                 # пустой день blogger или mass: тест не определён и не отвергает
         off = {"P1": False, "P2": False, "P1_p": None, "P2_p": None, "defined": False}
-    adds = [path for path in ("P1", "P2") if fam["holm4_" + path] and off[path]]
+    adds = adds_of(fam, off)
     return {"P1": m["P1"], "P2": m["P2"], "chain": m["chain"], "holm_chain": m["holm_chain"], "p_chain": m["p_chain"], **fam,
             "off_defined": off.get("defined", True), "off_P1": off["P1"], "off_P2": off["P2"], "off_P1_p": off["P1_p"], "off_P2_p": off["P2_p"], "adds": adds}
+
+
+def adds_of(fam: dict, off: dict) -> list[str]:
+    """Как sentiment_chain.offtopic_adds: отвержение на пути с положительным основным тестом (Holm-4)."""
+    return [path for path in ("P1", "P2") if fam["holm4_" + path] and off[path]]
 
 
 def _given(rows: list[dict], cond: str, what: str) -> dict:
