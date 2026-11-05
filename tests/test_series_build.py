@@ -124,7 +124,7 @@ def g_build(m, chk) -> None:
             f"посты благотворительности и CSR — маркеры §11 п. 2 в тексте, только government ({summ['sanity'].get('charity_posts')})")
         dg = summ.get("deconvolution_diagnostics", {})
         dec = {k for k in ref if k == "deconvolution" or k.startswith("deconvolution:")}
-        chk(set(dg) == dec and len(dec) == 7 and all(isinstance(v["degenerate"], bool) and isinstance(v["testable"], bool)
+        chk(set(dg) == dec and len(dec) == 10 and {"deconvolution:floor", "deconvolution:equal_weights", "deconvolution:channel_fe"} <= dec and all(isinstance(v["degenerate"], bool) and isinstance(v["testable"], bool)
                                                      for v in dg.values()),
             f"сводка: вырожденность и определённость теста у каждого ряда деконволюции ({sorted(dg)})")
 

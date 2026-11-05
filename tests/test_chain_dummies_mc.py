@@ -291,7 +291,10 @@ def d12_tables(a) -> None:
 
 FROZEN_COMMIT = "fa6b223"
 DEPENDENCIES = ("tests/_chain_amend_mc.py", "tests/_chain_mc.py", "tests/test_sentiment_estimate.py", "scripts/parquet_io.py", "scripts/config.py")
-SERIES_INSERTIONS = ('"off_topic": off_topic_series(docs), ',)    # добавлено в build_all после заморозки (запись 2026-11-03): сверка без неё
+SERIES_INSERTIONS = ('"off_topic": off_topic_series(docs), ',    # добавлено в build_all после заморозки (запись 2026-11-03): сверка без неё
+                     '    out.update({f"{DECONV_PREFIX}floor": floor_variant(deconvolution_series(docs)), '        # варианты сетки с дамми (запись 2026-11-05)
+                     'f"{DECONV_PREFIX}equal_weights": carry_forward(deconvolution_series_weighted(docs, channel_weights(docs))), '
+                     'f"{DECONV_PREFIX}channel_fe": carry_forward(deconvolution_series(docs.assign(S=within_channel_S(docs))))})\n')
 # Сетка sentiment_chain не импортирует; проверка D1 берёт calendar_exog. Семья Holm добавлена в тот же файл (запись 2026-11-01), поэтому здесь - по частям.
 CHAIN_FROZEN = ("lagged", "cov_ols", "maxt_cv", "pw_block_length", "cbb_index", "_gmax", "holm2", "chain_tests", "calendar_exog", "frame_periods", "read_series", "run_chain")
 CHAIN_INSERTIONS = ("**family_decisions(res), ", "**report_details(res, series, Z, exog), ")   # добавлены в run_chain после заморозки: сверка без них
@@ -370,7 +373,8 @@ def d14_frozen(a) -> None:
           "контроль: изменённая функция и константа находятся")
     was_s = subprocess.run(["git", "show", f"{FROZEN_COMMIT}:scripts/sentiment_series.py"], cwd=PROJECT_ROOT, capture_output=True, check=True).stdout.decode("utf-8")
     now_s = (PROJECT_ROOT / "scripts" / "sentiment_series.py").read_text(encoding="utf-8")
-    check(series_frozen_problems(was_s, now_s) == [], f"sentiment_series: все функции и константы те же, что в {FROZEN_COMMIT}, build_all — без вставки off_topic")
+    check(series_frozen_problems(was_s, now_s) == [], f"sentiment_series: все функции и константы те же, что в {FROZEN_COMMIT}, build_all — без вставок off_topic и вариантов")
+    check(all(now_s.count(ins) == 1 for ins in SERIES_INSERTIONS) and len(SERIES_INSERTIONS) == 2, "каждая записанная вставка — ровно один раз (записи 2026-11-03, 2026-11-05)")
     check(series_frozen_problems(was_s, now_s.replace("GAP_MIN: float = ", "GAP_MIN: float = 2 * ")) == ["GAP_MIN"]
           and series_frozen_problems(was_s, now_s.replace('"deconvolution": carry_forward(deconvolution_series(docs))}', '"deconvolution": deconvolution_series(docs)}')) == ["build_all"],
           "контроль: изменённая константа и build_all находятся")

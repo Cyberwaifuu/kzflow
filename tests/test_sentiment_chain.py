@@ -321,18 +321,38 @@ def g_offtopic(m, chk) -> None:
     chk(m.offtopic_adds({"holm4_P1": True, "holm4_P2": True}, {"P1": True, "P2": False}) == ["P1"], "отвержение на пути с положительным основным: добавка")
     chk(m.offtopic_adds({"holm4_P1": False, "holm4_P2": True}, {"P1": True, "P2": False}) == [], "на отрицательном пути — ничего")
     chk(m.offtopic_adds({"holm4_P1": True, "holm4_P2": True}, {"P1": False, "P2": False}) == [], "нулевой off-topic ничего не меняет")
+    chk(m.OFFTOPIC_APPLIED == ("P1",) and m.offtopic_adds({"holm4_P1": True, "holm4_P2": True}, {"P1": False, "P2": True}) == [],
+        "P2: правило (a) не выполнено (54b8554) — отвержение off-topic на P2 не понижает")
+    both = {"defined": True, "P1": True, "P2": True, "P1_p": 0.01, "P2_p": 0.02}
+    fam = {"holm4_P1": True, "holm4_P2": True, "holm4_chain": True}
+    rr = m.offtopic_result(both, fam)
+    chk(rr["adds"] == ["P1"] and rr["downgraded"] == ["P1", "chain"] and rr["descriptive"]["P2"] == {"rejected": True, "p": 0.02, "applied": False},
+        "P1 и цепочка понижены; P2 — описательно, с p")
+    chk(m.offtopic_result({**both, "P1": False}, fam)["downgraded"] == [] and m.offtopic_result(both, {**fam, "holm4_chain": False, "holm4_P2": False})["downgraded"] == ["P1"],
+        "без отвержения P1 — ничего; без обнаруженной цепочки — только P1")
     chk(not m.offtopic_test(None, {})["defined"], "нет ряда off-topic — не определён, причина")
     hole = off.copy()
     hole.iloc[5, hole.columns.get_loc("S_mass")] = np.nan
     r = m.offtopic_test(hole, {"holm4_P1": True, "holm4_P2": True})
     chk(not r["defined"] and "пустыми" in r["reason"], "пустой день S_mass в ряду off-topic — не определён, причина, без падения")
-    chk(m.OFFTOPIC_STATUS.startswith("report only"), "статус: только отчёт до решения по калибровке")
+    chk(m.OFFTOPIC_STATUS.startswith("applied on P1") and "54b8554" in m.OFFTOPIC_STATUS, "статус: правило по калибровке (54b8554)")
+    chk(got["status"] == m.OFFTOPIC_STATUS and set(got) >= {"adds", "downgraded", "descriptive"}, "результат теста несёт решение по правилу")
     with tempfile.TemporaryDirectory() as tmp:
         d = Path(tmp)
         for name, frame in (("deconvolution", fr), ("main", series_frame(9010)), ("off_topic", off)):
             pio.to_parquet(frame.assign(period=frame.index.astype(str)).reset_index(drop=True), d / f"{name}.parquet")
         s = m.run(d, d / "c.json")
         chk(s["offtopic"]["defined"] and s["offtopic"]["P1_p"] == got["P1_p"], "сводка: off-topic с файла ряда")
+        want = sorted(set(s["deconvolution"]["downgraded"]) | set(s["offtopic"]["downgraded"]))
+        chk(s["downgraded_placebo_or_offtopic"] == want, "сводка: понижено плацебо или off-topic (P1) — объединение")
+        real = m.offtopic_test
+        m.offtopic_test = lambda frame, fam: {**real(frame, fam), "downgraded": ["P1", "chain"]}
+        try:
+            s2 = m.run(d, d / "c2.json")
+        finally:
+            m.offtopic_test = real
+        chk({"P1", "chain"} <= set(s2["downgraded_placebo_or_offtopic"]) and set(s2["deconvolution"]["downgraded"]) <= set(s2["downgraded_placebo_or_offtopic"]),
+            "сводка: понижение off-topic входит в объединение (подменённый тест)")
 
 
 def g_bg(m, chk) -> None:
@@ -524,6 +544,9 @@ MUTANTS = [  # (имя, якорь, замена, группа)
     ("противоположные без проверки цепочки", 'if outcome not in ("chain", "chain_and_D"):', 'if False:', g_signs),
     ("off-topic без дамми", "res = chain_tests(series, Z, exog=calendar_exog(frame_periods(frame)))", "res = chain_tests(series, Z)", g_offtopic),
     ("off-topic добавка на отрицательном пути", 'if fam["holm4_" + path] and off[path]]', 'if off[path]]', g_offtopic),
+    ("off-topic понижает и P2", 'OFFTOPIC_APPLIED = ("P1",)', 'OFFTOPIC_APPLIED = ("P1", "P2")', g_offtopic),
+    ("off-topic без понижения цепочки", '(["chain"] if adds and fam.get("holm4_chain") else [])', '[]', g_offtopic),
+    ("сводка без off-topic в понижениях", 'set(res[DECISION]["downgraded"]) | set(summary["offtopic"].get("downgraded", []))', 'set(res[DECISION]["downgraded"])', g_offtopic),
     ("BG одного порядка", "for k in range(1, LAG_RANGE + 1)", "for k in range(1, 2)", g_bg),
     ("остаток без HC3-масштаба: ошибка не масштабируется", "Vb, Vm, Cbm = sandwich(0, 0), sandwich(1, 1), sandwich(0, 1)", "Vb, Vm, Cbm = sandwich(0, 0) + 1e-5 * np.eye(k), sandwich(1, 1) + 1e-5 * np.eye(k), sandwich(0, 1)", g_scale),
 ]

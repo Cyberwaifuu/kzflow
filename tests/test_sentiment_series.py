@@ -185,7 +185,8 @@ def r5_variants() -> None:
                                       for c in want.columns),
               f"deconvolution:{name} = деконволюция на том же подмножестве, S_gov перенесён")
     check(set(built) == {"main", "hard_threshold", "ru_only", "weekly", "gov_three_bodies", "no_coordinated", "no_charity",
-                         "host:blogger", "host:news", "deconvolution", "off_topic"} | {f"deconvolution:{k}" for k in sub},
+                         "host:blogger", "host:news", "deconvolution", "off_topic"} | {f"deconvolution:{k}" for k in sub}
+          | {"deconvolution:floor", "deconvolution:equal_weights", "deconvolution:channel_fe"},
           f"все варианты построены {sorted(built)}")
     check(sr.CHARITY_MARKERS.pattern == "благотвор|марафон|инклюзи|қайырымдылық|демеушілік|charity|samruk-kazyna trust"
           and bool(sr.CHARITY_MARKERS.flags & re.IGNORECASE), "маркеры благотворительности и CSR = §11 п. 2, без учёта регистра")
@@ -421,7 +422,15 @@ MUTANTS = [("знаменатель b = Σp", "    b = (sp - sp2) / s1", "    b 
            ("off-topic взвешен p", "layer_series(docs[keep], np.ones(int(keep.sum())))", "layer_series(docs[keep], docs[\"p_on_topic\"].to_numpy(dtype=float)[keep])", lambda: r12_offtopic()),
            ("off-topic без переноса", "return carry_forward(layer_series(docs[keep]", "return (layer_series(docs[keep]", lambda: r12_offtopic()),
            ("порог включительно", "below = out[f\"{name}_a_minus_b\"] < floor", "below = out[f\"{name}_a_minus_b\"] <= floor",
-            lambda: d2_floor_variant())]
+            lambda: d2_floor_variant()),
+           ("веса без канала", 'groupby(["actor_type", "local_day", "channel_or_portal"], sort=False)', 'groupby(["actor_type", "local_day"], sort=False)', lambda: r13_channel_variants()),
+           ("внутри канала без среднего слоя", "return s - chan_mean[ix] + lay_mean", "return s - chan_mean[ix]", lambda: r13_channel_variants()),
+           ("s1 без весов", "s1 = np.bincount(key, w * (1 - p), size)", "s1 = np.bincount(key, 1 - p, size)", lambda: r13_channel_variants()),
+           ("взвешенный знаменатель b = Σwp", "a, b = sp2 / sp, (sp - sp2) / s1", "a, b = sp2 / sp, sp / s1", lambda: r13_channel_variants()),
+           ("взвешенный ряд без GAP_MIN", "out[name] = np.where(ok, vals, np.nan)", "out[name] = vals", lambda: r13_channel_variants()),
+           ("equal weights без весов", "carry_forward(deconvolution_series_weighted(docs, channel_weights(docs)))", "carry_forward(deconvolution_series(docs))", lambda: r13_channel_variants()),
+           ("channel FE на исходном S", "deconvolution_series(docs.assign(S=within_channel_S(docs)))", "deconvolution_series(docs)", lambda: r13_channel_variants()),
+           ("floor без порога", "floor_variant(deconvolution_series(docs))", "carry_forward(deconvolution_series(docs))", lambda: r13_channel_variants())]
 
 
 def n1_mutants() -> None:
@@ -593,6 +602,67 @@ def r12_offtopic() -> None:
     check(not built["main"].equals(off), "основной ряд не затронут")
 
 
+def r13_channel_variants() -> None:
+    """floor, equal weights, channel FE (запись 2026-11-05): как сетка бит в бит; build_all строит их одной вставкой."""
+    print("\n[R13] Варианты floor, equal weights, channel FE")
+    sr = _sr()
+    import _chain_amend_mc as am
+    import test_sentiment_estimate as te
+    missing = [f for f in ("channel_weights", "within_channel_S", "deconvolution_weighted", "deconvolution_series_weighted") if not hasattr(sr, f)]
+    if missing:
+        check(False, f"функции варианта есть: нет {missing}")
+        return
+    check(tuple(sr.LAYERS) == tuple(te.LAYER_ORDER), "порядок слоёв = сетке")
+    rng = np.random.default_rng(20261105)
+    n, T = 900, 10
+    days = [str(d.date()) for d in pd.date_range("2025-12-01", periods=T)]
+    lay, day = rng.integers(0, 3, n), rng.integers(0, T, n)
+    chans = np.array(["@a", "@b", "@c", "@d"])
+    docs = pd.DataFrame({"actor_type": np.array(sr.LAYERS)[lay], "local_day": np.array(days)[day],
+                         "channel_or_portal": chans[rng.integers(0, 4, n)], "p_on_topic": rng.uniform(0.01, 0.99, n), "S": rng.uniform(-1, 1, n)})
+    key, size = (lay * T + day).astype(np.int64), 3 * T
+    inp = {"layer": lay, "day": day, "channel": pd.factorize(docs["channel_or_portal"])[0]}
+    w = sr.channel_weights(docs)
+    check(np.array_equal(w, am.channel_weights(inp, key, size)), "веса каналов бит в бит = channel_weights сетки")
+    hand = docs.assign(w=w).groupby(["actor_type", "local_day", "channel_or_portal"])["w"]
+    check(bool((hand.sum().round(12) == 1).all()) and bool((hand.nunique() == 1).all()), "в слой-дне канал весит 1, документы канала поровну")
+    s_in = sr.within_channel_S(docs)
+    check(np.array_equal(s_in, am.within_channel({**inp, "layer": lay}, docs["S"].to_numpy())), "S внутри канала бит в бит = within_channel сетки")
+    ok = True
+    for (a_, c_), g in docs.assign(s_in=s_in).groupby(["actor_type", "channel_or_portal"]):
+        lm = docs.loc[docs["actor_type"] == a_, "S"].mean()
+        ok = ok and np.allclose(g["s_in"], g["S"] - g["S"].mean() + lm, atol=1e-12)
+    check(ok, "S − среднее слоя × канала за окно + среднее слоя (цикл в тесте)")
+    p, S = docs["p_on_topic"].to_numpy(), docs["S"].to_numpy()
+    r = sr.deconvolution_weighted(key, p, S, w, size)
+    check(np.array_equal(r["deconv"], am.deconv(key, p, S, size, w), equal_nan=True), "взвешенная деконволюция бит в бит = deconv сетки с w")
+    one = sr.deconvolution_series_weighted(docs, np.ones(n), start=days[0], end=days[-1])
+    base = sr.deconvolution_series(docs, start=days[0], end=days[-1])
+    check(one.equals(base), "единичные веса: ряд = deconvolution_series во всех колонках")
+    und = pd.DataFrame({"actor_type": ["government"] * 4 + ["mass"] * 3, "channel_or_portal": ["@a"] * 7,
+                        "local_day": ["2025-12-01"] * 3 + ["2025-12-02"] + ["2025-12-01"] * 2 + ["2025-12-02"],
+                        "p_on_topic": [0.9, 0.2, 0.6, 0.35, 0.8, 0.3, 0.77], "S": [0.4, -0.2, 0.1, 0.81, 0.3, -0.5, 0.81]})
+    uw = sr.deconvolution_series_weighted(und, np.ones(7))
+    check(uw.equals(sr.deconvolution_series(und)) and np.isnan(at(uw, "S_mass", "2025-12-02")) and bool(at(uw, "S_gov_degenerate", "2025-12-02")),
+          "a − b ≤ GAP_MIN (входы D1): взвешенный ряд пуст и вырожден, как deconvolution_series")
+    ws = sr.deconvolution_series_weighted(docs, w, start=days[0], end=days[-1])
+    want = am.deconv(key, p, S, size, w).reshape(3, T)
+    check(all(np.array_equal(ws[sr.SERIES_NAMES[k]].to_numpy(), want[i]) for i, k in enumerate(sr.LAYERS)), "ряд equal weights по слоям = сетке")
+    check(not ws["S_mass"].equals(base["S_mass"]), "веса каналов меняют ряд (контроль)")
+    sd = synth(600, seed=13)
+    built = sr.build_all(sd, FINAL, threshold=0.6, news={"@media_b", "@unused_news"})
+    check(built["deconvolution:floor"].equals(sr.floor_variant(sr.deconvolution_series(sd))), "build_all: floor = floor_variant(deconvolution_series)")
+    check(built["deconvolution:equal_weights"].equals(sr.carry_forward(sr.deconvolution_series_weighted(sd, sr.channel_weights(sd)))),
+          "build_all: equal weights = перенос взвешенного ряда с весами каналов")
+    check(built["deconvolution:channel_fe"].equals(sr.carry_forward(sr.deconvolution_series(sd.assign(S=sr.within_channel_S(sd))))),
+          "build_all: channel FE = перенос деконволюции S внутри канала")
+    check(not built["deconvolution:channel_fe"]["S_mass"].equals(built["deconvolution"]["S_mass"])
+          and not built["deconvolution:equal_weights"]["S_gov"].equals(built["deconvolution"]["S_gov"]), "варианты отличаются от основного ряда (контроль)")
+    dg, sn = sr.deconvolution_diagnostics(built), sr.sanity(sd, built)
+    names = ("deconvolution:floor", "deconvolution:equal_weights", "deconvolution:channel_fe")
+    check(all(k in dg and k in sn["variants"] for k in names), "диагностика и сводка видят три варианта (run_variants берёт их из сводки)")
+
+
 def main(out_dir: Path | None = None) -> None:
     """Все случаи; провал - AssertionError. / Барлық жағдай; сәтсіздік - AssertionError."""
     global OUT_DIR
@@ -623,6 +693,7 @@ def main(out_dir: Path | None = None) -> None:
             d1_degenerate()
             d2_floor_variant()
             r12_offtopic()
+            r13_channel_variants()
             n1_mutants()
         print("\n" + "=" * 78)
         if FAILURES:

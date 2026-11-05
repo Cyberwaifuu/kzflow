@@ -253,6 +253,57 @@ def off_topic_series(docs: pd.DataFrame) -> pd.DataFrame:
     return carry_forward(layer_series(docs[keep], np.ones(int(keep.sum()))))
 
 
+def channel_weights(docs: pd.DataFrame) -> np.ndarray:
+    cnt = docs.groupby(["actor_type", "local_day", "channel_or_portal"], sort=False)["actor_type"].transform("size").to_numpy()
+    return 1.0 / cnt
+
+
+def within_channel_S(docs: pd.DataFrame) -> np.ndarray:
+    lay = docs["actor_type"].map({k: i for i, k in enumerate(LAYERS)}).to_numpy().astype(np.int64)
+    ch = pd.factorize(docs["channel_or_portal"])[0]
+    s = docs["S"].to_numpy(dtype=float)
+    _, ix = np.unique(lay * (int(ch.max()) + 1) + ch, return_inverse=True)
+    with np.errstate(invalid="ignore", divide="ignore"):
+        chan_mean = np.bincount(ix, s) / np.bincount(ix)
+        lay_mean = (np.bincount(lay, s, 3) / np.bincount(lay, minlength=3))[lay]
+    return s - chan_mean[ix] + lay_mean
+
+
+def deconvolution_weighted(key: np.ndarray, p: np.ndarray, s: np.ndarray, w: np.ndarray, size: int) -> dict[str, np.ndarray]:
+    """deconvolution с весами документов w - формула deconv сетки с w; при w = 1 те же числа, что deconvolution."""
+    with np.errstate(invalid="ignore", divide="ignore"):
+        sp, sp2 = np.bincount(key, w * p, size), np.bincount(key, w * p * p, size)
+        s1 = np.bincount(key, w * (1 - p), size)
+        a, b = sp2 / sp, (sp - sp2) / s1
+        r_p = np.bincount(key, w * p * s, size) / sp
+        r_1 = np.bincount(key, w * (1 - p) * s, size) / s1
+        deconv = ((1 - b) * r_p - (1 - a) * r_1) / (a - b)
+    return {"deconv": deconv, "a": a, "b": b, "sum_p": sp}
+
+
+def deconvolution_series_weighted(docs: pd.DataFrame, w: np.ndarray, *, freq: str = "D", start: str = START, end: str = END) -> pd.DataFrame:
+    idx = period_index(freq, start, end)
+    day = pd.PeriodIndex(pd.to_datetime(docs["local_day"], format="%Y-%m-%d"), freq="D")
+    if len(day) and (day.min() < pd.Period(start, "D") or day.max() > pd.Period(end, "D")):
+        raise ValueError("документы вне окна анализа")
+    n_per = len(idx)
+    lay = docs["actor_type"].map({k: i for i, k in enumerate(LAYERS)}).to_numpy()
+    key = (lay * n_per + idx.get_indexer(day.asfreq(freq))).astype(np.int64)
+    r = deconvolution_weighted(key, docs["p_on_topic"].to_numpy(dtype=float), docs["S"].to_numpy(dtype=float), np.asarray(w, dtype=float), 3 * n_per)
+    n = np.bincount(key, minlength=3 * n_per)
+    gap = r["a"] - r["b"]
+    out = pd.DataFrame(index=idx)
+    for i, k in enumerate(LAYERS):
+        sl, name, vals = slice(i * n_per, (i + 1) * n_per), SERIES_NAMES[k], r["deconv"][i * n_per:(i + 1) * n_per]
+        ok = gap[sl] > GAP_MIN
+        out[name] = np.where(ok, vals, np.nan)
+        out[f"{name}_n_docs"] = n[sl].astype(int)
+        out[f"{name}_sum_w"] = r["sum_p"][sl]
+        out[f"{name}_a"], out[f"{name}_b"], out[f"{name}_a_minus_b"] = r["a"][sl], r["b"][sl], gap[sl]
+        out[f"{name}_degenerate"] = (n[sl] > 0) & (~np.isfinite(vals) | ~ok)
+    return out
+
+
 def series(docs: pd.DataFrame, *, threshold: float | dict | None = None, freq: str = "D") -> pd.DataFrame:
     """Три ряда (+ счётчики) с переносом S_gov. / Үш қатар."""
     return carry_forward(layer_series(docs, weights_of(docs, threshold), freq=freq))
@@ -320,6 +371,7 @@ def build_all(docs: pd.DataFrame, meta: dict, *, threshold: float | dict, host_m
     out = {"main": series(docs), "hard_threshold": series(docs, threshold=threshold),
            "ru_only": series(docs[masks["ru_only"]]), "weekly": series(docs, freq="W-SUN"),
            "off_topic": off_topic_series(docs), "deconvolution": carry_forward(deconvolution_series(docs))}
+    out.update({f"{DECONV_PREFIX}floor": floor_variant(deconvolution_series(docs)), f"{DECONV_PREFIX}equal_weights": carry_forward(deconvolution_series_weighted(docs, channel_weights(docs))), f"{DECONV_PREFIX}channel_fe": carry_forward(deconvolution_series(docs.assign(S=within_channel_S(docs))))})
     for name, keep in masks.items():
         if name != "ru_only":
             out[name] = series(docs[keep])

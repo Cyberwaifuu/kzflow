@@ -55,7 +55,9 @@ SIZE_CONTROLLED = tuple(DECONV_PREFIX + v for v in ("ru_only", "no_coordinated",
 OPPOSITE_SIGNS = ("Evidence consistent with a two-step path at the pre-registered level, with opposite signs on the two steps (first step {first}, second step {second}), "
                   "implying an indirect association of {indirect}; this is temporal precedence, not proof of causation.")
 SIGN_WORD = {1: "positive", -1: "negative", 0: "zero"}
-OFFTOPIC_STATUS = "report only: calibrated before use, the rule is applied after the owner's decision on the calibration (record 2026-11-03)"
+OFFTOPIC_APPLIED = ("P1",)          # калибровка 6e96fec, запись 54b8554: (a) и (b) держат только на P1
+OFFTOPIC_STATUS = ("applied on P1 only (54b8554): an off-topic rejection on P1 with a positive main test downgrades P1 and the chain; "
+                   "on P2 the off-topic test is reported descriptively and does not downgrade, because rule (a) failed in calibration")
 BG_NOTE = "Breusch–Godfrey on the residuals of the P1 and P2 equations, orders 1–7; descriptive only, no switching rule: the inference was settled on the grid"
 
 
@@ -347,20 +349,27 @@ def breusch_godfrey(series: dict, exog=None, K: int = LAG_RANGE) -> dict:
 
 
 def offtopic_adds(fam: dict, off: dict) -> list[str]:
-    return [path for path in ("P1", "P2") if fam["holm4_" + path] and off[path]]
+    return [path for path in OFFTOPIC_APPLIED if fam["holm4_" + path] and off[path]]
+
+
+def offtopic_result(off: dict, fam: dict) -> dict:
+    """Понижение по правилу (путь и цепочка с ним, как у плацебо); P2 - описательно, с p."""
+    adds = offtopic_adds(fam, off) if fam else []
+    return {"adds": adds, "downgraded": adds + (["chain"] if adds and fam.get("holm4_chain") else []),
+            "descriptive": {"P2": {"rejected": bool(off["P2"]), "p": off["P2_p"], "applied": False}}}
 
 
 def offtopic_test(frame, fam: dict) -> dict:
     if frame is None:
-        return {"defined": False, "reason": "no off_topic series", "status": OFFTOPIC_STATUS}
+        return {"defined": False, "reason": "no off_topic series", "status": OFFTOPIC_STATUS, "adds": [], "downgraded": [], "descriptive": {}}
     series = {c: frame[c].to_numpy(dtype=float) for c in SERIES_ORDER}
     Z = np.random.default_rng(Z_SEED).standard_normal((N_Z, LAG_RANGE))
     try:
         res = chain_tests(series, Z, exog=calendar_exog(frame_periods(frame)))
     except ValueError as exc:
-        return {"defined": False, "reason": str(exc), "status": OFFTOPIC_STATUS}
+        return {"defined": False, "reason": str(exc), "status": OFFTOPIC_STATUS, "adds": [], "downgraded": [], "descriptive": {}}
     out = {"defined": True, "P1": res["P1"], "P2": res["P2"], "P1_p": res["P1_p"], "P2_p": res["P2_p"], "status": OFFTOPIC_STATUS}
-    return {**out, "adds": offtopic_adds(fam, res) if fam else []}
+    return {**out, **offtopic_result(out, fam)}
 
 
 def report_details(res: dict, series: dict, Z: np.ndarray, exog=None) -> dict:
@@ -495,6 +504,7 @@ def run(series_dir: Path, out: Path, *, variants: bool = False) -> dict:
                           "nonfinite_series": "0 (chain_tests refuses NaN/inf)"}, **res}
     off = Path(series_dir) / "off_topic.parquet"
     summary["offtopic"] = offtopic_test(read_series(off) if off.exists() else None, res[DECISION])
+    summary["downgraded_placebo_or_offtopic"] = sorted(set(res[DECISION]["downgraded"]) | set(summary["offtopic"].get("downgraded", [])))
     if variants:
         summary["variants"] = run_variants(series_dir)
         summary["variants_disagree"] = variants_disagree(res[DECISION], summary["variants"])
