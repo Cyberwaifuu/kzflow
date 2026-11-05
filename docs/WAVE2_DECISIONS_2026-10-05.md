@@ -5845,3 +5845,65 @@ Both values stand. The author noted a secondary report of 2026-10-23 quoting 16.
 - *Holm*, whole paragraph -> «Holm-4, the family {chain, D, P1, P2}, is the code brought into line with `8677fe7`, settled after stage 1 outputs were seen, when no real series existed. Known then (deviation row 14, `6b10410`): labels, relevance p, CV metrics, v5 score integrity and the first model check on the 168 agreement documents. That check reported, as aggregates of S: MSE of S 0.174 [0.124, 0.233] against the primary annotator's labels and 0.230 [0.177, 0.292] against the second annotator's (`5dbb75b`); and, in its additions (`1848733`), mean S minus mean label +0.038 against the author and +0.104 against the second annotator, mean p(+1) 0.178, MSE(S, second) - MSE(second) +0.010 [-0.054, +0.075], and on the 722 out-of-fold documents mean S minus mean label +0.023 and mean p(+1) 0.177. The choice changes no gate, and Holm-4 is the more conservative family (Holm-4 chain .307 against .404, T = 274, L1).»
 
 **4. Deviation-table header, corrected by an appended note** (`docs/DEVIATIONS_2026-11-02.md`): aggregates of S on the 168 agreement documents existed from the first model check (`5dbb75b`, 2026-11-01, before row 7), not from row 16; row 16 added the item 7 diagnostics.
+
+## Series built (author: «build the series», 2026-11-05). Build and integrity checks only; no test
+**Gate.** Final suite at `460081e`, `HF_HUB_OFFLINE=1`, AC power: pytest 3 failed, 88 passed; checks PASS 4,256, FAIL 12, NOT RUN 2 in 82 files, the same in both modes. FAIL exactly the accepted list (`test_paper_facts` S11 x7 and F2, `test_paper_refs` D7 and V1, `test_paper_figures` G7 x2); NOT RUN `test_relevance_bilstm` B1 and `test_relevance_encoders` E5 (Windows memory API).
+
+**Run.** `venv/bin/python scripts/sentiment_series.py build --scores ~/Projects/diss/cv_pinned/data/filtered/all_documents_v5_sentiment_v1.parquet`, code `460081e` (clean), 2026-11-05 16:58:16-16:58:21, exit 0, final line printed; integrity manifest 9 of 9 files. The scores file is not in the main tree at the default path, so it was read from the pinned checkout, where it was written (record of 2026-11-01, SHA-256 `051cc1e0...`, equal). Window 2025-12-01 to 2026-08-31, 274 days; v5 holds only documents of the window and `deconvolution_series` refuses any document outside it, so nothing dated 2026-09-01 or later entered. Final `xlmr_ft` scores only; `seed_scores.npz` and `fold_scores.npz` were not opened. No test, regression, correlation or plot; no S value or per-document score was printed. Outputs `logs/series_v1/` (not in git).
+
+**Inputs.**
+- v5 `data/filtered/all_documents_v5.parquet` `a726e96db679d48752be8e8f5d3ca2fd93b4ce1501e825e31bfa9a2111048d26`
+- relevance v1 `data/filtered/all_documents_v5_scored_v1.parquet` `447a71c099404854f4087c3dc821b23d969d160aaaafea8e43a0212c72bf30fb`, key `relevance_v1`, threshold 0.1861023650264916
+- sentiment `~/Projects/diss/cv_pinned/data/filtered/all_documents_v5_sentiment_v1.parquet` (pinned checkout `e484b7b`) `051cc1e0de1df057f8e19205f0f2195fb7297966566707777c5cc6e1ee6a42ac`, model `xlmr_ft`, OOF commit `e484b7b`
+- coordinated `data/filtered/coordinated_v5.parquet` `ff826f8a030cac69ed0b78cbd9cfaaf0fc1a5172b0dcd205aac263f2d8a20a22`, flagged 130
+
+| file | SHA-256 |
+|---|---|
+| `main.parquet` | `8dda9ac3960a2560109783ffa0c5d9ebf6212469ee667c6df3ac86e5792f596c` |
+| `hard_threshold.parquet` | `7a9d18bfbda5a2cd73de44818925ff59819e62a999060c3deb784ec25ebc5637` |
+| `ru_only.parquet` | `331049092368fdefd85d99fecd9c08b7440bb80b369d8e5d4b05e7af7288fb2a` |
+| `weekly.parquet` | `681138b6385e87d9ce8651a73baec27d40f027252b406443491da522e493d595` |
+| `off_topic.parquet` | `24954ba01f2fc7066a4158578b2fec3ef4e522f72bda6cbc07f4fe52aec7a6f4` |
+| `deconvolution.parquet` | `026899b1a4d1f13b560f59bd55f737bf469d54c5ac85b79c8e2f357f4e6d1f5c` |
+| `deconvolution_floor.parquet` | `8a16788d4f300fae03044ad2f457dcc260bc18c739ded21178555dc0aafc7c68` |
+| `deconvolution_equal_weights.parquet` | `1334d86ebaf9fc38834f8645970ad6b24584d619620bb438049989bf982a0f51` |
+| `deconvolution_channel_fe.parquet` | `8389518bbd9b540446d6db421359ae2bcb3261ec3d476034f4421324dce8a950` |
+| `gov_three_bodies.parquet` | `e42e063e728970201ad3655995286e41a5c5aa48e5a8c7fb3db86a3e96dba422` |
+| `no_coordinated.parquet` | `467ac4cfe5363ab0e62370443b065edf360b3eeff1de494d0e7db212899babe8` |
+| `no_charity.parquet` | `338933e9184aa3cbff91ad02221fbd266cf76f056f6c7f403ee855d845c80ff1` |
+| `host_blogger.parquet` | `13ba5493bcf6b1736a525f89b1f3e64d498d686fa5b1c9c6d28e996684964d83` |
+| `host_government.parquet` | `7b04e012dfe08d004aec6e3c884c37f8656d718f6ea4e43e9bfa0c1191e7670d` |
+| `host_news.parquet` | `5713b5f0ba6d4f71e7034523db4ecd0d6d79d3d3a3060109bdf47fb6f8b70fb0` |
+| `deconvolution_ru_only.parquet` | `aa7a8e373abd760abe165f3e3b7f1435cb7165682c527dac992533f5e14730c3` |
+| `deconvolution_gov_three_bodies.parquet` | `abae5fa372e94d0785cfc48fbdaef50fa72d7dd09f0130d10c69e2b7966a1c80` |
+| `deconvolution_no_coordinated.parquet` | `8b87e3e183225d9688628989e69017a7b086f207a8c86587771be495c1cc7fe0` |
+| `deconvolution_no_charity.parquet` | `5005576d0328b538a4ded7e930f45cb1c9640f85c1464e7d3dbe68d447f706a1` |
+| `deconvolution_host_blogger.parquet` | `71e25c8d32681c1ffb2b904b4a91191f197288a1b38dafa4e82eb5016954235b` |
+| `deconvolution_host_government.parquet` | `8bcad30f3de7372434944a0f023ddf3082809e4fa230d9519af51ab73a3ccb53` |
+| `deconvolution_host_news.parquet` | `2b808d8747709b611eaa8d6f4744ef636f83e38909c0036ac34f44293b0fae11` |
+| `series_summary.json` | `f5ca97801d521cb5482ab73f5ada35499cbaf8d793f8e072cdfaf9d1177dce27` |
+
+**Sanity.** 283,093 documents (government 26,977, blogger 44,374, mass 211,742; ru 227,943, kz 50,032, parallel 2,000, mixed 1,899, other 1,219); null p 0, null S 0; charity posts 388; 22 series.
+
+**Per series** (all three layers, daily series 274 periods, `weekly` 40 weeks). Counts are government / blogger / mass; «under» counts non-empty layer-days with a - b < 0.15 (deconvolution series only).
+
+| series | empty days | carried forward | under a - b 0.15 | missing after carry | deconvolution diagnostics: degenerate, testable |
+|---|---|---|---|---|---|
+| `main`, `hard_threshold`, `ru_only`, `weekly`, `off_topic`, `no_coordinated`, `no_charity`, `host:blogger`, `host:news` | 0 / 0 / 0 | 0 / 0 / 0 | - | 0 / 0 / 0 | - |
+| `gov_three_bodies` | 3 / 0 / 0 | 3 / 0 / 0 | - | 0 / 0 / 0 | - |
+| `host:government` | 0 / 0 / 256 | 0 / 0 / 0 | - | 0 / 0 / 256 | - |
+| `deconvolution` (primary) | 0 / 0 / 0 | 0 / 0 / 0 | 2 / 0 / 1 | 0 / 0 / 0 | no, yes |
+| `deconvolution:floor` | 0 / 0 / 0 | 2 / 0 / 1 | 2 / 0 / 1 | 0 / 0 / 0 | no, yes |
+| `deconvolution:equal_weights` | 0 / 0 / 0 | 0 / 0 / 0 | 1 / 0 / 0 | 0 / 0 / 0 | yes, yes |
+| `deconvolution:channel_fe` | 0 / 0 / 0 | 0 / 0 / 0 | 2 / 0 / 1 | 0 / 0 / 0 | no, yes |
+| `deconvolution:ru_only` | 0 / 0 / 0 | 0 / 0 / 0 | 8 / 0 / 1 | 0 / 0 / 0 | yes, yes |
+| `deconvolution:gov_three_bodies` | 3 / 0 / 0 | 4 / 0 / 0 | 45 / 0 / 1 | 0 / 0 / 0 | yes, yes |
+| `deconvolution:no_coordinated`, `deconvolution:no_charity` | 0 / 0 / 0 | 0 / 0 / 0 | 2 / 0 / 1 | 0 / 0 / 0 | no, yes |
+| `deconvolution:host:blogger` | 0 / 0 / 0 | 0 / 0 / 0 | 2 / 0 / 1 | 0 / 0 / 0 | yes, yes |
+| `deconvolution:host:news` | 0 / 0 / 0 | 0 / 0 / 0 | 2 / 0 / 9 | 0 / 0 / 0 | yes, yes |
+| `deconvolution:host:government` | 0 / 0 / 256 | 0 / 0 / 0 | 2 / 0 / 14 | 0 / 0 / 260 | yes, no |
+
+- As recorded before the build (item e, 2026-11-02): the primary has no empty layer-day, 3 of 822 layer-days under the floor (government 2, mass 1), carried in `floor`; `gov_three_bodies` has 3 empty government days; `host:government` is undefined (S_mass empty).
+- «Degenerate» is the build's descriptive flag (an empty layer-day or a - b below the full set's minimum in the same layer); for `equal_weights` the weighted a - b is not the full set's a - b. «Testable» is false only for `deconvolution:host:government`.
+
+**Guard.** The freeze guard (`d14_frozen`, `tests/test_chain_dummies_mc.py`) passed in the final suite at `460081e`; the build ran at that commit with a clean tree, so the pinned code is the code the guard checked.
