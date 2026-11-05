@@ -57,10 +57,6 @@ def role(cell: dict, path: str) -> str:
     return "null" if cell["A1" if path == "P1" else "B2"] == 0 else "true"
 
 
-def true_chain(cell: dict) -> bool:
-    return cell["A1"] != 0 and cell["B2"] != 0
-
-
 def chain_downs(fam: dict, lead: dict, adds: list[str]) -> tuple[bool, bool]:
     """Обнаруженная цепочка (Holm-4) понижена плацебо (sentiment_chain.downgraded) и off-topic (добавка на любом пути)."""
     lead_down = "chain" in sc.downgraded({**fam, **lead})
@@ -84,7 +80,7 @@ def replicate(inp: dict, cell: dict, s: int) -> dict:
     adds = adds_of(fam, off)
     lead = sc.lead_tests(series, Z, E)
     lead_down, off_down = chain_downs(fam, lead, adds)
-    return {"P1": m["P1"], "P2": m["P2"], "chain": m["chain"], "holm_chain": m["holm_chain"], "p_chain": m["p_chain"], **fam,
+    return {"seed": s, "P1": m["P1"], "P2": m["P2"], "chain": m["chain"], "holm_chain": m["holm_chain"], "p_chain": m["p_chain"], **fam,
             "off_defined": off.get("defined", True), "off_P1": off["P1"], "off_P2": off["P2"], "off_P1_p": off["P1_p"], "off_P2_p": off["P2_p"], "adds": adds,
             "lead_P1": lead["lead_P1"], "lead_P2": lead["lead_P2"], "lead_D": lead["lead_D"], "lead_down": lead_down, "off_down": off_down}
 
@@ -105,7 +101,7 @@ def summarize(rows: list[dict]) -> dict:
     rates["adds_any"] = float(np.mean([bool(r["adds"]) for r in rows]))
     det = [r for r in rows if r["holm4_chain"]]
     detected = {"n": len(det), **{k: int(sum(bool(r[k]) for r in det)) for k in ("off_P1", "off_P2", "off_down", "lead_down")},
-                "combined": int(sum(bool(r["off_down"] or r["lead_down"]) for r in det))}
+                "combined": int(sum(bool(r["off_down"] or r["lead_down"]) for r in det)), "seeds": sorted(int(r["seed"]) for r in det)}
     return {"rates": rates, "detected": detected, "off_undefined": int(sum(not r["off_defined"] for r in rows)), "given": {"P1": _given(rows, "P1", "off_P1"), "P2": _given(rows, "P2", "off_P2"),
                                       "holm4_P1": _given(rows, "holm4_P1", "off_P1"), "holm4_P2": _given(rows, "holm4_P2", "off_P2")}}
 
@@ -132,29 +128,43 @@ def _bound(cs: dict, keep, what: str, bound: float) -> dict:
         sel = [c for c in cs.values() if c["scenario"] == scn and keep(c)]
         top = max(sel, key=lambda c: c["rates"][what]) if sel else None
         out[scn] = {"cells": len(sel), "max": top["rates"][what] if top else None, "max_cell": top["key"] if top else None,
-                    "above": int(sum(c["rates"][what] > bound + 1e-12 for c in sel))}
+                    "above": int(sum(c["rates"][what] > bound + 1e-12 for c in sel)),
+                    "per_cell": [{"cell": c["key"], "rate": c["rates"][what], "n": c["replications"]} for c in sorted(sel, key=lambda c: c["key"])]}
     return {"bound": bound, "by_scenario": out, "holds": all(v["cells"] > 0 and v["above"] == 0 for v in out.values())}
+
+
+DET_KEYS = ("off_P1", "off_P2", "off_down", "lead_down", "combined")
+POOLED_CAVEAT = "pooled over the forms: rates over replication × form pairs; the forms share replications (same seeds), so n_distinct counts distinct replications"
+
+
+def _rates(tot: dict, n: int, ok: bool) -> dict:
+    out = {f"{k}_k": tot[k] for k in DET_KEYS}
+    out.update({k: tot[k] / n if ok else None for k in DET_KEYS[:-1]})
+    out["combined"] = tot["combined"] / n if ok else "not computed"
+    return out
+
+
+def _per_form(c: dict) -> dict:
+    d = c["detected"]
+    return {"n": d["n"], **_rates(d, d["n"], d["n"] >= N_MIN)}
 
 
 def _pooled(cs: dict, scn: str, cfg: str) -> dict:
     sel = [c for c in cs.values() if c["scenario"] == scn and c["config"] == cfg]
-    tot = {k: int(sum(c["detected"][k] for c in sel)) for k in ("n", "off_P1", "off_P2", "off_down", "lead_down", "combined")}
-    n, ok = tot["n"], tot["n"] >= N_MIN
-    out = {"n": n, "cells": len(sel), **{f"{k}_k": tot[k] for k in ("off_P1", "off_P2", "off_down", "lead_down", "combined")}}
-    out.update({k: tot[k] / n if ok else None for k in ("off_P1", "off_P2", "off_down", "lead_down")})
-    out["combined"] = tot["combined"] / n if ok else "not computed"
-    return out
+    tot = {k: int(sum(c["detected"][k] for c in sel)) for k in ("n", *DET_KEYS)}
+    n_distinct = len(set().union(*(c["detected"]["seeds"] for c in sel)))
+    return {"n_distinct": n_distinct, "n_pairs": tot["n"], "forms": len(sel), **_rates(tot, tot["n"], n_distinct >= N_MIN), "caveat": POOLED_CAVEAT}
 
 
 def reading(cs: dict) -> dict:
     paths = {}
     for path in ("P1", "P2"):
         a = _bound(cs, lambda c: role(c, path) == "null", f"off_{path}", OFF_NULL_MAX)
-        b = _bound(cs, true_chain, f"off_{path}", OFF_TRUE_MAX)
-        only = _bound(cs, lambda c: role(c, path) == "true" and not true_chain(c), f"off_{path}", 1.0)["by_scenario"]
-        paths[path] = {"a_null": a, "b_true_chain": b, "path_only": only, "downgrade_stays": a["holds"] and b["holds"]}
-    configs = sorted({c["config"] for c in cs.values() if true_chain(c)})
-    return {"paths": paths, "n_min": N_MIN, "detected_chains": {f"{cfg}|{scn}": _pooled(cs, scn, cfg) for cfg in configs for scn in READ_SCENARIOS}}
+        b = _bound(cs, lambda c: role(c, path) == "true", f"off_{path}", OFF_TRUE_MAX)
+        paths[path] = {"a_false": a, "b_true": b, "downgrade_stays": a["holds"] and b["holds"]}
+    configs = sorted({c["config"] for c in cs.values()})
+    return {"paths": paths, "n_min": N_MIN, "detected_chains": {"per_form": {k: _per_form(c) for k, c in sorted(cs.items())},
+                                                                "pooled": {f"{cfg}|{scn}": _pooled(cs, scn, cfg) for cfg in configs for scn in READ_SCENARIOS}}}
 
 
 def role_table(cs: dict) -> dict:

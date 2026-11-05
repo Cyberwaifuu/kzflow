@@ -87,8 +87,8 @@ def o2_replicate(a) -> None:
             r = a.replicate(inp, c, s)
             g = pm.replicate(inp, c, s)
             want = a.chain_downs(g, g, r["adds"])
-            same_lead = same_lead and all(r[k] == g[k] for k in ("lead_P1", "lead_P2", "lead_D", "holm4_chain")) and (r["lead_down"], r["off_down"]) == want
-    check(same_lead, "плацебо на том же повторении = повторению калибровки плацебо; понижения цепочки из chain_downs")
+            same_lead = same_lead and all(r[k] == g[k] for k in ("lead_P1", "lead_P2", "lead_D", "holm4_chain")) and (r["lead_down"], r["off_down"]) == want and r["seed"] == s
+    check(same_lead, "плацебо на том же повторении = повторению калибровки плацебо; понижения цепочки из chain_downs; сид повторения")
     r0 = a.replicate(tcd._inp(T=120), tcd._cell(cd, "base", 120), 9000)
     check(not r0["off_defined"] and not r0["off_P1"] and r0["adds"] == [], "пустой день blogger или mass в ряду off-topic: не определён, не отвергает")
     captured = {}
@@ -134,24 +134,30 @@ def o4_summary(a) -> None:
                 {**row, "holm4_chain": False, "chain": True, "off_P1": True, "off_P2": True, "lead_down": True, "off_down": False},
                 {**row, "holm4_chain": True, "chain": True, "off_P1": False, "off_P2": False, "lead_down": False, "off_down": False}]
     full = [{**r, "lead_P1": False, "lead_P2": False, "lead_D": False} for r in det_rows]
+    full = [{**r, "seed": 9000 + i} for i, r in enumerate(full)]
     d = a.summarize(full)["detected"]
-    check(d == {"n": 4, "off_P1": 1, "off_P2": 1, "off_down": 2, "lead_down": 2, "combined": 3}, "обнаруженные цепочки — Holm-4; счёт off-topic, плацебо и вместе")
+    check(d == {"n": 4, "off_P1": 1, "off_P2": 1, "off_down": 2, "lead_down": 2, "combined": 3, "seeds": [9000, 9001, 9002, 9004]},
+          "обнаруженные цепочки — Holm-4; счёт off-topic, плацебо и вместе; сиды повторений")
     check(len(a.guard_mismatches({"k": {"rates": {"P1": 0.1, "P2": 0.2, "chain": 0.1, "holm_chain": 0.1}}}, {"k": {"rates": {"main/HC3": {"P1": 0.1, "P2": 0.2, "chain": 0.1, "holm_chain": 0.2}}}})) == 1, "страж находит расхождение")
 
 
 def _c(key, config, scenario, A1, B2, off1, off2, det=None) -> dict:
-    return {"key": key, "config": config, "scenario": scenario, "A1": A1, "B2": B2, "rates": {"off_P1": off1, "off_P2": off2},
-            "detected": det or {"n": 0, "off_P1": 0, "off_P2": 0, "off_down": 0, "lead_down": 0, "combined": 0}}
+    return {"key": key, "config": config, "scenario": scenario, "A1": A1, "B2": B2, "replications": 1000, "rates": {"off_P1": off1, "off_P2": off2},
+            "detected": det or {"n": 0, "off_P1": 0, "off_P2": 0, "off_down": 0, "lead_down": 0, "combined": 0, "seeds": []}}
+
+
+def _det(n, o1, o2, od, ld, cb, seeds) -> dict:
+    return {"n": n, "off_P1": o1, "off_P2": o2, "off_down": od, "lead_down": ld, "combined": cb, "seeds": list(seeds)}
 
 
 def _cs(**over) -> dict:
     out = {}
     for scn in ("base", "model_cv", "model_check"):
         out[f"N0_{scn}"] = _c(f"N0_{scn}", "N0", scn, 0, 0, 0.05, 0.05)
-        out[f"N1_{scn}"] = _c(f"N1_{scn}", "N1", scn, 0, 0.2, 0.06, 0.5)       # P2 истинен только на своём пути
-        out[f"N2_{scn}"] = _c(f"N2_{scn}", "N2", scn, 0.35, 0, 0.5, 0.06)      # P1 истинен только на своём пути
-        out[f"P_{scn}"] = _c(f"P_{scn}", "P", scn, 0.35, 0.2, 0.09, 0.09, {"n": 30, "off_P1": 3, "off_P2": 6, "off_down": 9, "lead_down": 3, "combined": 10})
-        out[f"M_{scn}"] = _c(f"M_{scn}", "M", scn, 0.35, 0.2, 0.08, 0.08, {"n": 29, "off_P1": 1, "off_P2": 1, "off_down": 2, "lead_down": 1, "combined": 3})
+        out[f"N1_{scn}"] = _c(f"N1_{scn}", "N1", scn, 0, 0.2, 0.06, 0.09)      # только P2 истинен
+        out[f"N2_{scn}"] = _c(f"N2_{scn}", "N2", scn, 0.35, 0, 0.09, 0.06)     # только P1 истинен
+        out[f"P_{scn}"] = _c(f"P_{scn}", "P", scn, 0.35, 0.2, 0.09, 0.09, _det(30, 3, 6, 9, 3, 10, range(30)))
+        out[f"M_{scn}"] = _c(f"M_{scn}", "M", scn, 0.35, 0.2, 0.08, 0.08, _det(29, 1, 1, 2, 1, 3, range(29)))
     for k, v in over.items():
         key, what = k.rsplit("__", 1)
         out[key] = {**out[key], "rates": {**out[key]["rates"], what: v}}
@@ -161,26 +167,40 @@ def _cs(**over) -> dict:
 def o5_reading(a) -> None:
     check(a.OFF_NULL_MAX == 0.075 and a.OFF_TRUE_MAX == 0.10 and a.N_MIN == 30 and a.READ_SCENARIOS == ("base", "model_cv", "model_check"), "пороги правила 2e3a4d3")
     r = a.reading(_cs())
-    check(r["paths"]["P1"]["downgrade_stays"] and r["paths"]["P2"]["downgrade_stays"], "(a) и (b) держат: понижение остаётся; путь-только ячейки (0.5) вне правила")
-    check(r["paths"]["P1"]["a_null"]["by_scenario"]["base"]["cells"] == 2 and r["paths"]["P2"]["a_null"]["by_scenario"]["base"]["cells"] == 2
-          and r["paths"]["P1"]["b_true_chain"]["by_scenario"]["base"]["cells"] == 2 and r["paths"]["P1"]["path_only"]["base"]["max"] == 0.5,
-          "нулевые ячейки P1: N0, N1; P2: N0, N2; истинная цепочка: P, M; путь-только — описательно")
+    check(r["paths"]["P1"]["downgrade_stays"] and r["paths"]["P2"]["downgrade_stays"], "(a) и (b) держат: понижение остаётся")
+    pa, pb = r["paths"]["P1"]["a_false"]["by_scenario"]["base"], r["paths"]["P1"]["b_true"]["by_scenario"]["base"]
+    qa, qb = r["paths"]["P2"]["a_false"]["by_scenario"]["base"], r["paths"]["P2"]["b_true"]["by_scenario"]["base"]
+    check([x["cell"] for x in pa["per_cell"]] == ["N0_base", "N1_base"] and [x["cell"] for x in pb["per_cell"]] == ["M_base", "N2_base", "P_base"]
+          and [x["cell"] for x in qa["per_cell"]] == ["N0_base", "N2_base"] and [x["cell"] for x in qb["per_cell"]] == ["M_base", "N1_base", "P_base"]
+          and "path_only" not in r["paths"]["P1"], "(a): путь ложен, в т. ч. истинен только другой; (b): путь истинен, цепочка и один путь; описательных нет")
+    check(pb["per_cell"][0] == {"cell": "M_base", "rate": 0.08, "n": 1000}, "по ячейке: доля и n")
+    f4 = a.reading(_cs(N1_base__off_P2=0.101))
+    check(not f4["paths"]["P2"]["downgrade_stays"] and f4["paths"]["P2"]["b_true"]["by_scenario"]["base"]["max_cell"] == "N1_base" and f4["paths"]["P1"]["downgrade_stays"],
+          "(b) нарушено в ячейке одного пути: понижение P2 не применяется")
     edge = a.reading(_cs(N1_model_cv__off_P1=0.075, P_model_check__off_P2=0.10))
     check(edge["paths"]["P1"]["downgrade_stays"] and edge["paths"]["P2"]["downgrade_stays"], "границы включены: 0.075 и 0.10")
     f1 = a.reading(_cs(N1_model_cv__off_P1=0.076))
     f2 = a.reading(_cs(M_model_check__off_P2=0.101))
-    check(not f1["paths"]["P1"]["downgrade_stays"] and f1["paths"]["P2"]["downgrade_stays"] and not f1["paths"]["P1"]["a_null"]["holds"]
-          and f1["paths"]["P1"]["a_null"]["by_scenario"]["model_cv"]["max_cell"] == "N1_model_cv",
+    check(not f1["paths"]["P1"]["downgrade_stays"] and f1["paths"]["P2"]["downgrade_stays"] and not f1["paths"]["P1"]["a_false"]["holds"]
+          and f1["paths"]["P1"]["a_false"]["by_scenario"]["model_cv"]["max_cell"] == "N1_model_cv",
           "(a) нарушено на нижней границе: понижение P1 не применяется, P2 — по своему правилу")
-    check(not f2["paths"]["P2"]["downgrade_stays"] and not f2["paths"]["P2"]["b_true_chain"]["holds"] and f2["paths"]["P1"]["downgrade_stays"], "(b) нарушено: понижение P2 не применяется")
+    check(not f2["paths"]["P2"]["downgrade_stays"] and not f2["paths"]["P2"]["b_true"]["holds"] and f2["paths"]["P1"]["downgrade_stays"], "(b) нарушено: понижение P2 не применяется")
     f3 = a.reading(_cs(N0_base__off_P1=0.09))
     check(not f3["paths"]["P1"]["downgrade_stays"], "(a) в base")
     miss = {k: v for k, v in _cs().items() if v["scenario"] != "model_check"}
     check(not a.reading(miss)["paths"]["P1"]["downgrade_stays"], "нет ячеек нижней границы — правило не выполнено")
-    d = r["detected_chains"]
-    check(d["P|base"]["n"] == 30 and d["P|base"]["off_P1"] == 0.1 and d["P|base"]["off_P2"] == 0.2 and abs(d["P|base"]["combined"] - 1 / 3) < 1e-12 and d["P|base"]["lead_down"] == 0.1,
-          "доли среди обнаруженных цепочек при n ≥ 30, вместе — из тех же повторений")
-    check(d["M|base"]["n"] == 29 and d["M|base"]["off_P1"] is None and d["M|base"]["combined"] == "not computed" and d["M|base"]["combined_k"] == 3, "n < 30: доли нет, «not computed», счёт остаётся")
+    d = r["detected_chains"]["per_form"]
+    check(d["P_base"]["n"] == 30 and d["P_base"]["off_P1"] == 0.1 and d["P_base"]["off_P2"] == 0.2 and abs(d["P_base"]["combined"] - 1 / 3) < 1e-12 and d["P_base"]["lead_down"] == 0.1,
+          "по форме: доли среди обнаруженных цепочек при n ≥ 30, вместе — из тех же повторений")
+    check(d["M_base"]["n"] == 29 and d["M_base"]["off_P1"] is None and d["M_base"]["combined"] == "not computed" and d["M_base"]["combined_k"] == 3, "n < 30: доли нет, «not computed», счёт остаётся")
+    cs = _cs()
+    cs["P_L5_base"] = _c("P_L5_base", "P", "base", 0.35, 0.2, 0.09, 0.09, _det(20, 2, 2, 4, 2, 5, range(10, 30)))
+    cs["P_U_base"] = _c("P_U_base", "P", "base", 0.35, 0.2, 0.09, 0.09, _det(10, 1, 1, 2, 1, 3, range(30, 40)))
+    pl = a.reading(cs)["detected_chains"]["pooled"]["P|base"]
+    check(pl["n_distinct"] == 40 and pl["n_pairs"] == 60 and abs(pl["combined"] - 18 / 60) < 1e-12 and "caveat" in pl and "share replications" in pl["caveat"],
+          "общий ряд по формам: n — различные повторения, доля по парам, с оговоркой")
+    m = a.reading(_cs())["detected_chains"]["pooled"]["M|base"]
+    check(m["n_distinct"] == 29 and m["combined"] == "not computed" and m["off_P1"] is None, "общий ряд: n различных < 30 — «not computed»")
 
 
 def o6_placebo_guard(a) -> None:
@@ -204,7 +224,9 @@ MUTANTS = [("p ≤ P_OFF", "m = p < P_OFF", "m = p <= P_OFF", o1_series),
            ("обнаружение без поправки", "det = [r for r in rows if r[\"holm4_chain\"]]", "det = [r for r in rows if r[\"chain\"]]", o4_summary),
            ("(b) 0.11", "OFF_TRUE_MAX = 0.10", "OFF_TRUE_MAX = 0.11", o5_reading),
            ("(a) по порогу (b)", "_bound(cs, lambda c: role(c, path) == \"null\", f\"off_{path}\", OFF_NULL_MAX)", "_bound(cs, lambda c: role(c, path) == \"null\", f\"off_{path}\", OFF_TRUE_MAX)", o5_reading),
-           ("истинная цепочка — любой путь", "return cell[\"A1\"] != 0 and cell[\"B2\"] != 0", "return cell[\"A1\"] != 0 or cell[\"B2\"] != 0", o5_reading),
+           ("(a) без ячеек другого пути", "_bound(cs, lambda c: role(c, path) == \"null\", f\"off_{path}\", OFF_NULL_MAX)", "_bound(cs, lambda c: c[\"A1\"] == 0 and c[\"B2\"] == 0, f\"off_{path}\", OFF_NULL_MAX)", o5_reading),
+           ("(b) только ячейки цепочки", "_bound(cs, lambda c: role(c, path) == \"true\", f\"off_{path}\", OFF_TRUE_MAX)", "_bound(cs, lambda c: c[\"A1\"] != 0 and c[\"B2\"] != 0, f\"off_{path}\", OFF_TRUE_MAX)", o5_reading),
+           ("n — пары повторение × форма", "len(set().union(*(c[\"detected\"][\"seeds\"] for c in sel)))", "sum(len(c[\"detected\"][\"seeds\"]) for c in sel)", o5_reading),
            ("n ≥ 29", "N_MIN = 30", "N_MIN = 29", o5_reading),
            ("сценарий не обязателен", "v[\"cells\"] > 0 and v[\"above\"] == 0", "v[\"above\"] == 0", o5_reading),
            ("страж плацебо молчит", "if c[\"rates\"][w] != placebo[k][\"rates\"][w]", "if False", o6_placebo_guard)]
