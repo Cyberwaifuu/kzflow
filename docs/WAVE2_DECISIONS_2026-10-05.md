@@ -6125,3 +6125,21 @@ No row is now class (i) or in the report and not computed, except «variants dis
 - decisions: Holm-4 over {chain, D, P1, P2}, the production `family_decisions`; no CBB, no TOST, no placebo;
 - **not size-controlled** (never simulated in the grid), so it is reported next to the primary and, by item 14 («A different outcome under Holm-4 or a different sign of C7 in a size-controlled variant, or in a seed variant, makes the claim fragile»), **does not count toward fragility.**
 - Check before it is used: with 7 lags in place of 8 the same code must reproduce the primary's P1, P2 and D (statistic and p) exactly.
+
+## Toda-Yamamoto variant run once; persistence, post hoc (2026-11-05)
+**2. Run.** `venv/bin/python scripts/chain_ty.py --series-dir logs/series_v1 --chain logs/chain_v1/chain_test.json --out logs/chain_v1/chain_ty.json`, code `2a1870b` (clean), on `deconvolution.parquet` (`026899b1...`) of `335f6be`; 2026-11-05 18:18:41-18:18:42, exit 0; integrity manifest 9 of 9. Check passed: with 7 lags the same code reproduced the primary P1, P2, D and chain exactly. Output `logs/chain_v1/chain_ty.json` (not in git), SHA-256 `52cf583a08ddf36e9b515a6e33480e93480c2cfe402ffd803915e34b5270313f`. 266 rows, 31 regressors. **Not size-controlled; does not count toward fragility.**
+
+| test | max \|t\| over lags 1-7 | p | Holm-4 | primary p | differs from the primary |
+|---|---|---|---|---|---|
+| P1 | 2.050 | .2310 | not rejected | .1704 | no |
+| P2 | 1.527 | .5864 | not rejected | .6162 | no |
+| D | 1.894 | .3110 | not rejected | .2444 | no |
+| chain (IUT) | - | .5864 | not rejected | .6162 | no |
+
+Holm-4 outcome `nothing`, as the primary: «The chain was not detected. This is not evidence of absence.»
+
+**3. Post hoc, descriptive, no decision.**
+- **ρ in the grid's AR cells is error autocorrelation:** AR(1) errors ν and u in the S_blog and S_mass equations of the DGP (`am.dgp_ar`: `ar_errors(n, 0.18, ρ)`, `ar_errors(n, 0.15, ρ)`), ρ ∈ {0.2, 0.5, 0.8}, innovation SD scaled so the stationary error SD stays. On the real residuals this is what Ljung-Box (no flag) and Breusch-Godfrey (p >= .320) address.
+- **Persistence of the latent series in the grid's DGP** (`t.dgp_chain`, own-lag coefficients before clipping and inputs): S_gov AR(1) 0.6 in every cell; S_blog own lag 0.3 (base), and with AR(1) errors the implied own-lag sum 0.3 + ρ - 0.3ρ: 0.44, 0.65, 0.86 at ρ = 0.2, 0.5, 0.8; S_mass no own lag (base 0), with AR(1) errors ρ: 0.2, 0.5, 0.8.
+- **Real series, AR(7) with a constant and the six dummies, sum of the own-lag coefficients:** S_gov 0.379, S_blog 0.376, S_mass 0.381.
+- **No real series is more persistent than the most persistent latent process the grid simulated in its layer** (S_gov 0.6; S_blog up to 0.86; S_mass up to 0.8). Limit of the comparison: the grid stored no persistence of its simulated observed series, and estimation noise in a deconvolution series lowers its measured persistence, so the real observed sums are set against latent values.
