@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 import time
@@ -24,8 +25,11 @@ import sentiment_series as ss  # noqa: E402
 import stage_done as sd  # noqa: E402
 import test_sentiment_estimate as t  # noqa: E402
 
-OUT_DIR = PROJECT_ROOT / "logs" / "estimation_mc" / "offtopic"
-SUMMARY = PROJECT_ROOT / "logs" / "estimation_mc" / "offtopic_calibration.json"
+OUT_DIR = PROJECT_ROOT / "logs" / "estimation_mc" / "offtopic_applied"
+SUMMARY = PROJECT_ROOT / "logs" / "estimation_mc" / "offtopic_calibration_applied.json"
+REFERENCE = PROJECT_ROOT / "logs" / "estimation_mc" / "offtopic_calibration.json"          # прогон 6e96fec, запись 54b8554
+REFERENCE_SHA256 = "f4d9bc6c118ac3a41fd585a98579a772b762e9590c9553523ff1c05aa840839e"
+COMBINED_LABEL = "as run at 6e96fec, not applied"
 P_OFF = ss.P_OFF
 REPS = 1000
 SEED0 = cd.SEED0
@@ -101,7 +105,8 @@ def summarize(rows: list[dict]) -> dict:
     rates["adds_any"] = float(np.mean([bool(r["adds"]) for r in rows]))
     det = [r for r in rows if r["holm4_chain"]]
     detected = {"n": len(det), **{k: int(sum(bool(r[k]) for r in det)) for k in ("off_P1", "off_P2", "off_down", "lead_down")},
-                "combined": int(sum(bool(r["off_down"] or r["lead_down"]) for r in det)), "seeds": sorted(int(r["seed"]) for r in det)}
+                "combined": int(sum(bool(r["off_down"] or r["lead_down"]) for r in det)),
+                "applied": int(sum(bool(r["off_P1"] or r["lead_down"]) for r in det)), "seeds": sorted(int(r["seed"]) for r in det)}
     return {"rates": rates, "detected": detected, "off_undefined": int(sum(not r["off_defined"] for r in rows)), "given": {"P1": _given(rows, "P1", "off_P1"), "P2": _given(rows, "P2", "off_P2"),
                                       "holm4_P1": _given(rows, "holm4_P1", "off_P1"), "holm4_P2": _given(rows, "holm4_P2", "off_P2")}}
 
@@ -122,6 +127,25 @@ def placebo_mismatches(got: dict, placebo: dict) -> list[dict]:
             for k, c in got.items() for w in PLACEBO_GUARDED if c["rates"][w] != placebo[k]["rates"][w]]
 
 
+def reference_mismatches(new: dict, old: dict) -> list[dict]:
+    out = []
+    for key, oc in old.items():
+        nc = new.get(key)
+        if nc is None:
+            out.append({"cell": key, "what": "missing"})
+            continue
+        for k in oc:
+            if k == "seconds":
+                continue
+            if k == "detected":
+                out += [{"cell": key, "what": f"detected.{dk}"} for dk, dv in oc[k].items() if nc[k].get(dk) != dv]
+                continue
+            sub = nc.get(k)
+            if sub != oc.get(k):
+                out.append({"cell": key, "what": k})
+    return out
+
+
 def _bound(cs: dict, keep, what: str, bound: float) -> dict:
     out = {}
     for scn in READ_SCENARIOS:
@@ -133,14 +157,16 @@ def _bound(cs: dict, keep, what: str, bound: float) -> dict:
     return {"bound": bound, "by_scenario": out, "holds": all(v["cells"] > 0 and v["above"] == 0 for v in out.values())}
 
 
-DET_KEYS = ("off_P1", "off_P2", "off_down", "lead_down", "combined")
+DET_KEYS = ("off_P1", "off_P2", "off_down", "lead_down", "combined", "applied")
+NOT_COMPUTED = ("combined", "applied")
 POOLED_CAVEAT = "pooled over the forms: rates over replication × form pairs; the forms share replications (same seeds), so n_distinct counts distinct replications"
 
 
 def _rates(tot: dict, n: int, ok: bool) -> dict:
+    """combined - оба пути, как при 6e96fec (не применяется); applied - off-topic P1 или плацебо, правило production."""
     out = {f"{k}_k": tot[k] for k in DET_KEYS}
-    out.update({k: tot[k] / n if ok else None for k in DET_KEYS[:-1]})
-    out["combined"] = tot["combined"] / n if ok else "not computed"
+    out.update({k: tot[k] / n if ok else ("not computed" if k in NOT_COMPUTED else None) for k in DET_KEYS})
+    out["combined_label"] = COMBINED_LABEL
     return out
 
 
@@ -222,15 +248,21 @@ def cmd_merge() -> int:
         raise SystemExit(f"нет ячеек: {len(miss)}, напр. {miss[:5]}")
     bad = guard_mismatches(res, json.loads(pm.GRID_SUMMARY.read_text(encoding="utf-8"))["cells"])
     bad_pl = placebo_mismatches(res, json.loads(PLACEBO_SUMMARY.read_text(encoding="utf-8"))["cells"])
+    ref_bytes = REFERENCE.read_bytes()
+    ref_sha = hashlib.sha256(ref_bytes).hexdigest()
+    ref_bad = reference_mismatches(res, json.loads(ref_bytes)["cells"]) if ref_sha == REFERENCE_SHA256 else []
     out = {"run_identity": identity, "replications_per_cell": REPS, "seeds": [SEED0, SEED0 + REPS - 1], "cells_total": len(res), "p_off": P_OFF,
-           "guard_mismatches": bad, "placebo_mismatches": bad_pl, "reading": reading(res), "roles": role_table(res),
+           "guard_mismatches": bad, "placebo_mismatches": bad_pl,
+           "reference": {"file": REFERENCE.name, "sha256": ref_sha, "sha256_ok": ref_sha == REFERENCE_SHA256, "mismatches": len(ref_bad), "first": ref_bad[:10]},
+           "reading": reading(res), "roles": role_table(res),
            "seconds_total": round(sum(c["seconds"] for c in res.values()), 1), "cells": res,
            "limit": "off-topic S in the scheme: daily mood shared by the three layers plus noise; model error changes only on-topic S",
            "assumption": "off-topic mood shared by the three layers is an assumption of the DGP; no data have checked it"}
     rv.write_summary(out, SUMMARY)
-    print(json.dumps({"cells": len(res), "guard_mismatches": len(bad), "placebo_mismatches": len(bad_pl),
-                      "downgrade_stays": {k: v["downgrade_stays"] for k, v in out["reading"]["paths"].items()}}))
-    sd.verified("offtopic merge", ([f"расхождений с сеткой: {len(bad)}"] if bad else []) + ([f"расхождений с плацебо: {len(bad_pl)}"] if bad_pl else []))
+    print(json.dumps({"cells": len(res), "guard_mismatches": len(bad), "placebo_mismatches": len(bad_pl), "reference_sha256_ok": ref_sha == REFERENCE_SHA256,
+                      "reference_mismatches": len(ref_bad), "downgrade_stays": {k: v["downgrade_stays"] for k, v in out["reading"]["paths"].items()}}))
+    sd.verified("offtopic merge", ([f"расхождений с сеткой: {len(bad)}"] if bad else []) + ([f"расхождений с плацебо: {len(bad_pl)}"] if bad_pl else [])
+                + ([] if ref_sha == REFERENCE_SHA256 else [f"эталон 6e96fec: sha256 {ref_sha}"]) + ([f"расхождений с 6e96fec: {len(ref_bad)}"] if ref_bad else []))
     return 0
 
 

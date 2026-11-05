@@ -132,22 +132,23 @@ def o4_summary(a) -> None:
                 {**row, "holm4_chain": True, "chain": True, "off_P1": False, "off_P2": False, "lead_down": True, "off_down": False},
                 {**row, "holm4_chain": True, "chain": True, "off_P1": False, "off_P2": True, "lead_down": True, "off_down": True},
                 {**row, "holm4_chain": False, "chain": True, "off_P1": True, "off_P2": True, "lead_down": True, "off_down": False},
-                {**row, "holm4_chain": True, "chain": True, "off_P1": False, "off_P2": False, "lead_down": False, "off_down": False}]
+                {**row, "holm4_chain": True, "chain": True, "off_P1": False, "off_P2": False, "lead_down": False, "off_down": False},
+                {**row, "holm4_chain": True, "chain": True, "off_P1": False, "off_P2": True, "lead_down": False, "off_down": True}]
     full = [{**r, "lead_P1": False, "lead_P2": False, "lead_D": False} for r in det_rows]
     full = [{**r, "seed": 9000 + i} for i, r in enumerate(full)]
     d = a.summarize(full)["detected"]
-    check(d == {"n": 4, "off_P1": 1, "off_P2": 1, "off_down": 2, "lead_down": 2, "combined": 3, "seeds": [9000, 9001, 9002, 9004]},
-          "обнаруженные цепочки — Holm-4; счёт off-topic, плацебо и вместе; сиды повторений")
+    check(d == {"n": 5, "off_P1": 1, "off_P2": 2, "off_down": 3, "lead_down": 2, "combined": 4, "applied": 3, "seeds": [9000, 9001, 9002, 9004, 9005]},
+          "обнаруженные цепочки — Holm-4; счёт off-topic, плацебо, вместе (оба пути) и по правилу (off-topic P1 или плацебо); сиды повторений")
     check(len(a.guard_mismatches({"k": {"rates": {"P1": 0.1, "P2": 0.2, "chain": 0.1, "holm_chain": 0.1}}}, {"k": {"rates": {"main/HC3": {"P1": 0.1, "P2": 0.2, "chain": 0.1, "holm_chain": 0.2}}}})) == 1, "страж находит расхождение")
 
 
 def _c(key, config, scenario, A1, B2, off1, off2, det=None) -> dict:
     return {"key": key, "config": config, "scenario": scenario, "A1": A1, "B2": B2, "replications": 1000, "rates": {"off_P1": off1, "off_P2": off2},
-            "detected": det or {"n": 0, "off_P1": 0, "off_P2": 0, "off_down": 0, "lead_down": 0, "combined": 0, "seeds": []}}
+            "detected": det or {"n": 0, "off_P1": 0, "off_P2": 0, "off_down": 0, "lead_down": 0, "combined": 0, "applied": 0, "seeds": []}}
 
 
-def _det(n, o1, o2, od, ld, cb, seeds) -> dict:
-    return {"n": n, "off_P1": o1, "off_P2": o2, "off_down": od, "lead_down": ld, "combined": cb, "seeds": list(seeds)}
+def _det(n, o1, o2, od, ld, cb, ap, seeds) -> dict:
+    return {"n": n, "off_P1": o1, "off_P2": o2, "off_down": od, "lead_down": ld, "combined": cb, "applied": ap, "seeds": list(seeds)}
 
 
 def _cs(**over) -> dict:
@@ -156,8 +157,8 @@ def _cs(**over) -> dict:
         out[f"N0_{scn}"] = _c(f"N0_{scn}", "N0", scn, 0, 0, 0.05, 0.05)
         out[f"N1_{scn}"] = _c(f"N1_{scn}", "N1", scn, 0, 0.2, 0.06, 0.09)      # только P2 истинен
         out[f"N2_{scn}"] = _c(f"N2_{scn}", "N2", scn, 0.35, 0, 0.09, 0.06)     # только P1 истинен
-        out[f"P_{scn}"] = _c(f"P_{scn}", "P", scn, 0.35, 0.2, 0.09, 0.09, _det(30, 3, 6, 9, 3, 10, range(30)))
-        out[f"M_{scn}"] = _c(f"M_{scn}", "M", scn, 0.35, 0.2, 0.08, 0.08, _det(29, 1, 1, 2, 1, 3, range(29)))
+        out[f"P_{scn}"] = _c(f"P_{scn}", "P", scn, 0.35, 0.2, 0.09, 0.09, _det(30, 3, 6, 9, 3, 10, 6, range(30)))
+        out[f"M_{scn}"] = _c(f"M_{scn}", "M", scn, 0.35, 0.2, 0.08, 0.08, _det(29, 1, 1, 2, 1, 3, 2, range(29)))
     for k, v in over.items():
         key, what = k.rsplit("__", 1)
         out[key] = {**out[key], "rates": {**out[key]["rates"], what: v}}
@@ -193,11 +194,15 @@ def o5_reading(a) -> None:
     check(d["P_base"]["n"] == 30 and d["P_base"]["off_P1"] == 0.1 and d["P_base"]["off_P2"] == 0.2 and abs(d["P_base"]["combined"] - 1 / 3) < 1e-12 and d["P_base"]["lead_down"] == 0.1,
           "по форме: доли среди обнаруженных цепочек при n ≥ 30, вместе — из тех же повторений")
     check(d["M_base"]["n"] == 29 and d["M_base"]["off_P1"] is None and d["M_base"]["combined"] == "not computed" and d["M_base"]["combined_k"] == 3, "n < 30: доли нет, «not computed», счёт остаётся")
+    check(d["P_base"]["applied"] == 0.2 and d["P_base"]["applied_k"] == 6 and d["M_base"]["applied"] == "not computed" and d["M_base"]["applied_k"] == 2,
+          "по правилу (off-topic P1 или плацебо): доля при n ≥ 30, иначе «not computed»")
+    check(d["P_base"]["combined_label"] == "as run at 6e96fec, not applied" == a.COMBINED_LABEL, "столбец обоих путей помечен")
     cs = _cs()
-    cs["P_L5_base"] = _c("P_L5_base", "P", "base", 0.35, 0.2, 0.09, 0.09, _det(20, 2, 2, 4, 2, 5, range(10, 30)))
-    cs["P_U_base"] = _c("P_U_base", "P", "base", 0.35, 0.2, 0.09, 0.09, _det(10, 1, 1, 2, 1, 3, range(30, 40)))
+    cs["P_L5_base"] = _c("P_L5_base", "P", "base", 0.35, 0.2, 0.09, 0.09, _det(20, 2, 2, 4, 2, 5, 4, range(10, 30)))
+    cs["P_U_base"] = _c("P_U_base", "P", "base", 0.35, 0.2, 0.09, 0.09, _det(10, 1, 1, 2, 1, 3, 2, range(30, 40)))
     pl = a.reading(cs)["detected_chains"]["pooled"]["P|base"]
-    check(pl["n_distinct"] == 40 and pl["n_pairs"] == 60 and abs(pl["combined"] - 18 / 60) < 1e-12 and "caveat" in pl and "share replications" in pl["caveat"],
+    check(pl["n_distinct"] == 40 and pl["n_pairs"] == 60 and abs(pl["combined"] - 18 / 60) < 1e-12 and abs(pl["applied"] - 12 / 60) < 1e-12
+          and "caveat" in pl and "share replications" in pl["caveat"] and pl["combined_label"] == a.COMBINED_LABEL,
           "общий ряд по формам: n — различные повторения, доля по парам, с оговоркой")
     m = a.reading(_cs())["detected_chains"]["pooled"]["M|base"]
     check(m["n_distinct"] == 29 and m["combined"] == "not computed" and m["off_P1"] is None, "общий ряд: n различных < 30 — «not computed»")
@@ -211,8 +216,24 @@ def o6_placebo_guard(a) -> None:
     check(a.PLACEBO_GUARDED == ("holm4_chain", "lead_P1", "lead_P2", "lead_D") and a.PLACEBO_SUMMARY == pm.SUMMARY, "страж сверяет с placebo_calibration.json")
 
 
+def o7_reference(a) -> None:
+    check(a.REFERENCE == PROJECT_ROOT / "logs" / "estimation_mc" / "offtopic_calibration.json"
+          and a.REFERENCE_SHA256 == "f4d9bc6c118ac3a41fd585a98579a772b762e9590c9553523ff1c05aa840839e", "эталон — сводка 6e96fec с её sha256")
+    check(a.SUMMARY != a.REFERENCE and a.OUT_DIR != PROJECT_ROOT / "logs" / "estimation_mc" / "offtopic", "перезапуск пишет в свои файлы: выходы 6e96fec не затираются")
+    old = {"k": {"key": "k", "seconds": 1.0, "rates": {"off_P1": 0.04, "lead_P1": 0.03}, "off_undefined": 0, "given": {"P1": {"n": 5, "rate": 0.2}},
+                 "detected": {"n": 3, "off_P1": 1, "combined": 2, "seeds": [1, 2, 3]}}}
+    new = {"k": {**old["k"], "seconds": 9.0, "detected": {**old["k"]["detected"], "applied": 2}}}
+    check(a.reference_mismatches(new, old) == [], "те же счётчики: 0; новый счётчик и время не сравниваются")
+    bad_r = {"k": {**new["k"], "rates": {**new["k"]["rates"], "off_P1": 0.041}}}
+    bad_d = {"k": {**new["k"], "detected": {**new["k"]["detected"], "combined": 3}}}
+    bad_g = {"k": {**new["k"], "given": {"P1": {"n": 5, "rate": 0.4}}}}
+    check(len(a.reference_mismatches(bad_r, old)) == 1 and len(a.reference_mismatches(bad_d, old)) == 1 and len(a.reference_mismatches(bad_g, old)) == 1,
+          "расхождение доли, счётчика обнаруженных цепочек и условной доли находится")
+    check(len(a.reference_mismatches({}, old)) == 1, "нет ячейки — расхождение")
+
+
 GROUPS = (("O1 ряд", o1_series), ("O2 повторение", o2_replicate), ("O2b понижения цепочки", o2b_downs), ("O3 ячейки", o3_cells), ("O4 сводка", o4_summary),
-          ("O5 правило чтения", o5_reading), ("O6 страж плацебо", o6_placebo_guard))
+          ("O5 правило чтения", o5_reading), ("O6 страж плацебо", o6_placebo_guard), ("O7 перезапуск", o7_reference))
 MUTANTS = [("p ≤ P_OFF", "m = p < P_OFF", "m = p <= P_OFF", o1_series),
            ("без переноса S_gov", "out[0] = pd.Series(out[0]).ffill().to_numpy()", "out[0] = out[0]", o1_series),
            ("off-topic без дамми", "off = sc.chain_tests(oser, Z, exog=E)", "off = sc.chain_tests(oser, Z)", o2_replicate),
@@ -229,6 +250,9 @@ MUTANTS = [("p ≤ P_OFF", "m = p < P_OFF", "m = p <= P_OFF", o1_series),
            ("n — пары повторение × форма", "len(set().union(*(c[\"detected\"][\"seeds\"] for c in sel)))", "sum(len(c[\"detected\"][\"seeds\"]) for c in sel)", o5_reading),
            ("n ≥ 29", "N_MIN = 30", "N_MIN = 29", o5_reading),
            ("сценарий не обязателен", "v[\"cells\"] > 0 and v[\"above\"] == 0", "v[\"above\"] == 0", o5_reading),
+           ("по правилу — оба пути", 'bool(r["off_P1"] or r["lead_down"])', 'bool(r["off_down"] or r["lead_down"])', o4_summary),
+           ("эталон молчит о счётчиках", "if sub != oc.get(k):", "if False:", o7_reference),
+           ("эталон без обнаруженных цепочек", "if k == \"detected\":", "if k == \"detected\" and False:", o7_reference),
            ("страж плацебо молчит", "if c[\"rates\"][w] != placebo[k][\"rates\"][w]", "if False", o6_placebo_guard)]
 
 
