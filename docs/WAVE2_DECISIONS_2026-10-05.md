@@ -5686,3 +5686,27 @@ n = 1,000 in every cell.
 - **P1: the recorded downgrade stays.** (a) and (b) hold in base and at both lower bounds.
 - **P2: the off-topic test is reported descriptively and its downgrade is not applied,** because (a) fails: all 8 cells where P2 is false exceed 0.075 in base and at both lower bounds. Recorded as a deviation decided before any series (deviation table, row 24).
 - **Production:** `scripts/sentiment_chain.py` still carries the off-topic test as report only (`OFFTOPIC_STATUS`); applying the P1 downgrade and labelling P2 descriptive is a code change to be made test-first before any series.
+
+## Off-topic calibration: applied combined rate, the lead-placebo rates of the two calibrations, P2's off-topic size, commit discipline (2026-11-05). After its outputs were seen, before any series
+**1. Combined rate under the rule as it applies.** The «combined» column of the reading above counts a detected chain as downgraded when the lead placebo or the off-topic test on **either** path rejects; the P2 off-topic downgrade is not applied, so that column is **not the applied rate**. It is kept only as a labelled extra: «combined, including the P2 off-topic downgrade that is not applied». The applied rate is P1 off-topic or lead placebo among detected chains (Holm-4), per form with n >= 30. **The stored outputs cannot give it:** each cell stores counts only (detected n, off-topic P1, off-topic P2, off-topic downgrade, lead downgrade, combined, seeds of detected chains), not the joint of the P1 off-topic rejection and the lead downgrade in a replication. From the counts it lies between the larger and the sum of the two:
+
+| form | n | P1 off-topic among detected | lead downgrade among detected | applied rate, bounds | extra: combined incl. P2 |
+|---|---|---|---|---|---|
+| `M_L1_base` | 243 | 10 | 22 | .091-.132 | .189 |
+| `M_L5_base` | 214 | 6 | 15 | .070-.098 | .173 |
+| `P_L1_base` | 307 | 11 | 24 | .078-.114 | .192 |
+| `P_L5_base` | 208 | 6 | 14 | .067-.096 | .173 |
+
+The exact applied rate needs a rerun with the joint stored; not done without the decision. Item 14 gets the applied rate once it exists.
+
+**2. Lead-placebo downgrade: the two calibrations.** Per cell they are identical: with the Holm-4 chain as denominator, `M_L1_base` 22/243 = .0905, `M_L5_base` 15/214 = .0701, `P_L1_base` 24/307 = .0782, `P_L5_base` 14/208 = .0673 in both (`placebo_mismatches` 0 checks the Holm-4 chain rate and the three lead rates per cell). The ranges differ by aggregation:
+- **«.065-.089» (recorded 2026-11-02 from `placebo_calibration.json`, `ea9d515`):** base, true-chain configurations `P` and `M`, rows pooled over the four forms (replication x form pairs), at T = 274 and 396, and both denominators: the low end is `P` at T = 274 with the unadjusted chain as denominator (57/882 = .065), the high end `M` at T = 396 with the Holm-4 chain (91/1027 = .089).
+- **«.067-.091» (off-topic calibration, `6e96fec`):** base, T = 274 only, per form with n >= 30 distinct replications, Holm-4 chain as denominator: the four forms L1 and L5 of `P` and `M`.
+- **Item 14 cites** the per-form Holm-4 rates with n >= 30 distinct replications, the definition of `6e96fec` and the family production decides with: base, T = 274: .067-.091 (both calibrations); T = 396 (placebo calibration only, `M`): base .074-.104 (n = 501), check lower bound .040-.091 (n = 50, 44). No form reaches n >= 30 at the lower bounds at T = 274. «.065-.089» is replaced in item 14.
+
+**3. P2's off-topic test is itself oversized.** Its rates are about the same where P2 is false and where it is true (.097-.099 against .097-.100, base and both lower bounds): no sign of leakage beyond the null rate. Its cause is not established by this run.
+- **Hypothesis, not tested here.** The off-topic series share one mood component across the three layers; if it is persistent, lagged off-topic blogger mood predicts off-topic mass mood with no transmission, and the P2 off-topic test rejects.
+- **From the DGP code, without a run.** `t.mood_series` (`tests/test_sentiment_estimate.py`), called in `scenario_series` (`tests/_chain_dummies_mc.py`) with ρ = `cm.RHO` = 0.8: one series per day for all three layers, AR(1) with stationary SD 0.2 plus episodes (start probability 1/30 a day, length 3-7 days, amplitude ±0.4). In `doc_series` a document's S is the layer's economic mean if the document is drawn on-topic (probability p) and `mood[day]` if drawn off-topic, plus noise. The economic signal (`am.dgp_ar`) has no mood term. So mood enters the documents of every layer, but as a component of a series only the off-topic series (p < 0.05: almost all documents drawn off-topic); the economic series is the deconvolution, which separates on-topic from off-topic documents by p, so mood reaches it only through estimation error. **The P2 off-topic result reflects this DGP choice.**
+- **Open:** the hypothesis does not explain why P1 holds size (.037-.040 where P1 is false). The asymmetry is a dissertation item, not a change now.
+
+**4. Commit discipline.** In `6e96fec` the script-mode loop of the commit command used `|| break`, so a failing file would not have stopped the commit. All 14 files passed, so it had no effect. Fixed in `54b8554`: the loop runs in a subshell that exits non-zero on the first failing file.
