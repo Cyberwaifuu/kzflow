@@ -6232,3 +6232,17 @@ Holm-4 outcome `nothing`, as the primary: «The chain was not detected. This is 
 - **Two variants:** without @zakonkz; without @qumash_kz. Each rebuilt from the inputs of the `335f6be` build with the production functions (`deconvolution_series`, `carry_forward`), then the primary test (`run_chain`, dummies, CBB).
 - **Check first:** the rebuild on all documents must reproduce `deconvolution.parquet` exactly, or nothing is computed; the documents removed must equal the counts above.
 - **Not size-controlled** (never simulated); reported next to the primary; does not count toward fragility.
+
+## Audit items 4 and 8 run once (2026-11-05). Class (ii)
+**Run.** `venv/bin/python scripts/class2_variants.py --series-dir logs/series_v1 --scores ~/Projects/diss/cv_pinned/data/filtered/all_documents_v5_sentiment_v1.parquet --out logs/chain_v1/class2_variants.json`, code `2379805` (clean), 2026-11-05 20:34:10-20:34:15, exit 0; integrity manifest 9 of 9. The rebuild on all documents reproduced `deconvolution.parquet` exactly; the documents removed equal the recorded counts. Dropped as recorded: the inflation release of 2025-12-01 (no regression row). Output `logs/chain_v1/class2_variants.json` (not in git), SHA-256 `c55c109067923ad652ae2890b0456f3411daef34745a3e404b4dd6710a3a70d9`.
+
+**Variants (item 14, «Variants»): all not size-controlled; none counts toward fragility.**
+
+| variant | regressors / rows | Holm-4 outcome | P1 / P2 / D / chain p | C7_P1, C7_P2 | signs | as the primary |
+|---|---|---|---|---|---|---|
+| 4a: holidays | 29 / 267 | nothing | .1702 / .8252 / .4666 / .8252 | 0.147641, -0.032185 | +, - | yes |
+| 4b: holidays, base-rate and inflation events | 31 / 267 | nothing | .1494 / .8402 / .4422 / .8402 | 0.133728, -0.097487 | +, - | yes |
+| 8: without @zakonkz (67,880 removed) | 28 / 267 | nothing | .0732 / .6734 / .3272 / .6734 | 0.184110, -0.216716 | +, - | yes |
+| 8: without @qumash_kz (56,966 removed) | 28 / 267 | nothing | .1750 / .5794 / .2574 / .5794 | 0.169383, -0.333911 | +, - | yes |
+
+No empty day in either leave-one-out series.
