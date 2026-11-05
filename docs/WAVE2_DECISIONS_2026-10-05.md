@@ -5921,3 +5921,68 @@ Both values stand. The author noted a secondary report of 2026-10-23 quoting 16.
 **Output.** `logs/chain_v1/chain_test.json` (not in git), SHA-256 `21006f44bc0fc8604ef45dae2b86a0015f21cbe5d10dee3e4f526287b16b1e62`. Inputs recorded in it: `deconvolution.parquet` `026899b1...`, `main.parquet` `8dda9ac3...`. 274 periods, 267 rows, 28 regressors, Z seed 20261029, N_Z 5,000, CBB B = 199, seed [20261029, 4].
 
 **Decision (Holm-4 over {chain, D, P1, P2}), deconvolution series:** outcome `nothing`, «The chain was not detected. This is not evidence of absence.» P1 p .1704, P2 p .6162, D p .2444, chain p .6162; no Holm-4 rejection. Lead placebo: P1 lead rejected (p .0192), no downgrade (the P1 main test is not positive); off-topic: P1 p .9048, P2 p .5338 (descriptive); downgraded: none.
+
+## Primary report: what it holds against the records; compliance table (2026-11-05). From `chain_test.json` (`21006f44...`) and the records only; nothing rerun or computed
+**The run, as reported.** Holm-4 outcome `nothing` on `logs/series_v1/deconvolution.parquet`; the decision stands as run. The v5 sentiment scores exist only in the pinned checkout: `~/Projects/diss/cv_pinned/data/filtered/all_documents_v5_sentiment_v1.parquet` (`051cc1e0...`), the path the build used (`--scores`); `docs/REBUILD.md` is corrected in a separate commit.
+
+**1. C7 tests (item 12).** Recorded family: «t on C7 with HC3 for P1 and P2, chain by intersection-union; two-sided ... Holm over the three» (`a09bfe6`, item 12); «Reported with it. C7 tests» (`707ecac`, the amendment, final); in the grid «secondary tests and no rule uses them» (`707ecac`, §2). **The output holds C7 and its HC3 SE** (P1 0.174, SE 0.0863; P2 -0.181, SE 0.558), **not the t statistics, p values or Holm decisions of the C7 tests: not computed.**
+
+**2. Holm-4 adjusted p: not in the output.** `family_decisions` stores the Holm-4 decisions only (all four not rejected). Raw p: P1 .1704, P2 .6162, D .2444, chain .6162.
+
+**3. θ.** Defined for the article in «θ for the article» (`59ffeda`, 2026-10-29): relative median bias and coverage of the 95 % CBB interval; «It is reported as an approximate interval with this undercoverage stated, never as a 95 % interval without it.» Output: θ -0.032, delta-method z -0.32, CBB [-0.266, 0.176], B = 199. The sign rule (decision 1 of 2026-11-03, item 14): «no sign of the indirect association is stated in words; both signs of each path are given»; on P2 the signs differ (lag 2 +, C7 -). **No record says how θ is reported under that rule.** «In words» does not exclude the interval; the author decides between the interval without a verbal sign and not reporting θ.
+
+**4. Post hoc, descriptive, no decision: SE of C7 against the grid.** The grid with dummies stores, per cell, only the median of the 90 % half-width (`hw90_*_median`), not its distribution: **no 95th percentile is stored.** T = 274, HC3, range of the cell medians: base P1 .132-.172, P2 .178-.244 (88 cells); out-of-fold lower bound P1 .128-.163, P2 .325-.391 (92); check lower bound P1 .187-.217, P2 .241-.315 (52). Realized: P1 .142, P2 .918. The «about 0.21» is the figure of `a09bfe6`: 1.645 x 0.128, the SD of C7_P2 over replications in `N0`, L1, `chain_v1.json` (without dummies), «a rough figure from a recorded SD, not a grid result» (`27a0c2e`); the base cell medians with dummies have median .212.
+
+**5. Gates per form, T = 274** (`chain_dummies.json`, `gate_table`). Cells `P_<form>_model_cv` (mappings A and W) and `P_<form>_model_check` (A), config P (A1 0.35, B2 0.20, G 0.25), 1,000 replications; gate = the smaller lower-bound rate over the two sources, the worse mapping; P1 and P2 unadjusted, the chain `holm_chain` (Holm over P1 and P2); upper bound reported, does not gate.
+
+| test | form | OOF lower A / W | check lower A | gate | OOF upper A / W | check upper A |
+|---|---|---|---|---|---|---|
+| P1 | L1 | .097 / .112 | .212 | .097 | .761 / .827 | .956 |
+| P1 | L5 | .093 / .134 | .227 | .093 | .662 / .717 | .888 |
+| P1 | U | .065 / .077 | .116 | .065 | .168 / .170 | .173 |
+| P1 | G | .071 / .090 | .170 | .071 | .341 / .367 | .437 |
+| P2 | L1 | .069 / .065 | .333 | .065 | .721 / .722 | .648 |
+| P2 | L5 | .066 / .049 | .212 | .049 | .642 / .668 | .636 |
+| P2 | U | .050 / .053 | .078 | .050 | .131 / .119 | .098 |
+| P2 | G | .054 / .049 | .112 | .049 | .215 / .205 | .177 |
+| chain | L1 | .005 / .003 | .038 | .003 | .494 / .563 | .601 |
+| chain | L5 | .001 / .004 | .029 | .001 | .374 / .428 | .530 |
+| chain | U | .002 / .000 | .003 | .000 | .010 / .006 | .008 |
+| chain | G | .000 / .000 | .007 | .000 | .042 / .042 | .044 |
+
+P2 .069 and chain .005 (out-of-fold, mapping A, L1) are the mapping-A rates; the gate takes the worse mapping, W: .065 and .003.
+
+**6. Compliance table.** «Flag» marks a requirement of class (i) or of the primary report that the output does not hold.
+
+| requirement | record | class | in `chain_test.json` | value | flag |
+|---|---|---|---|---|---|
+| 1 max \|t\|, lags 1-7, own lags, HC3 | `a09bfe6` item 1 | covered | `deconvolution` P1, P2, D, chain | p .1704, .6162, .2444, .6162 | |
+| 2 HC3 held by the grid with dummies | `a09bfe6` item 2; `707ecac` | (i) | `n_regressors` 28 | grid max .058 | |
+| 2 «Ljung-Box at lags 7 and 14 on both real equations is reported; a rejection flags the result» | `a09bfe6` item 2 | (i), report | - | not computed (Breusch-Godfrey 1-7 is, decision 8) | **flag** |
+| 3 ADF/KPSS stationarity of the three deconvolution series; reaction: primary unchanged, a non-stationary verdict adds a Toda-Yamamoto variant | `a09bfe6` item 3 | (ii) | - | not computed | |
+| 4 six day-of-week dummies by date | `707ecac` rule 2 | (i), primary | `n_regressors` 28 | in the regression | |
+| 4 holiday and event-dummy variants (event list final) | `a09bfe6` item 4; `2e3a4d3` | (ii) | - | not computed | |
+| 5 lead placebo, downgrade on Holm-4 decisions, D lead | `a09bfe6` item 5 (ii); `164d529` item i (report); `88666fd` | report (later record) | `lead_*`, `downgraded` | P1 lead rejected .0192, no downgrade | |
+| 5 reverse directions, descriptive | `a09bfe6` item 5; item i | report | `reverse` | .0272, .229 | |
+| 5 off-topic: P1 downgrade, P2 descriptive | `54b8554`, `89c9431` | report | `offtopic` | .9048, .5338 | |
+| 6 channels entering mid-window: fixed panel, step dummies, Bai-Perron diagnostic | `a09bfe6` item 6 | (ii) | - | not computed | |
+| 7 model-error rows (out-of-fold, check, both mappings) | `a09bfe6` item 7; `707ecac` «power with the model-error rows» | (i), report | - (grid) | item 14 gates, table above | |
+| 8 channel grid scenario | `a09bfe6` item 8 | (i) | - (grid) | equal weights .052, channel FE .051 | |
+| 8 equal weights, channel FE, leave-one-out of @zakonkz and @qumash_kz | `a09bfe6` item 8 | (ii) | - | not run; leave-one-out not built | |
+| 9 a - b floor variant | `a09bfe6` item 9 | (ii) | - | built, not run | |
+| 10 statement: sentiment error does not depend on p | `a09bfe6` item 10 | (ii), statement | - | for the article | |
+| 11 comments-only S_mass | `a09bfe6` item 11 | covered: it is the main series | - | - | |
+| 12 C7 tests, Holm over three | `a09bfe6` item 12 (ii); `707ecac` «Reported with it» | report | C7, SE only | t, p, Holm not computed | **flag** |
+| 13 TOST at 0.20 on both paths with the false-pass table | `707ecac`; `4824bca` | report | `tost_*`, `hw90_*`, `tost_reading` | both fail; table in item 14 | |
+| 14 interpretation rules, item 14 text | `27a0c2e`; `d36f5f8`, `460081e` | report | `item7_outcome`, `item7_statement` | `nothing` | |
+| `707ecac` «S_gov noise m = 16 as a limitation» | `707ecac` | report, statement | - | only in item 14's TOST sentence (false passes); no separate limitation sentence | **flag** |
+| signs by path, sign conflict | `ce8661c` b; decision 1; `7add5c7` | report | `sign_*`, `sign_statement` | P2 conflict; no indirect sign | |
+| Breusch-Godfrey 1-7, descriptive | decision 8; `7add5c7` | report | `breusch_godfrey` | p >= .320 | |
+| regression without dummies | `707ecac` (variant), `2b46fe9` (in the summary) | variant, in summary | `without_dummies` | `nothing` | |
+| item i «variants disagree» | `164d529` item i | report per item i; variants (ii) per `707ecac` | - (needs `--variants`) | not computed | **flag** |
+| robust label: same sign in all size-controlled variants and 2 of 3 models | `27a0c2e` point 7 | (ii) | - | not computed | |
+| replication T = 396 with the step | `707ecac` | primary, window 2 | - | data not collected (after 2027-01-07) | |
+| items 15, 17, 18, 19 | `a09bfe6` | (iii) | - | later | |
+| item 16 agreement statistics | `a09bfe6` | (ii) | - | not in this report | |
+
+**The class question, recorded as an inconsistency.** For the lead placebo the later record was applied: item i (`164d529`) over the class (ii) of `a09bfe6` item 5. Item i also puts «variants disagree» in the production report, but the variants were treated as class (ii) by `707ecac` («Class (ii) after the primary test») and not run. «Later record wins» was applied to the placebo and not to «variants disagree»; the author decides.
