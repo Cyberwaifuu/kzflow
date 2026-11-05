@@ -6102,3 +6102,14 @@ No row is now class (i) or in the report and not computed, except «variants dis
 - **«Any series»:** the reaction is triggered if any of the three verdicts is not `stationary`.
 - **KPSS p outside the statsmodels table** is reported at the bound with `p_bounded`; the verdict uses that p.
 - The reaction itself (the Toda-Yamamoto variant) is not run in this step.
+
+## ADF/KPSS run once (audit item 3, class (ii); author, 2026-11-05)
+**Run.** `venv/bin/python scripts/stationarity_check.py --series-dir logs/series_v1 --out logs/chain_v1/stationarity.json`, code `b387374` (clean), on `deconvolution.parquet` (`026899b1...`) of `335f6be`; 2026-11-05 18:06:41-18:06:42, exit 0; integrity manifest 9 of 9. Output `logs/chain_v1/stationarity.json` (not in git), SHA-256 `7445fb57f5169b5b6684157e1fb6ef8f726430db0ca2ded3b0bd5dffb086e3f5`. 274 days each.
+
+| series | ADF stat, p (lags by AIC) | ADF rejects | KPSS stat, p (bandwidth) | KPSS rejects | verdict |
+|---|---|---|---|---|---|
+| S_gov | -4.495, .0002 (7) | yes | 1.255, <= .01 at the table bound (5) | yes | `inconclusive` |
+| S_blog | -3.636, .0051 (15) | yes | 0.876, <= .01 at the table bound (3) | yes | `inconclusive` |
+| S_mass | -2.463, .1247 (14) | no | 0.429, .0646 (3) | no | `inconclusive` |
+
+**Reaction triggered** (no series `stationary`): by `a09bfe6` item 3 a Toda-Yamamoto variant (8 lags, the first 7 tested) is added next to the primary, labelled not size-controlled; the primary does not change. **The variant was not run in this step.**
