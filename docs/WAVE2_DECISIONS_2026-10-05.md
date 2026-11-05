@@ -6113,3 +6113,15 @@ No row is now class (i) or in the report and not computed, except «variants dis
 | S_mass | -2.463, .1247 (14) | no | 0.429, .0646 (3) | no | `inconclusive` |
 
 **Reaction triggered** (no series `stationary`): by `a09bfe6` item 3 a Toda-Yamamoto variant (8 lags, the first 7 tested) is added next to the primary, labelled not size-controlled; the primary does not change. **The variant was not run in this step.**
+
+## Stationarity mapping; the Toda-Yamamoto variant fixed before it runs (2026-11-05). After the primary test
+**Mapping of the two tests (function `sentiment_estimate.stationarity`, `5c8b6fd`, 2026-10-13):** `verdict = ("stationary" if adf_rejects and not kpss_rejects else "unit_root" if kpss_rejects and not adf_rejects else "inconclusive")`, at `ALPHA` = 0.05. The rule of `a09bfe6` (2026-11-01): «Any verdict other than `stationary` on any series adds a Toda-Yamamoto variant», so **`inconclusive` counts as not stationary.** Both were fixed before any series existed.
+- **The audit request** (2026-10-31): «Stationarity: ADF and KPSS per series, run only after the amendment is final, with a reaction fixed now if they disagree (for example a Toda-Yamamoto robustness variant).» **The recorded rule changed that wording:** the two tests disagree exactly in the `inconclusive` cases (both reject, or neither rejects); the rule also triggers when they agree on a unit root (`unit_root`). It is broader than the request. All three series here are `inconclusive`, so the reaction is triggered under either wording.
+
+**Toda-Yamamoto variant, as recorded:** «a Toda-Yamamoto variant (8 lags, the first 7 tested), reported next to the primary, labelled not size-controlled» (`a09bfe6` item 3). Nothing else is recorded. **Fixed now, so that the variant differs from the primary only by the extra lag:**
+- the primary's equations: P1 (lags of S_gov in the S_blog equation, lags of S_mass as controls), P2 (lags of S_blog in the S_mass equation), D (lags of S_gov in the S_mass equation); chain by IUT, `p_chain` = the larger of the P1 and P2 p;
+- regressors: a constant, **lags 1-8 of all three series, own lags included**, and the primary's six day-of-week dummies (`calendar_exog`); 274 - 8 = 266 rows, 31 regressors;
+- statistic: the primary's, **max |t| over lags 1-7 of the tested regressor**, HC3 covariance, simulated critical value and p from the same 5,000 Z (`Z_SEED`); the eighth lag is not tested;
+- decisions: Holm-4 over {chain, D, P1, P2}, the production `family_decisions`; no CBB, no TOST, no placebo;
+- **not size-controlled** (never simulated in the grid), so it is reported next to the primary and, by item 14 («A different outcome under Holm-4 or a different sign of C7 in a size-controlled variant, or in a seed variant, makes the claim fragile»), **does not count toward fragility.**
+- Check before it is used: with 7 lags in place of 8 the same code must reproduce the primary's P1, P2 and D (statistic and p) exactly.
