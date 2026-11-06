@@ -6359,3 +6359,19 @@ No listed analysis is outside the approved outline (`paper/outline.md`: §4 keep
 | α deconvolution series | robustness; size from the added cells (c) and (d) of the v1 grid, without dummies; not in «variants disagree» | nothing | .1628 / .6700 / .2768 / .6700 | 0.192795, -0.152906 | +, - | yes |
 
 Lead placebo and off-topic on the α series: no downgrade (off-topic P1 p .594, P2 p .784).
+
+## Model robustness and seed variants: code and jobs, before they run (2026-11-06). Class (ii)
+**No size grid is required** (`f3b9c66`: «No own size grids ... Here only S changes»; seeds: «not a size-controlled test: no grid was run on them», `bfd3947`). So the code was written test-first and committed (`71cd423`): `sentiment_final.py` `final --robustness` (only `mbert_ft` and `e5_lr`, refused for the selected model; writes `models/sentiment_v1/robustness/<model>/`, the final record carries `robustness: true`), `--oof-dir`, `--final-dir`, and for `score` `--parts-dir`, `--e5-store`. The `e5_lr` v5 scoring path has its test (F8: every v5 unit, document or Russian half, gets its vector; a missing Russian half is refused before scoring), and the pinned e5 store covers all 283,093 v5 scoring units (0 missing; same machine).
+
+**Where they run.** From the main tree, whose CV modules are unchanged since `e484b7b` (`changed_since` empty), with the pinned OOF files (`~/Projects/diss/cv_pinned/logs/sentiment_v1`), the pinned e5 store, and the seed models of `~/Projects/mac_logs/seeds_e484b7b/seed<seed>/xlmr_ft/` (same format as the final model). **Score files go to `logs/scores_robustness/` and `logs/scores_seeds/`, not to `data/filtered/`** (the record's default), so no data folder is written; each job has its own score-parts folder. `seed_scores.npz` and `fold_scores.npz` are not read.
+
+**Jobs, one command each, run by the author, one at a time:**
+
+| job | steps | outputs | machine time (estimate) |
+|---|---|---|---|
+| `mbert_ft` | final `--robustness` (MPS); score; series build; primary chain test (no variants) | `models/sentiment_v1/robustness/mbert_ft/`; `logs/scores_robustness/all_documents_v5_sentiment_v1_mbert_ft.parquet`; `logs/series_v1_mbert_ft/`; `logs/chain_v1/chain_test_mbert_ft.json` | ~ 8 min + ~ 1.25 h (recorded) + seconds |
+| `e5_lr` | as above, with the pinned e5 store | `.../robustness/e5_lr/`; `..._sentiment_v1_e5_lr.parquet`; `logs/series_v1_e5_lr/`; `chain_test_e5_lr.json` | minutes (recorded) |
+| seed 20261102 | score with the seed model; series build; primary chain test | `logs/scores_seeds/all_documents_v5_sentiment_seed20261102.parquet`; `logs/series_v1_seed20261102/`; `chain_test_seed20261102.json` | ~ 28 min |
+| seed 20261103 | as above | `...seed20261103...` | ~ 28 min |
+
+Each command prints counts and the Holm-4 outcome only; no per-document score. After the runs: the «variants disagree» check over the seed variants (item 14), and the «robust» label by `27a0c2e` point 7, read from the outputs.
