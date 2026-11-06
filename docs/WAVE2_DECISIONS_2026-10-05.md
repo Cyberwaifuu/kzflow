@@ -6522,3 +6522,33 @@ Supersedes the sources column of the map of `98508ef`; rows unchanged otherwise.
 **9. Time.** Code and tests: one working step, then the suite gate before the code commit (both modes; the full suite at `460081e` took 5 min 35 s in pytest, script mode about the same). Run: a few minutes on one core, dominated by loading the documents for E2 (as item 6); E1 and E3 take seconds. One command, output under `logs/exploratory/`.
 
 **10. Article results map:** new row «exploratory (post hoc): lead-lag in sentiment (E1), attention (E2), event study (E3)», **open: code and run pending**; in the article under its own exploratory heading, after every pre-registered result.
+
+## Exploratory block E1-E3: six additions, fixed before any code (2026-11-06). EXPLORATORY
+Approved with these additions. They supersede the record above (`bd12574`) where they differ; the rest stands.
+
+**1. Common-shock wording.** Attached only to a direction that itself rejects (unadjusted p < .05) and whose placebo rejects (unadjusted p < .05); this replaces «Holm rejection» in §4 above. Both unadjusted p, the direction's and its placebo's, are reported for every direction.
+
+**2. Placebo and reverse direction overlap.** The lead placebo of X -> Y asks whether Y precedes X, as the direction Y -> X does. The two overlap and are not independent evidence; they are never counted as two confirmations.
+
+**3. Layer composition.**
+- **Known before code** (v5, counts by layer and source only): government 26,977 and blogger 44,374 documents are all posts (`telegram_post`); mass 211,742 are all comments (`telegram_comment`). v5 has no parent column.
+- **Parent link:** from the raw comment files, columns `id`, `parent_post_id`, `channel` only; the parent's layer from the raw `*_posts` files (`actor_type`) and `*_news_posts` files (news channels, `news_source`), columns `id`, `channel`, `actor_type` only. No text, no `user_hash`, no date column is read. A raw row is used only when it matches a v5 document or the parent of one, so nothing dated after 2026-08-31 enters.
+- **Counts per layer:** comments under a government post, under a blogger post, under a news-channel post; comments with an empty `parent_post_id`; comments whose parent is not found; and whether the parent link exists for all comments. The government and blogger layers hold no comments, so their count is 0 by construction (stated, not assumed: counted).
+- **E2:** V_mass excludes comments whose parent post is government or blogger, as comments under a post from another layer. News channels are not an analysis layer, so comments under their posts stay. Comments without a found parent stay, since their layer is unknown. All removed and kept counts are reported.
+- **Entering or leaving channels in the government and blogger layers:** first and last `local_day` per channel in v5. A channel enters or leaves mid-window if its first day is after 2025-12-07 or its last day before 2026-08-24, that is more than 7 days inside an edge (fixed now; `a09bfe6` item 6 reported every such channel starting by 2025-12-04 and ending after 2026-08-26). Any such channel's documents of that layer leave V's panel, as the fixed-panel rule does for mass; reported. The mass panel stays as in item 6 (17,133 removed).
+- **Order of guards:** Σp reproduces `main.parquet` with no mask and no exclusion; then the panel (17,133 removed, plus any government or blogger channel); then the parent exclusion.
+- **Article results map:** new row «data description: layer composition (posts, comments by parent layer, parent link)», open until the run.
+
+**4. Stationarity of V.** ADF and KPSS on V_gov, V_blog and V_mass, descriptive, with `sentiment_estimate.stationarity` and the mapping of `scripts/stationarity_check.py`: any verdict other than «stationary» triggers. If triggered, E2 also reports the Toda-Yamamoto version next to the main one: 8 lags of all three V, max|t| over lags 1-7 of X, the same draws, dummies and HC3, all six directions, Holm over six within it, labelled not size-controlled. Placebos are not repeated in it. With 7 lags its code must reproduce the main E2 tests exactly, or the run stops.
+
+**5. E3.**
+- **Panels:** base-rate decisions and inflation releases (economic events), each in its own panel. Holidays are a separate panel, a calendar control, never pooled with economic events.
+- **Two versions per panel:** raw means; and weekday-adjusted means, where each day's value is its deviation from that layer's mean over the window for the same weekday (carried S_gov days excluded from both the cell and the weekday mean).
+- **Overlaps:** every pair of events, of any category, whose ±7-day windows overlap (dates at most 14 days apart) is listed with its categories.
+- n per cell kept; no tests, no intervals.
+
+**6. Reading rule.**
+- A direction is a **«candidate pattern»** only if its Holm-adjusted p within its block is below .05 and its placebo does not reject (unadjusted p >= .05). Everything else is **«no pattern»**. The common-shock wording of addition 1 is shown beside the label where it applies.
+- Holm-adjusted p is the step-down value: sorted p_(i) x (m - i + 1), running maximum, capped at 1.
+- **Holdout commitment:** every candidate pattern will be tested on 2026-09-01...2026-12-31 with the same specification, in the dissertation.
+- **In the article,** candidate patterns are hypotheses, not findings.
