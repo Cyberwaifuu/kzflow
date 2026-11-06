@@ -6246,3 +6246,50 @@ Holm-4 outcome `nothing`, as the primary: «The chain was not detected. This is 
 | 8: without @qumash_kz (56,966 removed) | 28 / 267 | nothing | .1750 / .5794 / .2574 / .5794 | 0.169383, -0.333911 | +, - | yes |
 
 No empty day in either leave-one-out series.
+
+## Item 6 entries table; class (ii) checklist; audit item 16 fixed before it is computed (2026-11-06)
+**1. Item 6: the entry table of `a09bfe6` (source: first and last day of each mass-layer channel's documents in v5), next to the step rule fixed in `8d0df7e`.**
+
+| first day | last day | channel | documents | step dummy |
+|---|---|---|---|---|
+| 2025-12-01 | 2026-05-25 | @manualanomics | 159 | no: present from the window start, leaves |
+| 2026-02-05 | 2026-08-31 | @atamekenbusiness | 11,291 | **yes** (enters, stays to the end) |
+| 2026-04-28 | 2026-08-31 | @ForbesKaz | 174 | **yes** (enters, stays to the end) |
+| 2026-05-10 | 2026-05-26 | @tv24kz_rus | 74 | no: enters, leaves on 2026-05-26 |
+| 2026-05-14 | 2026-05-26 | @tv24kz_kaz | 101 | no: enters, leaves on 2026-05-26 |
+| 2026-07-24 | 2026-08-31 | @ulysmediatg | 5,333 | **yes** (enters, stays to the end) |
+| 2026-08-29 | 2026-08-29 | @qazaqstantv | 1 | no: one document |
+
+The rule «the three channels that enter after the window starts and stay to its end» excludes the two tv24 entries (2026-05-10, 2026-05-14), which left on 2026-05-26; it was fixed before the run.
+
+**2. Class (ii) checklist, no runs.** Closed until the disagreement review ends (2026-11-10): `~/Projects/mac_logs/seeds_e484b7b/seed_scores.npz` and `~/Projects/mac_logs/folds_e484b7b/fold_scores.npz`.
+
+| requirement | record | status | inputs | run time |
+|---|---|---|---|---|
+| item 3: ADF/KPSS, reaction «a Toda-Yamamoto variant» | `a09bfe6`; `85a6abc`, `c19e853` | done: `stationarity.json` `7445fb57...`; `chain_ty.json` `52cf583a...` | series | seconds |
+| item 4: «official holidays ... plus event dummies» | `a09bfe6`; `2379805` | done: `class2_variants.json` `c55c1090...` | series, event list | seconds |
+| item 5: lead placebo, reverse directions | `a09bfe6`; item i `164d529` | done: `chain_test.json` `21006f44...` | series | seconds |
+| item 5: «the same test on the off-topic series» | `a09bfe6`; decision 2 of 2026-11-03; `54b8554` | done: `chain_test.json` (`offtopic`); calibrations `offtopic_calibration.json` `f4d9bc6c...`, `offtopic_calibration_applied.json` `375c859a...` | series | seconds |
+| item 6: fixed panel, step dummies, Bai-Perron | `a09bfe6`; `8d0df7e` | done: `channel_entry.json` `76fe755e...` | v5, relevance v1, scores (pinned checkout) | seconds |
+| item 8: equal weights, channel FE | `a09bfe6`; `7add5c7`, `89c9431` | done: `chain_test_variants.json` `2155150e...` | series | seconds |
+| item 8: leave-one-out of @zakonkz and @qumash_kz | `a09bfe6`; `2379805` | done: `class2_variants.json` `c55c1090...` | v5, relevance v1, scores | seconds |
+| item 9: a - b floor | `a09bfe6`; `1c8f519` | done: `chain_test_variants.json` | series | seconds |
+| item 10: «sentiment error does not depend on p», a statement | `a09bfe6` | for the article; not a run | - | - |
+| item 12: C7 tests | `a09bfe6`; `707ecac` | done: `chain_addon.json` `82d4ed4a...` | series | seconds |
+| item 13: TOST at 0.20 with the false-pass table | `707ecac`; `4824bca` | done: `chain_test.json`; table in item 14 | series, grid | seconds |
+| item 16: «Not coded: Krippendorff's α, AC1 for sentiment» | `a09bfe6` | **not done** (point 3 below) | frozen agreement labels only | seconds |
+| subset variants (`ru_only`, `gov_three_bodies`, `no_coordinated`, `no_charity`, `host:*`), `hard_threshold` | `59ffeda`, `bfd3947` | done: `chain_test_variants.json` | series | seconds |
+| `weekly` series | `249ed16`; `59ffeda`: «The recorded chain test is not defined for it» | built (`weekly.parquet` `681138b6...`); no test recorded, so none to run | - | - |
+| α series, robustness: «`logs/series_v1_alpha` is the robustness variant» | `6649ac8`, `40dd993`, `59ffeda` | **not done** | α file from relevance v1 (`sentiment_series.py alpha`), build with `--relevance` α and the pinned scores, chain test | minutes |
+| robustness by sentiment model: «The chain test is also run on scores from `mbert_ft` and `e5_lr`» (`--robustness`) | `f3b9c66` | **not done; code not written** (`sentiment_final.py --robustness`, tests first; the `e5_lr` v5 scoring path untested) | training labels and the CV setup of `e484b7b`; v5 | recorded estimates: `mbert_ft` final ~ 8 min, scoring ~ 1.25 h; `e5_lr` minutes; series and chain seconds |
+| label «robust»: same sign of C7 in all size-controlled variants and significance in >= 2 of 3 models | `27a0c2e` point 7 | **not done**: needs the robustness models | the two robustness runs | seconds once they exist |
+| seed variants: «Corpus scoring and the chain test on the seeds are class (ii), after the primary test» | `bfd3947` | **not done** | seed models `~/Projects/mac_logs/seeds_e484b7b/seed20261102`, `seed20261103` (not `seed_scores.npz`); v5; a scoring path for a seed model | ~ 28 min scoring per seed on MPS (the final model took 1,673 s); series and chain seconds |
+| Breusch-Godfrey calibration | - | **no record** of a Breusch-Godfrey calibration; Breusch-Godfrey is descriptive (decision 8; `7add5c7`) | - | - |
+| fold-model robustness | author, 2026-11-05 (`2e3a4d3` item 11) | a dissertation item, not class (ii) | fold models (`fold_scores.npz` stays closed) | - |
+
+**3. Audit item 16, fixed before it is computed.** Recorded: «**Item 16. Partly, (ii).** Coded: κ, linear κ, AC1 for relevance only. Not coded: Krippendorff's α, AC1 for sentiment.» (`a09bfe6`). The agreement statistics (`5ef9665`, point 7): «sentiment κ and linear-weighted κ on documents both annotators labelled economic ... Unweighted on the sample ... 95 % percentile bootstrap: documents resampled, subsets recomputed, undefined resamples counted and excluded; B = 2000, seed **20261025**.» Recorded result: sentiment κ 0.594 [0.472, 0.701], n = 168 (`20d913a`). **Fixed now:**
+- **Population:** the 168 documents of the recorded population (deadline prefix of 300) that both annotators labelled economic; labels -1, 0, +1; frozen author labels and the imported second-annotator labels, as `agreement_v13.run_compute` assembles them. Labels only; no model score is read; aggregates only.
+- **Krippendorff's α, nominal metric,** two coders, no missing values: the counterpart of the recorded unweighted κ (it differs only by pooled marginals and the small-sample factor). An ordinal or interval α is not computed now.
+- **Gwet's AC1, unweighted,** the code's `gwet_ac1`, categories -1, 0, +1.
+- **Interval:** the recorded method, the same resamples as the recorded κ interval (resampling the 300, the both-economic subset recomputed, undefined counted and excluded, B = 2000, seed 20261025).
+- **Check first:** the same code must reproduce the recorded sentiment κ and its interval exactly from `logs/agreement_v13/agreement_kappa.json`, or nothing is computed.
