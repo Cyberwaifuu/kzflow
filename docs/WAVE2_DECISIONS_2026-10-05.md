@@ -6449,3 +6449,31 @@ Supersedes the sources column of the map of `98508ef`; rows unchanged otherwise.
 | abstract, discussion, conclusion | all of the above; item 14 and its corrections; deviation table | **open: text, paper build** |
 | S11 x7, F2, G7 | originals equal to the manifest; facts unchanged in value; Fig. 1 a diagram | **open: update on the LF checkout, paper build** |
 | statements tied to the disagreement review | - | **open until 2026-11-10** |
+
+## The comparison's MDD80, read (run at `10e6807`, 2026-11-06). Descriptive; outside every family; no rule changed
+**Run.** Author's command at `10e680741c4e33838278460f834316338869e101`: four parts exit 0, merge exit 0, 16:00:20-16:09:47, on battery power; log `~/Projects/mac_logs/comparison_mdd_10e6807`. `logs/estimation_mc/comparison_mdd.json` (SHA-256 `4a64c721acfeaa8acec114852a7b6f7b43d6ae581b82561929907b2bf6b512fe`): `run_identity` commit `10e6807`, `code_clean` true; 96 cells x 1,000 replications, seeds 9000-9999; G 0.25, A1 0.35, B2 ∈ {0, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30, 0.40} (true difference G - B2 from +0.25 to -0.15). Spec as fixed in `a648037`.
+
+**1. Results.** At the null point (G = B2 = 0.25): the rejection rate (the comparison's size), the median SE of the difference, the observed-scale MDD80 = 2.8016 x that SE (its range over the eight points), and the median estimated difference. True scale: the smallest true difference with rejection rate >= 0.80, per side, or «not reached» with the largest rate in the sweep (government side up to +0.25, blogger side up to -0.15).
+
+| bound, form | size at 0 | median SE at 0 | MDD80 observed at 0 (range) | true, government advantage | true, blogger advantage | median estimated difference at 0 |
+|---|---|---|---|---|---|---|
+| base, L1 | .036 | 0.190 | 0.533 (0.530-0.547) | not reached; .120 at +0.25 | not reached; .113 at -0.15 | -0.041 |
+| base, L5 | .041 | 0.159 | 0.446 (0.442-0.454) | not reached; .205 at +0.25 | not reached; .188 at -0.15 | -0.043 |
+| base, U | .043 | 0.166 | 0.465 (0.459-0.471) | not reached; .152 at +0.25 | not reached; .184 at -0.15 | -0.058 |
+| base, G | .039 | 0.179 | 0.503 (0.501-0.512) | not reached; .133 at +0.25 | not reached; .135 at -0.15 | -0.048 |
+| model_cv, L1 | .042 | 0.272 | 0.763 (0.746-0.769) | not reached; .044 at +0.10 | not reached; .056 at -0.05 | -0.064 |
+| model_cv, L5 | .052 | 0.255 | 0.716 (0.707-0.724) | not reached; .052 at +0.05 | not reached; .095 at -0.15 | -0.090 |
+| model_cv, U | .057 | 0.258 | 0.722 (0.716-0.730) | not reached; .048 at +0.25 | not reached; .076 at -0.15 | -0.083 |
+| model_cv, G | .055 | 0.262 | 0.733 (0.729-0.751) | not reached; .049 at +0.05 | not reached; .072 at -0.15 | -0.075 |
+| model_check, L1 | .044 | 0.257 | 0.719 (0.701-0.745) | not reached; .056 at +0.05 | not reached; .102 at -0.15 | -0.087 |
+| model_check, L5 | .058 | 0.232 | 0.650 (0.635-0.665) | not reached; .083 at +0.25 | not reached; .150 at -0.15 | -0.117 |
+| model_check, U | .061 | 0.236 | 0.660 (0.654-0.672) | not reached; .054 at +0.25 | not reached; .146 at -0.15 | -0.111 |
+| model_check, G | .068 | 0.247 | 0.692 (0.683-0.702) | not reached; .049 at +0.25 | not reached; .119 at -0.15 | -0.103 |
+
+- **True-scale MDD80: not reached in any of the 12 form-bound rows**, on either side; the largest rate anywhere is .205 (base L5, government advantage +0.25).
+- **Size at a true difference of zero: .036-.068.** Only model_check G (.068) is more than two Monte Carlo SEs (~ .007 at 1,000 replications) above .05; no rule attaches to it.
+- **The estimated difference is shifted toward a blogger advantage:** at a true difference of zero its median is -0.041 to -0.117 in every row. Under both lower bounds the rate at a true government advantage of +0.25 is therefore at or below the size (e.g. model_cv L1 .027, model_check G .049), so the government side's largest rate is not monotone in the true difference there.
+
+**2. Against the real SE (post hoc, labelled; author, 2026-11-06).** The MDD implied by the real-data SE of the difference under the normal approximation: (1.96 + 0.84) x 0.705, exactly 2.8016 x 0.70485 = **1.975**. The simulated median SE at the null point is 0.159-0.272, so the real SE is 2.6-4.4 times larger (base 3.7-4.4, lower bounds 2.6-3.0), and the simulated observed-scale MDD80 (0.45-0.76) is a fraction of 1.975. **As for SE(C7_P2), the simulation understates the difference detectable on these data.** The real estimate (0.394, 95 % CI [-0.987, 1.776], `chain_comparison.json` `f6e8cd5f...`) lies below both. Nothing about the comparison changes: it stays descriptive and outside every family.
+
+**3. Article results map:** the row «results: descriptive comparison, MDD80» of the map of 2026-11-06 is now **computed** - `logs/estimation_mc/comparison_mdd.json` `4a64c721...` (true scale: not reached; observed scale and the real-SE figure as above, the latter labelled post hoc). Open rows unchanged: abstract, discussion, conclusion (text, paper build); S11 x7, F2, G7 (update on the LF checkout, paper build); statements tied to the disagreement review (until 2026-11-10).
