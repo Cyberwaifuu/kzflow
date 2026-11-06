@@ -6293,3 +6293,14 @@ The rule «the three channels that enter after the window starts and stay to its
 - **Gwet's AC1, unweighted,** the code's `gwet_ac1`, categories -1, 0, +1.
 - **Interval:** the recorded method, the same resamples as the recorded κ interval (resampling the 300, the both-economic subset recomputed, undefined counted and excluded, B = 2000, seed 20261025).
 - **Check first:** the same code must reproduce the recorded sentiment κ and its interval exactly from `logs/agreement_v13/agreement_kappa.json`, or nothing is computed.
+
+## Audit item 16 computed once (2026-11-06). Class (ii); labels only
+**Run.** `venv/bin/python scripts/agreement_item16.py --out logs/agreement_v13/agreement_item16.json`, code `096bd61` (clean), 2026-11-06 11:39, exit 0. The recorded sentiment κ and its interval were reproduced exactly from the same population and resamples. No model score was read. Output `logs/agreement_v13/agreement_item16.json` (not in git), SHA-256 `b556a8c4d214a4f440e2bac32ea8b99f253b333c9d8c8015dd3ec14700b597ec`.
+
+| sentiment, both economic (n = 168 of 300) | estimate | 95 % percentile bootstrap (B = 2000, seed 20261025) | undefined resamples |
+|---|---|---|---|
+| Cohen's κ, unweighted (recorded, reproduced) | 0.594 | [0.472, 0.701] | - |
+| Krippendorff's α, nominal | 0.595 | [0.471, 0.701] | 0 |
+| Gwet's AC1 | 0.698 | [0.610, 0.783] | 0 |
+
+Descriptive; no rule uses them.
