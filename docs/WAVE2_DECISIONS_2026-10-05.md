@@ -6477,3 +6477,48 @@ Supersedes the sources column of the map of `98508ef`; rows unchanged otherwise.
 **2. Against the real SE (post hoc, labelled; author, 2026-11-06).** The MDD implied by the real-data SE of the difference under the normal approximation: (1.96 + 0.84) x 0.705, exactly 2.8016 x 0.70485 = **1.975**. The simulated median SE at the null point is 0.159-0.272, so the real SE is 2.6-4.4 times larger (base 3.7-4.4, lower bounds 2.6-3.0), and the simulated observed-scale MDD80 (0.45-0.76) is a fraction of 1.975. **As for SE(C7_P2), the simulation understates the difference detectable on these data.** The real estimate (0.394, 95 % CI [-0.987, 1.776], `chain_comparison.json` `f6e8cd5f...`) lies below both. Nothing about the comparison changes: it stays descriptive and outside every family.
 
 **3. Article results map:** the row «results: descriptive comparison, MDD80» of the map of 2026-11-06 is now **computed** - `logs/estimation_mc/comparison_mdd.json` `4a64c721...` (true scale: not reached; observed scale and the real-SE figure as above, the latter labelled post hoc). Open rows unchanged: abstract, discussion, conclusion (text, paper build); S11 x7, F2, G7 (update on the LF checkout, paper build); statements tied to the disagreement review (until 2026-11-10).
+
+## Exploratory block E1-E3, fixed before any run (2026-11-06). EXPLORATORY; outside every family; no rule changed
+**Status.** Decided after the primary result (`e10289c`) and after the class (ii) results were read, so the block is **exploratory (post hoc)**: labelled so here, in every output file and in the article. No result of it changes the primary's item 7 decision, any recorded statement, or any class (ii) reading; nothing in it is called confirmatory. Plan only: no code, no run in this record.
+
+**1. Window and holdout.** 2025-12-01...2026-08-31 local days (Astana, UTC+5), T = 274, the primary's window. Nothing dated 2026-09-01 or later is opened, so the replication window (2026-09-01...2026-12-31) stays a clean holdout for any pattern found here. The inputs are the files of the series build `335f6be` (v5 spans exactly 2025-12-01...2026-08-31, 283,093 rows, checked on `local_day` only); the 53 raw files of `docs/AMENDMENT_POST_WINDOW_FILES_2026-11-01.json` are not opened; the run stops if any loaded row is dated outside the window. Events of `EVENT_LIST` dated after 2026-08-31 are not used.
+
+**2. Common test (the primary specification, unchanged).** For a direction X -> Y: the equation of Y on a constant, lags 1-7 of all three series of the block (order S_mass, S_gov, S_blog as in `sentiment_chain.lagged`), and the six day-of-week dummies of `calendar_exog` (the step of 2026-09-01 is outside the window and does not enter); OLS, HC3; statistic max|t| over the 7 lags of X; p = share of max|z| >= max|t|, z ~ N(0, corr of the HC3 block), the primary's draws (`Z_SEED` 20261029, `N_Z` 5,000); rows t = 7...273 (267). **Lead placebo** of X -> Y: `lead_design`/`lead_tests` as recorded (item 5, `a09bfe6`; D, 2026-11-01): the same equation plus leads 1-7 of X, rows t = 7...266, max|t| over the leads, p the same way. The functions of `scripts/sentiment_chain.py` are called, not copied; that file and `sentiment_series.py` are not changed (freeze guard).
+
+**3. The six directions.**
+
+| direction | equation (Y) | block tested (X) | name in the primary | E1 main test | E1 lead placebo |
+|---|---|---|---|---|---|
+| gov -> blog | S_blog | S_gov lags | P1 | stored | stored (`lead_P1`) |
+| gov -> mass | S_mass | S_gov lags | D | stored | stored (`lead_D`) |
+| blog -> mass | S_mass | S_blog lags | P2 | stored | stored (`lead_P2`) |
+| blog -> gov | S_gov | S_blog lags | reverse, descriptive | stored (`reverse.blog_to_gov`) | **computed** |
+| mass -> blog | S_blog | S_mass lags | reverse, descriptive | stored (`reverse.mass_to_blog`) | **computed** |
+| mass -> gov | S_gov | S_mass lags | - | **computed** | **computed** |
+
+**Correction to the plan as stated:** `chain_test.json` holds lead placebos only for P1, P2 and D; the two reverse directions were run without one. E1 therefore computes one main test (mass -> gov) and three placebos (blog -> gov, mass -> blog, mass -> gov).
+
+**4. Reporting rule (both blocks).** Every one of the six directions and every one of the six placebos is reported; none is dropped, none selected afterwards. Per direction: max|t|, unadjusted p, Holm-adjusted p and the Holm decision at α = .05, side by side. **Holm within each block over its six main tests; the six placebos form their own Holm family in the same block.** A direction rejected by Holm whose placebo rejects at unadjusted .05 (the primary's level for placebos) carries the recorded wording «association not separable from common shocks». No C7, sign or lag-of-maximum reading is reported; no direction is interpreted as an effect. E1's Holm over six does not replace the primary's Holm-4: P1, D and P2 keep their recorded decisions.
+
+**5. E1 «Who leads, who follows» (sentiment).** Series: `logs/series_v1/deconvolution.parquet` (SHA-256 `026899b1...`), S_gov as built (carried days included, as in the primary). Stored values from `logs/chain_v1/chain_test.json` (`21006f44...`), block `deconvolution`, with dummies. **Reuse guard:** the code first recomputes the five stored main tests and the three stored placebos from the same file and must reproduce the stored max|t| and p exactly; otherwise it stops and writes nothing. Size: the five stored directions have the primary's size results (P1, D, P2 from the grid; the reverse directions were never simulated); mass -> gov and the three new placebos are not size-controlled; stated so beside each row.
+
+**6. E2 «Who reacts first» (attention).**
+- **Documents:** as the series build, by `channel_entry.load_docs` (v5, relevance v1 `p_on_topic`, the pinned sentiment scores, coordinated flags; the same files as `335f6be`), posts and comments together.
+- **Panel:** the fixed panel of item 6 (`8d0df7e`, `channel_entry.fixed_panel_mask`): all documents except the mass-layer documents of the seven entering channels; the run stops unless exactly 17,133 documents are removed.
+- **Series:** for layer L ∈ {government, blogger, mass} and local day t, Σp(L, t) = sum of `p_on_topic` over the panel's documents of L on t (`sentiment_series.layer_series` with weights p); **V_L(t) = ln(1 + Σp(L, t))**. A layer-day without documents has Σp = 0 and V = 0: a real zero, no carry-forward. **Reproduction guard:** with the panel mask off, Σp must equal `S_<layer>_sum_w` of `logs/series_v1/main.parquet` (`8dda9ac3...`) exactly for all three layers; otherwise it stops.
+- **Tests:** §2 with V_gov, V_blog, V_mass in place of S_gov, S_blog, S_mass; all six directions and all six placebos computed; §4.
+- **Size: none.** V was never simulated and no size simulation is run for it; every E2 row is labelled «not size-controlled».
+
+**7. E3 event study (descriptive figure only).**
+- **Events inside the window**, three categories, one panel each:
+  - base-rate decisions, day = the announcement date: 2026-01-23, 03-06, 04-24, 06-05, 07-24 (5; the 2025-11-28 announcement is before the window);
+  - inflation releases of the Bureau of National Statistics: 2025-12-01, 2026-01-05, 02-02, 03-02, 04-01, 05-04, 06-01, 07-01, 08-03 (9);
+  - official holidays, consecutive listed dates as one event dated at its first day, transferred days off not events: 2025-12-16, 2026-01-01, 01-07, 03-08, 03-21, 05-01, 05-07, 05-09, 05-27, 07-06 (10).
+- **Plotted:** per category, layer and event day k = -7...+7, the mean over events of V_L (§6, fixed panel) and of S_L (`deconvolution.parquet`), with the series' mean over the window as a reference line.
+- **Rules:** days outside the window are not used, so edge events contribute fewer days; the count per cell is shown. Overlapping event windows are kept, nothing deduplicated. Carried S_gov days are left out of the S_gov means, with their count. Raw means, not adjusted for the day of week or anything else. No test, no interval, no statement of an effect.
+
+**8. Outputs and code.** `logs/exploratory/exploratory_e1_e3.json` (label «exploratory (post hoc)», run identity, input hashes, reuse and reproduction guards, the two tables of §4 per block, E3 plotted values; sanity counts: documents in, removed by the panel, rows per regression and per placebo, non-finite values, empty layer-days of V per layer, events per category, n per E3 cell) and `logs/exploratory/event_study.png`. Code `scripts/exploratory_leadlag.py`, tests `tests/test_exploratory_leadlag.py`, written test-first with negative controls (mutants at least: a swapped direction index, mask off, carry-forward on V, a row dated 2026-09-01, Holm order, a stored-value mismatch that must stop). Run once by the author's command after the code commit; never rerun.
+
+**9. Time.** Code and tests: one working step, then the suite gate before the code commit (both modes; the full suite at `460081e` took 5 min 35 s in pytest, script mode about the same). Run: a few minutes on one core, dominated by loading the documents for E2 (as item 6); E1 and E3 take seconds. One command, output under `logs/exploratory/`.
+
+**10. Article results map:** new row «exploratory (post hoc): lead-lag in sentiment (E1), attention (E2), event study (E3)», **open: code and run pending**; in the article under its own exploratory heading, after every pre-registered result.
