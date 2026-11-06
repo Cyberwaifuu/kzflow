@@ -6343,3 +6343,19 @@ No listed analysis is outside the approved outline (`paper/outline.md`: §4 keep
 - **Machine time, estimates:** `mbert_ft` final ~ 8 min, v5 scoring ~ 1.25 h (recorded); `e5_lr` final and scoring minutes (recorded); each seed: v5 scoring ~ 28 min on MPS (the final model's 1,673 s); each series build ~ 5 s and chain test ~ 2 s.
 
 **7. The α series, fixed before it is built.** Records: «`logs/series_v1_alpha` is the robustness variant, as in `6649ac8`» (`40dd993`); «α | ... every series above on p′ (`logs/series_v1_alpha`) | on the α deconvolution series, as robustness; size from the added cells (c) and (d)» (`59ffeda`). **Fixed now:** the α relevance file from relevance v1 with the `6649ac8` values (`sentiment_series.py alpha`), written to `logs/series_v1_alpha_input/` rather than `data/filtered/` so no data folder is touched; the build from the same v5, coordinated flags and pinned scores into `logs/series_v1_alpha`; first a rebuild without α into a scratch folder must reproduce `deconvolution.parquet` exactly; then the primary chain test on the α deconvolution series, without `--variants` (as recorded in `docs/REBUILD.md`). Status as recorded: robustness, size from the added cells (c) and (d) of the v1 grid (without the dummies); not among the size-controlled variants of «variants disagree».
+
+## The α series run once (2026-11-06). Robustness
+**Correction to 5b above:** the blinding sentence «No per-document score is shown to the author until the disagreement review is done (by 2026-11-10) ...» was recorded in `7b01b89`, not `88666fd`.
+
+**Check.** A rebuild without α (`sentiment_series.py build --scores <pinned scores> --out-dir <scratch>`) gave `deconvolution.parquet` byte-identical to the build of `335f6be` (SHA-256 `026899b1...`), values equal.
+
+**First attempt, 12:00:00, nothing computed:** `sentiment_series.py alpha --out logs/series_v1_alpha_input/...` stopped with `FileNotFoundError`, because the command does not create its output folder; the build and the chain test after it in the same command line stopped on the missing input. No file was written (checked: neither folder nor `chain_test_alpha.json` existed). The folder was created and the three steps run once, at `98508ef` (clean), 12:00:12-12:00:19, each exit 0:
+- α relevance file `logs/series_v1_alpha_input/all_documents_v5_scored_v1_alpha.parquet` (key `relevance_v1_alpha`, the `6649ac8` values; thresholds by layer government 0.1759, blogger 0.1451, mass 0.2413), SHA-256 `3620cc970e76cf8b9a8476c354e520944eb503d3fd68793e8656a98f7cd7e362`;
+- series `logs/series_v1_alpha` (22 series, 283,093 documents; the α deconvolution series has no empty or carried day, not degenerate, testable): `deconvolution.parquet` `d0221bf6682490a5605726fd8a3746a3ffbc16852055369d0c2698d62f0b9ccb`, `series_summary.json` `1ee15cb523a894e2d62b9a3d97afe4fde37b85848586e1d9e21e28fbe7eb4b43`;
+- chain test `logs/chain_v1/chain_test_alpha.json`, SHA-256 `89e2232cb9269657c64e6ddfc07234ef5de5a32d996172eda8a303f92922e5fd`, 267 rows, 28 regressors.
+
+| variant | status (record) | Holm-4 outcome | P1 / P2 / D / chain p | C7_P1, C7_P2 | signs | as the primary |
+|---|---|---|---|---|---|---|
+| α deconvolution series | robustness; size from the added cells (c) and (d) of the v1 grid, without dummies; not in «variants disagree» | nothing | .1628 / .6700 / .2768 / .6700 | 0.192795, -0.152906 | +, - | yes |
+
+Lead placebo and off-topic on the α series: no downgrade (off-topic P1 p .594, P2 p .784).
