@@ -6434,3 +6434,18 @@ Outside every family; no decision. **MDD80 and its true-scale conversion: not co
 - Run as the author's command if it takes more than a few minutes.
 
 **The two C7 are per unit of differently scaled regressors** (SD of S_gov 0.138, of S_blog 0.0777), so their difference does not compare influence per standard deviation. No standardised comparison is added after the fact.
+
+## Article results map, updated (2026-11-06). Read only; `paper/` not edited
+Supersedes the sources column of the map of `98508ef`; rows unchanged otherwise.
+
+| article placeholder or check | sources (file, SHA-256 prefix) | status |
+|---|---|---|
+| results: measurement quality | `agreement_kappa.json` `a2748f59...`; `agreement_item16.json` `b556a8c4...`; `agreement_item16_ordinal.json` `2fc2af96...`; `agreement_model_check.json` `e8e7c47d...`; `agreement_model_check_2.json` `84514d7b...` | computed |
+| results: blind diagnostics | the item 7 diagnostics (records of 2026-11-01/02) | computed |
+| results: chain tests (primary, add-on, variants) | `chain_test.json` `21006f44...`; `chain_addon.json` `82d4ed4a...`; `chain_test_variants.json` `2155150e...`; `chain_ty.json` `52cf583a...`; `stationarity.json` `7445fb57...`; `channel_entry.json` `76fe755e...`; `class2_variants.json` `c55c1090...`; `chain_test_alpha.json` `89e2232c...` | computed |
+| results: robustness models and seeds | `chain_test_mbert_ft.json` `1814c65c...`; `chain_test_e5_lr.json` `54b5120f...`; `chain_test_seed20261102.json` `4a99541d...`; `chain_test_seed20261103.json` `76bfa7a3...` | computed |
+| results: descriptive comparison, estimate and CI | `chain_comparison.json` `f6e8cd5f...` | computed |
+| results: descriptive comparison, MDD80 | `logs/estimation_mc/comparison_mdd.json` | **open: run pending (code `a648037`)** |
+| abstract, discussion, conclusion | all of the above; item 14 and its corrections; deviation table | **open: text, paper build** |
+| S11 x7, F2, G7 | originals equal to the manifest; facts unchanged in value; Fig. 1 a diagram | **open: update on the LF checkout, paper build** |
+| statements tied to the disagreement review | - | **open until 2026-11-10** |
