@@ -6409,3 +6409,15 @@ Each command prints counts and the Holm-4 outcome only; no per-document score. A
 - **Check first:** C7_blog and its SE must equal the stored C7_P2 and its SE in `chain_test.json` exactly, or nothing is written.
 - **MDD80 and its true-scale conversion are not computed in this step:** both are defined on simulated replications, and the grid with dummies stored no SE of this difference. That needs a simulation on the final construction (scope stated in the report); not run without the word.
 - Descriptive only; no decision, no test, outside every family (`8677fe7`: «Outside every family, descriptive only: ... the comparison of effect sizes»).
+
+## The government-blogger comparison computed once (2026-11-06). Descriptive only
+**Run.** `venv/bin/python scripts/chain_comparison.py --series-dir logs/series_v1 --chain logs/chain_v1/chain_test.json --out logs/chain_v1/chain_comparison.json`, code `85c0e4b` (clean), exit 0; C7_blog and its SE reproduced the stored C7_P2 exactly. Output `logs/chain_v1/chain_comparison.json` (not in git), SHA-256 `f6e8cd5fa2fabfdd86832e1da3f882416e36854d2b3b0aa7ba5e59a5fac27f1e`.
+
+| S_mass equation, primary regression (267 rows) | estimate | HC3 SE |
+|---|---|---|
+| C7_gov (sum of the S_gov lags, path D) | 0.213 | 0.242 |
+| C7_blog (sum of the S_blog lags, path 2) | -0.181 | 0.558 |
+| covariance of the two sums | -0.063 | - |
+| **difference C7_gov - C7_blog** | **0.394** | **0.705**; 95 % normal CI [-0.987, 1.776] |
+
+Outside every family; no decision. **MDD80 and its true-scale conversion: not computed** (they are defined on simulated replications). Scope for the decision, not run: the grid's construction with the primary's dummies (`_chain_dummies_mc`), T = 274, cells `N0`, `P`, `M`, `N2` (true differences G - B2 of 0, +0.05, -0.20, +0.25) x forms L1 (or all four) x base and both lower bounds, 1,000 replications with the grid's seeds; per cell the median SE of the difference (MDD80 = 2.80 x median SE, observed scale) and the median estimated difference against the true one (the conversion); about 12,000-48,000 replications at 0.02-0.04 s, ~ 5-30 minutes.
