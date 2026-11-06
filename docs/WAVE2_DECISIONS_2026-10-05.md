@@ -6304,3 +6304,10 @@ The rule «the three channels that enter after the window starts and stay to its
 | Gwet's AC1 | 0.698 | [0.610, 0.783] | 0 |
 
 Descriptive; no rule uses them.
+
+## Item 16 ordinal α; item 6 by size; weekly (2026-11-06)
+**1. Item 16, Krippendorff's α with the ordinal metric: added after the nominal value (0.595) was seen.** Descriptive, next to the recorded linear-weighted κ 0.640. Sentiment is ordinal (-1, 0, +1). Metric: δ²(c, k) = (Σ_{g=c..k} n_g - (n_c + n_k)/2)² over the pooled category counts (Krippendorff's ordinal metric); two coders, no missing values; the same population (168 of 300) and the same resamples (B = 2000, seed 20261025). The nominal value stays the one fixed before computing. Code `scripts/agreement_item16.py --ordinal` (test K4: equal to a coincidence-matrix computation; with two categories equal to the nominal α).
+
+**2. Item 6, the seven channels by documents:** @atamekenbusiness 11,291 (step); @ulysmediatg 5,333 (step); @ForbesKaz 174 (step); @manualanomics 159; @tv24kz_kaz 101; @tv24kz_rus 74; @qazaqstantv 1. The four channels without a step total 335; **none has more documents than @ForbesKaz**, so reading «substantial» by size gives the same three channels as reading it by persistence.
+
+**3. Weekly series: built, not tested.** No test was pre-registered for it (`59ffeda`: «The recorded chain test is not defined for it»); none is defined.

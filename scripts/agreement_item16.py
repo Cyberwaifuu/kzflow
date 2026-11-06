@@ -17,7 +17,7 @@ import wave2_kappa as wk  # noqa: E402
 
 BOOT_B = ag.BOOT_B
 BOOT_SEED = ag.BOOT_SEED
-STATS = ("kappa", "alpha", "ac1")
+STATS = ("kappa", "alpha", "ac1", "alpha_ordinal")
 
 
 def kripp_alpha_nominal(a, b, cats: tuple) -> float | None:
@@ -37,11 +37,37 @@ def kripp_alpha_nominal(a, b, cats: tuple) -> float | None:
     return 1.0 - (N - 1) * 2 * D / denom
 
 
+def kripp_alpha_ordinal(a, b, cats: tuple) -> float | None:
+    a, b = list(a), list(b)
+    if len(a) != len(b):
+        raise ValueError("разная длина")
+    if not a:
+        return None
+    q = len(cats)
+    idx = {c: i for i, c in enumerate(cats)}
+    o = np.zeros((q, q))
+    for x, y in zip(a, b):
+        o[idx[x], idx[y]] += 1
+        o[idx[y], idx[x]] += 1
+    n_c = o.sum(axis=1)
+    N = float(n_c.sum())
+    cum = np.r_[0.0, np.cumsum(n_c)]
+    d2 = np.zeros((q, q))
+    for i in range(q):
+        for j in range(q):
+            lo, hi = min(i, j), max(i, j)
+            d2[i, j] = (cum[hi + 1] - cum[lo] - (n_c[i] + n_c[j]) / 2) ** 2
+    de = float((np.outer(n_c, n_c) * d2).sum())
+    if de <= 0:
+        return None
+    return 1.0 - (N - 1) * float((o * d2).sum()) / de
+
+
 def sentiment_stats(f: pd.DataFrame) -> dict:
     """κ, α и AC1 тональности на документах, которые оба разметчика отнесли к экономике (подмножество agreement_v13)."""
     so, sc_, cats, _ = ag.stat_pairs(f)["sentiment"]
     return {"n": len(so), "kappa": wk.cohen_kappa(so, sc_, cats), "alpha": kripp_alpha_nominal(so, sc_, cats),
-            "ac1": wk.gwet_ac1(so, sc_, wk.SENT_CATS)}
+            "ac1": wk.gwet_ac1(so, sc_, wk.SENT_CATS), "alpha_ordinal": kripp_alpha_ordinal(so, sc_, cats)}
 
 
 def bootstrap(f: pd.DataFrame, B: int = BOOT_B, seed: int = BOOT_SEED) -> dict:
@@ -104,10 +130,35 @@ def run(out: Path, recorded: Path = ag.RESULTS_PATH) -> dict:
     return summary
 
 
+def run_ordinal(out: Path, recorded: Path = ag.RESULTS_PATH) -> dict:
+    """Порядковая α (добавлена после номинальной): та же популяция и ресэмплы; κ и номинальная α воспроизводятся."""
+    import relevance_v0 as rv
+    f = population_frame()
+    s, boot = sentiment_stats(f), bootstrap(f)
+    rec = json.loads(Path(recorded).read_text(encoding="utf-8"))["primary"]["statistics"]
+    if not (s["kappa"] == rec["sentiment"]["estimate"] and [boot["kappa"]["lo"], boot["kappa"]["hi"]] == rec["sentiment"]["ci"]):
+        raise SystemExit("записанная κ тональности не воспроизведена: ничего не записано")
+    summary = {"run_identity": rv.run_identity(), "population": {"n_documents": int(len(f)), "n_both_economic": s["n"]},
+               "bootstrap": {"B": BOOT_B, "seed": BOOT_SEED, "method": "as agreement_item16.json"},
+               "alpha_nominal_reproduced": {"estimate": s["alpha"], "ci": [boot["alpha"]["lo"], boot["alpha"]["hi"]]},
+               "alpha_ordinal": {"estimate": s["alpha_ordinal"], "ci": [boot["alpha_ordinal"]["lo"], boot["alpha_ordinal"]["hi"]],
+                                 "undefined_resamples": boot["alpha_ordinal"]["undefined"]},
+               "linear_kappa_recorded": {"estimate": rec["sentiment_linear"]["estimate"], "ci": rec["sentiment_linear"]["ci"]},
+               "note": "ordinal alpha added on 2026-11-06 after the nominal value was seen; descriptive; labels only"}
+    rv.write_summary(summary, Path(out))
+    return summary
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Пункт аудита 16: α Криппендорфа и AC1 для тональности")
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--ordinal", action="store_true", help="только порядковая α (добавлена после номинальной)")
     a = p.parse_args(argv)
+    if a.ordinal:
+        s = run_ordinal(a.out)
+        print(f"порядковая α: {a.out}; {s['alpha_ordinal']['estimate']:.3f}", flush=True)
+        sd.verified("agreement item 16 ordinal", [] if a.out.is_file() else [f"нет {a.out}"])
+        return 0
     s = run(a.out)
     print(f"пункт 16: {a.out}; κ воспроизведена; α {s['alpha_nominal']['estimate']:.3f}; AC1 {s['ac1']['estimate']:.3f}", flush=True)
     sd.verified("agreement item 16", [] if a.out.is_file() else [f"нет {a.out}"])

@@ -92,11 +92,47 @@ def k3_bootstrap(a) -> None:
     check(got["alpha"]["defined"] + got["alpha"]["undefined"] == 200 and got["alpha"]["lo"] < got["alpha"]["hi"], "интервал α: перцентили по определённым ресэмплам")
 
 
-GROUPS = (("K1 α", k1_alpha), ("K2 статистики", k2_stats), ("K3 бутстрэп", k3_bootstrap))
+def alpha_ordinal_by_matrix(a, b, cats) -> float:
+    idx = {c: i for i, c in enumerate(cats)}
+    q = len(cats)
+    o = np.zeros((q, q))
+    for x, y in zip(a, b):
+        o[idx[x], idx[y]] += 1
+        o[idx[y], idx[x]] += 1
+    n_c = o.sum(axis=1)
+    N = n_c.sum()
+
+    def d2(i, j):
+        lo, hi = min(i, j), max(i, j)
+        return (n_c[lo:hi + 1].sum() - (n_c[i] + n_c[j]) / 2) ** 2
+    do = sum(o[i, j] * d2(i, j) for i in range(q) for j in range(q))
+    de = sum(n_c[i] * n_c[j] * d2(i, j) for i in range(q) for j in range(q)) / (N - 1)
+    return 1 - do / de
+
+
+def k4_ordinal(a) -> None:
+    r = np.random.default_rng(8)
+    ok = True
+    for _ in range(5):
+        x = list(r.choice([-1, 0, 1], 80))
+        y = [v if r.random() < 0.7 else int(r.choice([-1, 0, 1])) for v in x]
+        ok = ok and abs(a.kripp_alpha_ordinal(x, y, wk.SENT_CATS) - alpha_ordinal_by_matrix(x, y, wk.SENT_CATS)) < 1e-12
+    check(ok, "порядковая α = матрица совпадений с порядковой метрикой")
+    x, y = [0, 1, 1, 0, 1, 0, 0], [0, 1, 0, 0, 1, 1, 0]
+    check(abs(a.kripp_alpha_ordinal(x, y, (0, 1)) - a.kripp_alpha_nominal(x, y, (0, 1))) < 1e-12 and a.kripp_alpha_ordinal([1, 0], [1, 0], wk.SENT_CATS) == 1.0,
+          "две категории: порядковая = номинальной; полное согласие — 1")
+    f = frame()
+    got = a.bootstrap(f, B=100, seed=ag.BOOT_SEED)
+    check("alpha_ordinal" in got and got["kappa"] == a.bootstrap(f, B=100, seed=ag.BOOT_SEED)["kappa"] and "alpha_ordinal" in a.sentiment_stats(f),
+          "порядковая α на тех же ресэмплах")
+
+
+GROUPS = (("K1 α", k1_alpha), ("K2 статистики", k2_stats), ("K3 бутстрэп", k3_bootstrap), ("K4 порядковая α", k4_ordinal))
 MUTANTS = [("без поправки N − 1", "1.0 - (N - 1) * 2 * D / denom", "1.0 - N * 2 * D / denom", k1_alpha),
            ("подмножество не пересчитывается", "g = f.iloc[rng.integers(0, n, size=n)]", "g = f", k3_bootstrap),
            ("AC1 взвешенный как κ", "wk.gwet_ac1(so, sc_, wk.SENT_CATS)", "wk.cohen_kappa(so, sc_, wk.SENT_CATS)", k2_stats),
-           ("сид другой", "BOOT_SEED = ag.BOOT_SEED", "BOOT_SEED = ag.BOOT_SEED + 1", k3_bootstrap)]
+           ("сид другой", "BOOT_SEED = ag.BOOT_SEED", "BOOT_SEED = ag.BOOT_SEED + 1", k3_bootstrap),
+           ("порядковая без половины крайних", "(cum[hi + 1] - cum[lo] - (n_c[i] + n_c[j]) / 2) ** 2", "(cum[hi + 1] - cum[lo]) ** 2", k4_ordinal)]
 
 
 def main() -> None:
