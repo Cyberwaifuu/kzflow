@@ -22,6 +22,7 @@ import pyarrow as pa  # noqa: E402
 import relevance_v0 as rv  # noqa: E402
 import sentiment_cv as sc  # noqa: E402
 import parquet_io as pio  # noqa: E402
+import sentiment_run as sr  # noqa: E402
 
 MODULE = PROJECT_ROOT / "scripts" / "sentiment_final.py"
 CV_BEFORE = "19f4133"          # последний коммит sentiment_cv.py до рефакторинга 2026-10-29
@@ -346,6 +347,52 @@ def g_device(m, chk) -> None:
         chk(seen == [("cv", "mps"), ("final", "mps")], f"{how}: CV и финал дообучения получают одно устройство ({seen})")
 
 
+def g_robust(m, chk) -> None:
+    docs, units = synth()
+    b = m.lr_builder(lambda units: (lambda u: u["text"].tolist()), sc.make_tfidf_lr)
+    chk(m.ROBUSTNESS_MODELS == ("mbert_ft", "e5_lr") and m.ROBUSTNESS_DIR.parts[-3:] == ("models", "sentiment_v1", "robustness"),
+        "модели и папка записи f3b9c66")
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        kw = setup_final(m, tmp, docs, units, selected="xlmr_ft")
+        (kw["oof_dir"] / "oof_e5_lr.json").write_text(json.dumps(oof_rec(docs)), encoding="utf-8")
+        chk(raises(m.final_command, "e5_lr", builder=b, **kw), "без --robustness невыбранная модель — отказ")
+        s = m.final_command("e5_lr", builder=b, robustness=True, **{**kw, "final_dir": tmp / "rob"})
+        rec = json.loads((tmp / "rob" / "e5_lr" / "final.json").read_text(encoding="utf-8"))
+        chk(rec["model"] == "e5_lr" and rec["robustness"] is True and s["docs"] == len(docs), "final --robustness: своя модель, метка robustness, все документы")
+        chk(raises(m.final_command, "tfidf_lr", builder=b, robustness=True, **kw), "--robustness: не mbert_ft и не e5_lr — отказ")
+        kw2 = setup_final(m, tmp / "two", docs, units, selected="e5_lr")
+        (kw2["oof_dir"] / "oof_e5_lr.json").write_text(json.dumps(oof_rec(docs)), encoding="utf-8")
+        chk(raises(m.final_command, "e5_lr", builder=b, robustness=True, **kw2), "--robustness для выбранной модели — отказ")
+    a = m.parse_args(["final", "--model", "mbert_ft", "--robustness", "--oof-dir", "o"])
+    chk(a.robustness and a.oof_dir == Path("o") and m.resolve_paths(a) == (m.ROBUSTNESS_DIR, None), "final: --robustness, --oof-dir; папка robustness")
+    a = m.parse_args(["score", "--model", "e5_lr", "--robustness", "--e5-store", "e"])
+    fd, out = m.resolve_paths(a)
+    chk(fd == m.ROBUSTNESS_DIR and out.name == "all_documents_v5_sentiment_v1_e5_lr.parquet" and a.e5_store == Path("e"),
+        "score --robustness: папка robustness, выход …_sentiment_v1_<модель>.parquet; --e5-store")
+    a = m.parse_args(["score", "--model", "xlmr_ft", "--final-dir", "seed", "--parts-dir", "pp", "--out", "x.parquet"])
+    chk(m.resolve_paths(a) == (Path("seed"), Path("x.parquet")) and a.parts_dir == Path("pp"), "score сида: --final-dir, --parts-dir, --out")
+    a = m.parse_args(["score", "--model", "xlmr_ft"])
+    chk(m.resolve_paths(a) == (m.FINAL_DIR, m.SCORES_PATH) and a.parts_dir == m.PARTS_DIR, "без флагов — как раньше")
+
+
+def g_e5_units(m, chk) -> None:
+    v5 = v5_frame()
+    with tempfile.TemporaryDirectory() as tmp, mock.patch.object(rv.fa, "split_parallel", split2):
+        units = m.v5_units(v5)
+        rows = [{"doc_id": d, "unit": h, "emb": [float(i), 1.0, 0.5]} for i, (d, h) in enumerate(zip(units["doc_id_v3"], units["half"]))]
+        meta = {b"embedding_store": json.dumps({"machine": MACHINE}).encode()}
+        full = pa.Table.from_pylist(rows).replace_schema_metadata(meta)
+        pio.write_table(full, Path(tmp) / "store.parquet")
+        f = sr.e5_inputs(units, Path(tmp) / "store.parquet", MACHINE)
+        X = f(units)
+        chk(X.shape == (len(units), 3) and np.array_equal(X[:, 0], np.arange(len(units), dtype=float)) and set(units["half"]) <= {"", "ru"},
+            "каждая единица v5 (документ или ru-половина) получает свой вектор, kz-половины не скорятся")
+        part = pa.Table.from_pylist([r for r in rows if r["unit"] != "ru"]).replace_schema_metadata(meta)
+        pio.write_table(part, Path(tmp) / "part.parquet")
+        chk(raises(sr.e5_inputs, units, Path(tmp) / "part.parquet", MACHINE), "нет вектора ru-половины — отказ до скоринга")
+
+
 MUTANTS = [  # (имя, якорь, замена, группа)
     ("скоринг kz-половины", 'units[units["half"] != "kz"]', 'units[units["half"] != "ru"]', g_units),
     ("без температуры", "p, q, _ = sc.probabilities(fitted, units)", "q, p, _ = sc.probabilities(fitted, units)", g_reproduce),
@@ -353,6 +400,9 @@ MUTANTS = [  # (имя, якорь, замена, группа)
     ("часть другой модели переиспользуется", '"final_sha256": final_sha,', '"final_sha256": None,', g_score),
     ("S = p_pos", "S = probs[:, 2] - probs[:, 0]", "S = probs[:, 2]", g_score),
     ("отбор не сверяется", "if selected != model:", "if False:", g_final),
+    ("robustness — любая модель", "if model not in ROBUSTNESS_MODELS or selected == model:", "if selected == model:", g_robust),
+    ("score robustness — папка финала", "return (Path(a.final_dir) if a.final_dir else ROBUSTNESS_DIR if a.robustness else FINAL_DIR)",
+     "return (Path(a.final_dir) if a.final_dir else FINAL_DIR)", g_robust),
 ]
 
 
@@ -360,7 +410,8 @@ def main() -> None:
     print(f"sentiment_final: финальное обучение и скоринг v5 — те же функции, что в CV; дообучение на {ft_device()}")
     for title, g in (("F0 рефакторинг CV", g_refactor), ("F1 воспроизведение фолда", g_reproduce),
                      ("F2 происхождение", g_provenance), ("F3 final", g_final), ("F4 score", g_score),
-                     ("F5 единицы v5", g_units), ("F6 устройство дообучения", g_device)):
+                     ("F5 единицы v5", g_units), ("F6 устройство дообучения", g_device),
+                     ("F7 устойчивость и сиды: флаги", g_robust), ("F8 путь e5 по v5", g_e5_units)):
         print(f"\n[{title}]")
         g(load_module(MODULE.read_text(encoding="utf-8"), "sentiment_final_under_test"), check)
     print("\n[N мутанты модуля]")

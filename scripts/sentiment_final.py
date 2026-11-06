@@ -26,6 +26,8 @@ import sentiment_run as sr
 import parquet_io as pio
 
 FINAL_DIR: Path = rv.PROJECT_ROOT / "models" / "sentiment_v1" / "final"
+ROBUSTNESS_DIR: Path = rv.PROJECT_ROOT / "models" / "sentiment_v1" / "robustness"   # запись f3b9c66
+ROBUSTNESS_MODELS: tuple[str, ...] = ("mbert_ft", "e5_lr")
 SCORES_PATH: Path = rv.PROJECT_ROOT / "data" / "filtered" / "all_documents_v5_sentiment_v1.parquet"
 PARTS_DIR: Path = sr.OUT_DIR / "score_parts"
 META_KEY: bytes = b"sentiment_final"
@@ -225,11 +227,15 @@ def provenance_problems(oof: dict, *, identity: dict, machine: dict, device: str
 # 4. Команды / Командалар
 def final_command(model: str, *, device: str = "auto", threads: int | None = None, e5_store: Path = sr.E5_STORE,
                   oof_dir: Path = sr.OUT_DIR, final_dir: Path = FINAL_DIR, data=None, builder: Builder | None = None,
-                  identity: dict | None = None, env: dict | None = None, changed: list[str] | None = None) -> dict:
+                  identity: dict | None = None, env: dict | None = None, changed: list[str] | None = None,
+                  robustness: bool = False) -> dict:
     """Финальная модель выбранного кандидата на всех документах CV; запись в final_dir/<модель>/."""
     sel = json.loads((Path(oof_dir) / "selection.json").read_text(encoding="utf-8"))
     selected = (sel.get("result") or {}).get("selected")
-    if selected != model:
+    if robustness:
+        if model not in ROBUSTNESS_MODELS or selected == model:
+            raise ValueError(f"--robustness — только {ROBUSTNESS_MODELS}, не выбранная модель: выбрана {selected!r}, запрошена {model!r}")
+    elif selected != model:
         raise ValueError(f"финал — только выбранной модели: выбрана {selected!r}, запрошена {model!r}")
     oof = json.loads((Path(oof_dir) / f"oof_{model}.json").read_text(encoding="utf-8"))
     oof_commit = (oof.get("run_identity") or {}).get("git_commit")
@@ -248,7 +254,7 @@ def final_command(model: str, *, device: str = "auto", threads: int | None = Non
     record = {"run_identity": identity, "model": model, "kind": builder.kind, "oof_commit": oof_commit,
               "environment": env, "machine": sr.machine_of(env), "device": env["device"], "settings": oof["settings"],
               "labels_manifest_sha256": info["labels_manifest_sha256"], "docs": int(len(docs)), "units": int(len(units)),
-              "cv_modules_changed": changed, "seconds": round(time.time() - t0, 1)}
+              "cv_modules_changed": changed, "robustness": bool(robustness), "seconds": round(time.time() - t0, 1)}
     rec = save_final(builder, fitted, Path(final_dir) / model, record)
     return {"model": model, "final": str(Path(final_dir) / model / "final.json"), "docs": rec["docs"],
             "temperature": rec["temperature"], "seconds": rec["seconds"]}
@@ -286,7 +292,7 @@ def write_part(path: Path, part: pd.DataFrame, key: dict) -> None:
 def score_command(model: str, *, chunk: int = CHUNK, out: Path = SCORES_PATH, final_dir: Path = FINAL_DIR,
                   parts_dir: Path = PARTS_DIR, v5_path: Path = rv.V5_PATH, builder: Builder | None = None,
                   identity: dict | None = None, env: dict | None = None, changed: list[str] | None = None,
-                  threads: int | None = None) -> dict:
+                  threads: int | None = None, e5_store: Path = sr.E5_STORE) -> dict:
     """Скоринг всех документов v5 финальной моделью частями по chunk единиц; файл оценок и сводка."""
     t0 = time.time()
     d = Path(final_dir) / model
@@ -299,7 +305,7 @@ def score_command(model: str, *, chunk: int = CHUNK, out: Path = SCORES_PATH, fi
                                    device=env["device"], changed=changed)
     if problems:
         raise rv.StaleArtifact("score: " + "; ".join(problems))
-    builder = builder or default_builder(model, head["settings"], env["device"], sr.E5_STORE, sr.machine_of(env))
+    builder = builder or default_builder(model, head["settings"], env["device"], Path(e5_store), sr.machine_of(env))
     rec, fitted = load_final(d, builder)
     final_sha = file_sha256(d / "final.json")
     v5 = pio.read_parquet(v5_path, columns=["doc_id", "text", "language", "actor_type"])
@@ -362,13 +368,30 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         s = sub.add_parser(name)
         s.add_argument("--model", choices=sr.MODELS, required=True)
         s.add_argument("--threads", type=int, default=None)
+        s.add_argument("--robustness", action="store_true", help="модели устойчивости mbert_ft, e5_lr (запись f3b9c66)")
+        s.add_argument("--final-dir", type=Path, default=None, help="папка финальных моделей (по умолчанию final или robustness)")
+        s.add_argument("--e5-store", type=Path, default=sr.E5_STORE)
         if name == "final":
             s.add_argument("--device", choices=("auto", "cpu", "mps"), default="auto")
-            s.add_argument("--e5-store", type=Path, default=sr.E5_STORE)
+            s.add_argument("--oof-dir", type=Path, default=sr.OUT_DIR)
         else:
             s.add_argument("--chunk", type=int, default=CHUNK)
-            s.add_argument("--out", type=Path, default=SCORES_PATH)
+            s.add_argument("--out", type=Path, default=None)
+            s.add_argument("--parts-dir", type=Path, default=PARTS_DIR)
     return p.parse_args(argv)
+
+
+def final_dir_of(a: argparse.Namespace) -> Path:
+    return (Path(a.final_dir) if a.final_dir else ROBUSTNESS_DIR if a.robustness else FINAL_DIR)
+
+
+def resolve_paths(a: argparse.Namespace) -> tuple[Path, Path | None]:
+    fd = final_dir_of(a)
+    if a.cmd == "final":
+        return fd, None
+    if a.out:
+        return fd, Path(a.out)
+    return fd, (SCORES_PATH.with_name(f"all_documents_v5_sentiment_v1_{a.model}.parquet") if a.robustness else SCORES_PATH)
 
 
 def final_output_problems(s: dict) -> list[str]:
@@ -397,12 +420,14 @@ def main(argv: list[str] | None = None) -> int:
     im.require(a.cmd)
     logger.remove()
     logger.add(sys.stderr, level="INFO", diagnose=False)
+    fd, out = resolve_paths(a)
     if a.cmd == "final":
-        s = final_command(a.model, device=a.device, threads=a.threads, e5_store=a.e5_store)
+        s = final_command(a.model, device=a.device, threads=a.threads, e5_store=a.e5_store, oof_dir=a.oof_dir, final_dir=fd,
+                          robustness=a.robustness)
         logger.info("Финальная модель {}: {} документов, температура {:.4f}, {}", s["model"], s["docs"], s["temperature"], s["final"])
         sd.verified(f"final {s['model']}", final_output_problems(s))
     else:
-        s = score_command(a.model, chunk=a.chunk, out=a.out, threads=a.threads)
+        s = score_command(a.model, chunk=a.chunk, out=out, threads=a.threads, final_dir=fd, parts_dir=a.parts_dir, e5_store=a.e5_store)
         logger.info("Оценки v5: {} строк, части {}, {}", s["sanity"]["rows_out"], s["chunks"], s["out"])
         sd.verified(f"score {a.model}", score_output_problems(s))
     return 0
