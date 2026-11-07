@@ -6717,3 +6717,35 @@ The article reports T = 274 (2025-12-01...2026-08-31). The replication (2026-09-
 - For scale, not investigated: 11 of the channel's 112 raw comments on window days are absent from v5 (101 present).
 
 **4. Not part of this release.**
+
+## Sentiment disagreement review, agreement check v1.3: causes (2026-11-07; read back 2026-11-08)
+
+The author assigned the causes item by item on 2026-11-07; each case carries a note with the reasoning and a certainty mark. The author wrote the codebook; this is not independent adjudication. Labels are unchanged.
+
+**Checks.** `scripts/agreement_review_causes.py`, code `d1730b6` (test first, with negative controls); `apply` run on 2026-11-08 at 00:07:32 +05:00, clean, exit 0.
+1. The review `.md` is outside git (`coder2_returns/` is git-ignored), so there is no git diff. Instead, with the 37 `cause:` lines emptied and the 37 `note (certainty: ...)` lines removed, the file equals the recorded base `0228d426...` (2026-11-01, point 5) byte for byte. The only other difference is the final line break, lost after the last note line; the author ruled that this is not a change of content.
+2. Every case has exactly one cause from the header's list. The header's list equals the five causes of the wave-2 review.
+3. The causes were read back into the CSV column `cause_owner`:
+   - the CSV without `cause_owner` equals its recorded base `acba14c2...`;
+   - items and groups match the `.md` in order, and every other column is unchanged;
+   - read back from disk, the CSV and the `.md` agree on all 37.
+
+**Files.** Both are git-ignored, beside the import, and not added to git (2026-11-07).
+
+| file | SHA-256 |
+|---|---|
+| `agreement_v13_sentiment_disagreement_review_2026-10-29.md` (filled) | `6a54a4df0504dc532fdfe16d1a54f1408bc254b3b4f7b8273c1b39d2dc1de642` |
+| `agreement_v13_sentiment_disagreement_review_2026-10-29.csv` (after `apply`) | `b38d0e5832e7d335914e8613c284df63dd73bbbdd17a94af5c04d14376ad8a8b` |
+
+**Counts.** Output `logs/agreement_v13/disagreement_review_causes.json`, SHA-256 `04a4b021f60daab34090b42cb3f37afe3caa53515bd0ab326de6e40aa4e2301d`; aggregates only.
+
+| cause | primary annotator 0, second -1 | author +1, second 0 | primary annotator 0, second +1 | author -1, second 0 | total |
+|---|---:|---:|---:|---:|---:|
+| ambiguous rule | 2 | 9 | 2 | 1 | 14 |
+| rule gap | 0 | 0 | 0 | 0 | 0 |
+| second annotator's error | 11 | 1 | 6 | 4 | 22 |
+| author's error | 0 | 0 | 0 | 0 | 0 |
+| genuinely ambiguous text | 1 | 0 | 0 | 0 | 1 |
+| total | 14 | 10 | 8 | 5 | 37 |
+
+**npz (2026-11-07).** No action. Neither `seed_scores.npz` nor `fold_scores.npz` is needed for the article; both stay closed until a recorded analysis needs them. Noted, not resolved: the class (ii) checklist closes both «until the disagreement review ends (2026-11-10)», while the fold-model robustness line says `fold_scores.npz` «stays closed» with no date.
