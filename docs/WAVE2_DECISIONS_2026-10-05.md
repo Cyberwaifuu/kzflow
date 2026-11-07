@@ -6696,3 +6696,24 @@ Delay of a comment from its parent post (same output `descriptives.json`), over 
 
 ## Decision of 2026-11-06: scope of the article
 The article reports T = 274 (2025-12-01...2026-08-31). The replication (2026-09-01...2026-12-31) and any expansion of the data go to the dissertation.
+
+## Follow-ups to the reading of 2026-11-07 (2026-11-07)
+**1. The 68.7 %.** The three government channels are @tv24kz_rus, @tv24kz_kaz and @qazaqstantv. Their government posts in 2026-05-01...05-31 number 2,048 of 2,983 government posts (68.7 %), from `descriptives.json` (`44692165...`), `government_posts_may`. The per-channel table is in the record «The seven channels of item 6» above.
+
+**2. Within 24 hours, with denominators** (quoted from `descriptives.json`, `comment_timing`; nothing recomputed):
+
+| parent layer | denominator | same Astana day | within 24 h |
+|---|---|---|---|
+| blogger | 72,211 | 57,242 (79.3 %) | 65,823 (91.2 %) |
+| news channel | 139,355 | 121,787 (87.4 %) | 132,389 (95.0 %) |
+
+- Comments without a usable parent time are counted outside the denominators: an empty `parent_post_id` as `no_parent_id`, a parent not found among the raw posts as `parent_not_found`. Both counts are 0, so every v5 comment has a parent time.
+- A negative delay stays in the denominator and in neither share; there are 0.
+
+**3. @tv24kz_kaz, first comment.** Looked up once on 2026-11-07, read-only: raw columns `id`, `channel`, `date`; v5 columns `source_id`, `date`, `local_day`. No code committed.
+- The first raw comment in the window is id 114823, timestamp `2026-05-13T16:19:59+00:00` (UTC), which is 21:19:59 Astana time on 2026-05-13. It is **not in v5**.
+- The first comment of the channel in v5 is id 114842, `2026-05-14T06:06:29+00:00` (UTC), `local_day` 2026-05-14.
+- **The Astana-day rule does not explain the difference.** The raw comment falls on 2026-05-13 in Astana time as well, and it is absent from v5 rather than redated. **Recorded as unexplained.**
+- For scale, not investigated: 11 of the channel's 112 raw comments on window days are absent from v5 (101 present).
+
+**4. Not part of this release.**
