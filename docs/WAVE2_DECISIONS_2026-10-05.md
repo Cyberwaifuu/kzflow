@@ -6552,3 +6552,147 @@ Approved with these additions. They supersede the record above (`bd12574`) where
 - Holm-adjusted p is the step-down value: sorted p_(i) x (m - i + 1), running maximum, capped at 1.
 - **Holdout commitment:** every candidate pattern will be tested on 2026-09-01...2026-12-31 with the same specification, in the dissertation.
 - **In the article,** candidate patterns are hypotheses, not findings.
+
+## Exploratory block E1-E3 read (2026-11-07). EXPLORATORY; outside every family
+**Accepted by the author:** no candidate pattern in E1 or E2, the Toda-Yamamoto version on V included; the Holm values checked.
+
+**Run.** Once, at `08cb828`, 2026-11-06 23:25:31-23:25:37, exit 0, `run_identity` clean; log `~/Projects/mac_logs/exploratory_08cb828/job.log`. A first attempt at 23:25:26 did not start (`timeout` is not available on macOS); nothing was computed or written. Guards passed: integrity manifest (9 files); the deconvolution input equals that of `chain_test.json`; the five stored main tests and three stored placebos reproduced exactly; Σp equals `main.parquet`; the fixed panel removed exactly 17,133 documents; the Toda-Yamamoto code with 7 lags reproduced E2 exactly.
+
+**Outputs** (outside git, like the other logs):
+
+| file | SHA-256 |
+|---|---|
+| `logs/exploratory/exploratory_e1_e3.json` | `20619fd8d11b513cefc2d032740dda877cf193ad4c10bb9e36756453fe827730` |
+| `logs/exploratory/event_study_raw.png` | `8c63d4b90e5eb66b715af9e01089b61f786d2806dbd1877d9778440190d661de` |
+| `logs/exploratory/event_study_weekday_adjusted.png` | `49574787efb32cbe26b5caaf10a8d2f3aff25e4a8ff12b001a9f1d22d438f32d` |
+
+The single figure `event_study.png` named in `bd12574` was replaced by these two in addition 5 (`01cfbdf`).
+
+**E1, sentiment S** (labels by the recorded rule, addition 6; * computed in this run, the rest stored in `chain_test.json`):
+
+| direction | p | Holm p | placebo p | Holm p placebo | label |
+|---|---|---|---|---|---|
+| gov -> blog (P1) | .1704 | .8520 | .0192 | .1152 | no pattern |
+| gov -> mass (D) | .2444 | .9160 | .3624 | 1.000 | no pattern |
+| blog -> mass (P2) | .6162 | 1.000 | .1572 | .7860 | no pattern |
+| blog -> gov | .0272 | .1632 | .3718* | 1.000 | no pattern |
+| mass -> blog | .2290 | .9160 | .5798* | 1.000 | no pattern |
+| mass -> gov* | .6982 | 1.000 | .1602* | .7860 | no pattern |
+
+- The common-shock wording (addition 1) attaches to no direction: gov -> blog has a placebo rejection (.0192) without a main rejection; blog -> gov the reverse.
+- **Blogger -> government:** the unadjusted p .0272 does not survive Holm over six (.1632) and has no placebo support (placebo p .3718). It is «no pattern» and is not a candidate for the holdout.
+
+**E2, attention V** (not size-controlled):
+
+| direction | p | Holm p | placebo p | Holm p placebo | label |
+|---|---|---|---|---|---|
+| gov -> blog | .4742 | 1.000 | .1784 | .7136 | no pattern |
+| gov -> mass | .8574 | 1.000 | .3528 | .7136 | no pattern |
+| blog -> mass | .3590 | 1.000 | .0290 | .1740 | no pattern |
+| blog -> gov | .6784 | 1.000 | .0674 | .3370 | no pattern |
+| mass -> blog | .3404 | 1.000 | .6828 | .7136 | no pattern |
+| mass -> gov | .8468 | 1.000 | .1970 | .7136 | no pattern |
+
+**ADF/KPSS of V** (n = 274; `sentiment_estimate.stationarity`, the mapping of `stationarity_check.py`):
+
+| series | ADF stat (p), lags | KPSS stat (p) | verdict |
+|---|---|---|---|
+| V_gov | -4.105 (.001), 13 | 0.170 (>= .10, table bound) | stationary |
+| V_blog | -2.700 (.074), 13 | 0.440 (.060) | inconclusive |
+| V_mass | -2.541 (.106), 13 | 0.963 (<= .01, table bound) | unit_root |
+
+The reaction is triggered. **Toda-Yamamoto** (8 lags, lags 1-7 tested, Holm over six): p .464-.804 (gov -> blog .640, gov -> mass .798, blog -> mass .463, blog -> gov .670, mass -> blog .587, mass -> gov .804), Holm p 1.000 for all six; no pattern.
+
+**Layer composition** (data description):
+
+| layer | documents | posts | comments | comments under another layer's post |
+|---|---|---|---|---|
+| government | 26,977 | 26,977 | 0 | 0 |
+| blogger | 44,374 | 44,374 | 0 | 0 |
+| mass | 211,742 | 0 | 211,742 | 72,387 (blogger 72,211, government 176) |
+
+- The parent link exists for all 211,742 comments: no empty `parent_post_id`, none not found, no conflicting duplicates. The other 139,355 comments are under news-channel posts.
+- No government (7) or blogger (18) channel enters or leaves mid-window.
+- The V panel: 17,133 removed by item 6, 55,254 more by the parent rule, 210,706 kept. All 17,133 item 6 documents are themselves under blogger or government posts (72,387 - 55,254 = 17,133). No layer has an empty day of V.
+
+**E3** (description; no tests, no intervals):
+- Events: base rate 5, inflation 9, holidays 10. n is 5, 10 and 10 in every cell; inflation 8 at k < 0 (the 2025-12-01 release opens the window) and 9 at k >= 0. No carried S_gov day, so none was excluded.
+- 23 event pairs lie at most 14 days apart. They cluster around 1-9 May (holidays with the 05-04 inflation release and the 04-24 rate decision) and in early January and early March; the list is in the JSON.
+- In the raw means for base-rate decisions, V dips at k = -6, -5, +1, +2. These are weekends: the decisions are announced on Fridays. The weekday-adjusted means do not show these dips. On holidays, V of every layer falls on day 0.
+
+**Key-naming caveat.** In `exploratory_e1_e3.json` the keys of `E2.stationarity.series` and `E2.empty_layer_days` are named `S_gov`, `S_blog`, `S_mass`; they hold V_gov, V_blog, V_mass. The E3 keys are named `V_*` and `S_*` correctly.
+
+## The seven channels of item 6: layers and «entry» (2026-11-07). Post hoc check; correction
+Computed once by `scripts/exploratory_descriptives.py` at `3cc9056` (2026-11-07 15:14:21-15:14:23, `run_identity` clean): `logs/exploratory/descriptives.json`, SHA-256 `44692165d6b2e1b92a01d418f3c60af4ca16c3196c8d29424f954cc8be7fafa6`. v5 local days; raw comment files read by `channel` and `date` only, window days only.
+
+| channel | layer of its posts (posts in v5) | posts, first-last day | comments in v5, first-last day | first raw comment day | comments removed by item 6 |
+|---|---|---|---|---|---|
+| @atamekenbusiness | blogger (3,940) | 2025-12-01 - 2026-08-31 | 2026-02-05 - 2026-08-31 | 2026-02-05 | 11,291 |
+| @ForbesKaz | blogger (625) | 2025-12-01 - 2026-08-31 | 2026-04-28 - 2026-08-31 | 2026-04-28 | 174 |
+| @ulysmediatg | blogger (4,687) | 2025-12-01 - 2026-08-31 | 2026-07-24 - 2026-08-31 | 2026-07-24 | 5,333 |
+| @tv24kz_rus | government (6,115) | 2025-12-01 - 2026-08-31 | 2026-05-10 - 2026-05-26 | 2026-05-10 | 74 |
+| @tv24kz_kaz | government (6,518) | 2025-12-01 - 2026-08-31 | 2026-05-14 - 2026-05-26 | 2026-05-13 | 101 |
+| @qazaqstantv | government (6,634) | 2025-12-01 - 2026-08-31 | 2026-08-29 - 2026-08-29 | 2026-08-29 | 1 |
+| @manualanomics | blogger (221) | 2025-12-01 - 2026-08-28 | 2025-12-01 - 2026-05-25 | 2025-12-01 | 159 |
+
+- **What «entry» meant in item 6.** `a09bfe6` measured «on document counts only, by layer and channel» in the mass layer, so «entry» is the first day of a channel's comments (mass-layer documents) in v5, not of its posts. Every one of the seven posts from 2025-12-01. They are not mass channels: four are blogger and three government channels whose comment sections appear mid-window (@manualanomics: comments end on 2026-05-25).
+- The 17,133 removed documents are their comments: 16,957 under blogger posts and 176 under government posts. The 176 are all the government-parent comments in v5.
+- Whether a start reflects comments being opened or the collection is not settled by these data. The raw files start on the same day, except @tv24kz_kaz: raw 2026-05-13, v5 2026-05-14 (not investigated).
+- The fixed-panel operation is unaffected: it removed exactly these comments.
+- **Correction of «mass channels» in item 6.** The phrases «mass-layer channels» (`a09bfe6`, quoted at the item 6 record) and «the mass-layer documents of the seven entering channels» are read as «the comments (mass-layer documents) of the seven channels». The channels themselves are blogger or government channels.
+- **The S_gov break (`851da1a`, c): the stated reason is wrong.** «The entering channels (@tv24kz_rus, @tv24kz_kaz) belong to the mass layer» is false: both post in the government layer, as does @qazaqstantv.
+- **Government posts per day, 2026-05-01...05-31** (v5):
+
+| day | @tv24kz_rus | @tv24kz_kaz | @qazaqstantv | all government posts |
+|---|---|---|---|---|
+| 05-01 | 17 | 22 | 8 | 52 |
+| 05-02 | 13 | 17 | 12 | 44 |
+| 05-03 | 15 | 15 | 7 | 46 |
+| 05-04 | 31 | 21 | 31 | 133 |
+| 05-05 | 28 | 28 | 23 | 128 |
+| 05-06 | 27 | 24 | 29 | 123 |
+| 05-07 | 17 | 23 | 20 | 63 |
+| 05-08 | 28 | 32 | 22 | 105 |
+| 05-09 | 22 | 23 | 25 | 91 |
+| 05-10 | 15 | 16 | 14 | 50 |
+| 05-11 | 16 | 19 | 15 | 62 |
+| 05-12 | 23 | 18 | 24 | 107 |
+| 05-13 | 21 | 27 | 25 | 94 |
+| 05-14 | 34 | 36 | 39 | 177 |
+| 05-15 | 27 | 25 | 24 | 145 |
+| 05-16 | 20 | 26 | 19 | 85 |
+| 05-17 | 15 | 19 | 9 | 51 |
+| 05-18 | 25 | 24 | 27 | 101 |
+| 05-19 | 23 | 28 | 33 | 185 |
+| 05-20 | 37 | 36 | 33 | 157 |
+| 05-21 | 31 | 25 | 23 | 117 |
+| 05-22 | 27 | 25 | 19 | 99 |
+| 05-23 | 15 | 16 | 15 | 54 |
+| 05-24 | 15 | 14 | 10 | 41 |
+| 05-25 | 19 | 21 | 26 | 81 |
+| 05-26 | 30 | 25 | 26 | 155 |
+| 05-27 | 19 | 20 | 23 | 78 |
+| 05-28 | 26 | 23 | 41 | 169 |
+| 05-29 | 15 | 18 | 28 | 102 |
+| 05-30 | 12 | 14 | 17 | 46 |
+| 05-31 | 14 | 13 | 11 | 42 |
+
+- **Did the set of S_gov documents change around 05-10 and 05-14?** No. The three channels post on every day of May (at least 12, 13 and 7 posts a day). The channels whose posts form S_gov are the same before and after 05-10 and 05-14. What starts on those days is the two channels' comments, which are mass-layer documents, and comments never enter S_gov.
+- **Corrected sentence** (replaces the reason in `851da1a` c; the conclusion stands): «@tv24kz_rus and @tv24kz_kaz are government-layer channels whose comments (mass layer) begin on 2026-05-10 and 2026-05-14. Their posts, which enter S_gov, run through the whole window and every day of May, so the comment start does not change which channels form S_gov; the coincidence is in the calendar only.»
+- Descriptive, no claim about the break: in May the three channels supply 2,048 of 2,983 government posts (68.7 %).
+
+## Same-day reactions: a limitation of the daily design (2026-11-07). Descriptive, post hoc, no test
+Delay of a comment from its parent post (same output `descriptives.json`), over all v5 comments. «Same day» means the same Astana day with a delay >= 0; «within 24 h» means a delay from 0 to 24 hours.
+
+| parent layer | comments | same Astana day | within 24 h | median delay (h) |
+|---|---|---|---|---|
+| blogger | 72,211 | 79.3 % | 91.2 % | 1.43 |
+| news channel | 139,355 | 87.4 % | 95.0 % | 0.56 |
+| government (for completeness) | 176 | 90.3 % | 98.3 % | 0.37 |
+
+- No comment precedes its parent; no comment lacks a parent.
+- **Limitation:** the daily design with lags 1-7 cannot see same-day reactions. Most comments come within hours of the post they answer. This is timing within a thread, not between the layers' daily sentiment; it says nothing about the lead-lag tests.
+- **Dissertation item: intraday timing.** Recorded as a limitation and a dissertation item, not as a result.
+
+## Decision of 2026-11-06: scope of the article
+The article reports T = 274 (2025-12-01...2026-08-31). The replication (2026-09-01...2026-12-31) and any expansion of the data go to the dissertation.
