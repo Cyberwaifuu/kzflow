@@ -50,3 +50,15 @@ data/annotation/agreement_v13/coder2_returns/
 data/annotation/agreement_v13/calibration/*.parquet
 data/annotation/agreement_v13/calibration/*.events.jsonl
 data/annotation/agreement_v13/calibration/backups/
+# Прогресс списков проверки (annotation_ui.py --order-file).
+data/annotation/recheck/gold_named_benefit_queue.progress.json
+data/annotation/recheck/gold_v1.3_recheck_queue.progress.json
+data/annotation/recheck/rejection_fastsave_queue.progress.json
+data/annotation/recheck/rejection_v1.3_recheck_queue.progress.json
+data/annotation/wave2/recheck/wave2_named_benefit_queue.progress.json
+data/annotation/wave2/recheck/wave2_official_queue.progress.json
+data/annotation/wave2/recheck/wave2_v1.3_recheck_queue.progress.json
+# Оценки relevance v1 (v5 + p_on_topic) и флаг coordinated со сводкой: размер и user_hash как у v5.
+data/filtered/all_documents_v5_scored_v1.parquet
+data/filtered/coordinated_v5.parquet
+data/filtered/coordinated_v5_summary.json
