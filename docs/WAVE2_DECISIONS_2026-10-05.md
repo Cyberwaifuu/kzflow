@@ -6749,3 +6749,12 @@ The author assigned the causes item by item on 2026-11-07; each case carries a n
 | total | 14 | 10 | 8 | 5 | 37 |
 
 **npz (2026-11-07).** No action. Neither `seed_scores.npz` nor `fold_scores.npz` is needed for the article; both stay closed until a recorded analysis needs them. Noted, not resolved: the class (ii) checklist closes both «until the disagreement review ends (2026-11-10)», while the fold-model robustness line says `fold_scores.npz` «stays closed» with no date.
+
+## Corrections from the article check: the definition of `holm_chain` and the Toda-Yamamoto range on V (2026-11-10). Wording only
+**`holm_chain`.** Two lines define it wrongly:
+- line 5953 (`460081e`, item 14 wording): «The chain's gate is the rate of `holm_chain` (Holm over P1 and P2, gating the chain)»;
+- line 6051 (`5597e91`, «Gates per form, T = 274»): «the chain `holm_chain` (Holm over P1 and P2)».
+
+The definition is that of line 5391 (`a49d866`): `holm2(p_chain, D_p)` with `p_chain = max(P1_p, P2_p)`, that is Holm over {chain, D}: the smaller of p_chain and D_p against 0.025, then the larger against 0.05; `holm_chain` is the result for p_chain. No Holm is applied across P1 and P2; `chain` is `P1 and P2`, without adjustment. The code computes exactly this (`tests/_chain_amend_mc.py`: `row["holm_chain"], row["holm_direct"] = holm2(row["p_chain"], row["D_p"])`). Both lines stand as written and are read with this definition; no gate, value or decision changes.
+
+**Toda-Yamamoto on V.** Line 6719 (`cdf89f0`, «Exploratory block E1-E3 read») gives «p .464-.804» while the same line gives blog -> mass .463. The output `logs/exploratory/exploratory_e1_e3.json` (SHA-256 `20619fd8d11b513cefc2d032740dda877cf193ad4c10bb9e36756453fe827730`), field `E2/toda_yamamoto/rows`, gives p 0.4634 for `blog_to_mass` and 0.804 for `mass_to_gov`: the range is **p .463-.804** at three decimals. Holm p 1.000 for all six and «no pattern» are unchanged.

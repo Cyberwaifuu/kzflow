@@ -45,3 +45,5 @@ Compiled 2026-11-02; **final 2026-11-05, before any series.** **Base record:** `
 **Correction to the header, 2026-11-05.** «From row 16, aggregates of S on the 168 labelled agreement documents» is wrong: they existed from the first model check on those documents (`5dbb75b`, 2026-11-01: MSE of S 0.174 against the author, 0.230 against the second annotator; additions `1848733`), that is from row 7; row 16 added the item 7 diagnostics.
 
 **Row 28, added 2026-11-05:** the only row made after the primary result was known; it adds pre-registered statistics and changes no decision.
+
+**Note to the header and its correction, 2026-11-10.** «final 2026-11-05, before any series» and «No real series and no aggregate of real sentiment scores by layer, day or channel existed at any row» hold for rows 1-27 only. Row 28 was added after the series were built and the primary result was known, as the line above says; its «Known then» reads «The primary result was known».
