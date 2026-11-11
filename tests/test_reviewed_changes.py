@@ -79,7 +79,7 @@ PARQUET_BLOBS: dict[str, str] = {
     "scripts/wave2_recheck_markers.py": "eed2a80be7f3c47083f126a3f27d145a1a4167fc",
 }
 # Файлы, правленные после PARQUET_BASE другими записанными коммитами.
-LATER_EDITS: set[str] = {"scripts/paper_refs.py", "scripts/paper_check.py"}
+LATER_EDITS: set[str] = {"scripts/paper_refs.py", "scripts/paper_check.py", "scripts/paper_figures.py"}  # paper_figures: рисунок power_L1, 2026-11-11
 FAILURES: list[str] = []
 QUIET = False
 
