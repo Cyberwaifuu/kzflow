@@ -116,6 +116,19 @@ def varying(X, g) -> np.ndarray:
     return np.array(out)
 
 
+def used_rows(y, g) -> np.ndarray:
+    """Rows ppml_fe keeps: groups with Σy > 0 and more than one observation."""
+    y = np.asarray(y, dtype=float)
+    codes = pd.factorize(np.asarray(g))[0]
+    return ((np.bincount(codes, weights=y) > 0) & (np.bincount(codes) > 1))[codes]
+
+
+def estimable(X, y, g, *, on_used_rows: bool = True) -> np.ndarray:
+    """Columns with variation inside the groups ppml_fe keeps. on_used_rows=False (variation over all rows,"""
+    keep = used_rows(y, g) if on_used_rows else np.ones(len(np.asarray(y)), dtype=bool)
+    return varying(np.asarray(X, dtype=float)[keep], np.asarray(g)[keep])
+
+
 def pair_week_boot(y, X, pair, week, k: int, *, B: int = 9999, seed: int = 20261202, by_week: bool = True) -> dict:
     """
     β_k of the pair fixed-effect PPML; bootstrap over weeks (all pairs of a drawn week enter together, a pair drawn

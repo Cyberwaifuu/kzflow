@@ -133,3 +133,15 @@ def test_kappa_matches_definition_and_broken_raw_agreement_differs():
     pe = 0.2 * 0.3 + 0.5 * 0.4 + 0.3 * 0.3
     assert abs(rm.cohen_kappa(a, b) - (po - pe) / (1 - pe)) < 1e-12
     assert abs(rm.cohen_kappa(a, b, chance=False) - (po - pe) / (1 - pe)) > 0.1
+
+
+def test_estimable_uses_only_rows_the_fit_keeps():
+    # column 1 varies only inside group 2, whose outcomes are all zero (dropped by the fit)
+    y = np.array([3, 1, 2, 5, 0, 0])
+    X = np.column_stack([[0.1, 0.9, 0.3, 0.7, 0.2, 0.4], [0, 0, 0, 0, 1, 0]]).astype(float)
+    g = np.array([0, 0, 1, 1, 2, 2])
+    assert list(rm.estimable(X, y, g)) == [True, False]
+    assert list(rm.estimable(X, y, g, on_used_rows=False)) == [True, True]     # broken version passes it
+    with np.testing.assert_raises(np.linalg.LinAlgError):
+        rm.ppml_fe(y, X, g)                                                     # and the fit is singular
+    assert np.isfinite(rm.ppml_fe(y, X[:, rm.estimable(X, y, g)], g)["beta"]).all()

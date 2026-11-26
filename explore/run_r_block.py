@@ -129,9 +129,9 @@ varying = rm.varying
 
 def fit_coef(d: pd.DataFrame, y_col: str, fe: str, coefs: tuple[str, ...], *, interaction=False, boot=True) -> dict:
     X, names = design(d, interaction=interaction)
-    ok = varying(X, d[fe])
-    X, names = X[:, ok], [n for n, k in zip(names, ok) if k]
     y = d[y_col].to_numpy(float)
+    ok = rm.estimable(X, y, d[fe].to_numpy())
+    X, names = X[:, ok], [n for n, k in zip(names, ok) if k]
     fit = rm.ppml_fe(y, X, d[fe].to_numpy())
     V = rm.cluster_vcov(fit, d["channel"].to_numpy())
     out = {"n_posts": int(len(d)), "n_used": fit["n_used"], "fe_groups_used": fit["groups_used"],
@@ -256,7 +256,8 @@ def f2(posts: pd.DataFrame) -> dict:
         if views:
             X = np.column_stack([X, np.log1p(sub["views"].to_numpy(float))])
             names.append("log1p_views")
-        ok = varying(X, sub["pair"])
+        ok = rm.estimable(X, sub["y24"].to_numpy(float), sub["pair"].to_numpy())
+        ok[0] = True                                   # the kz column is the tested one
         X = X[:, ok]
         r = rm.pair_week_boot(sub["y24"].to_numpy(float), X, sub["pair"].to_numpy(), sub["week_kz"].to_numpy(), 0,
                               B=B_PAIR, seed=SEED_PAIR)
