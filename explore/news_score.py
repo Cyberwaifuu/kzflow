@@ -79,6 +79,11 @@ def read_in_window(path: Path, ids: list[int]) -> pd.DataFrame:
     return df.assign(local_day=days)
 
 
+def _count(x):
+    """Stored counter as int; a missing counter stays missing (the v5 build's int(x or 0) fails on NaN)."""
+    return None if x is None or pd.isna(x) else int(x)
+
+
 def build_docs(df: pd.DataFrame, rx_ru, rx_kz) -> tuple[pd.DataFrame, int]:
     """v5 build steps for posts: minimum length, truncation, keywords, language, word count, doc_id."""
     rows, short = [], 0
@@ -96,8 +101,8 @@ def build_docs(df: pd.DataFrame, rx_ru, rx_kz) -> tuple[pd.DataFrame, int]:
                      "date": str(r.date), "local_day": r.local_day, "text": text, "language": lang,
                      "is_codeswitched": cs, "n_keywords_self": len(set(ru) | set(kz)), "parent_keyword_pass": None,
                      "keyword_pass": bool(ru or kz), "word_count": len(text.split()), "build_run_id": "explore_news",
-                     "char_length_original": len(raw), "views": int(r.views or 0), "forwards": int(r.forwards or 0),
-                     "replies_count": int(r.replies_count or 0)})
+                     "char_length_original": len(raw), "views": _count(r.views), "forwards": _count(r.forwards),
+                     "replies_count": _count(r.replies_count)})
     return pd.DataFrame(rows), short
 
 
