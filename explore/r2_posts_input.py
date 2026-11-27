@@ -38,6 +38,9 @@ def coverage_frame(base: Path = BASE, inp: Path = OUT_DIR, smoke_ok: bool = Fals
     posts = dt[dt["role"] != "parent_only"][["doc_id", "layer", "local_day", "language", "topic"]]
     top = dt.set_index("doc_id")["topic"]
     cm = cp[cp["parent_host"].isin(["government", "news"])]
+    no_doc = cm["parent_doc"].isna()                      # parent post without a document (not scored): dropped, counted
+    n_no_doc = int(no_doc.sum())
+    cm = cm[~no_doc]
     cm = cm.assign(topic=cm["parent_doc"].map(top).astype("Int64"))
     if smoke_ok:
         cm = cm[cm["topic"].notna()]
@@ -45,7 +48,9 @@ def coverage_frame(base: Path = BASE, inp: Path = OUT_DIR, smoke_ok: bool = Fals
         raise SystemExit(f"{int(cm['topic'].isna().sum())} comments without a parent topic")
     mass = pd.DataFrame({"doc_id": cm["comment_doc"], "layer": "mass", "local_day": cm["local_day"],
                          "language": cm["language"], "topic": cm["topic"].astype(int)})
-    return pd.concat([posts, mass], ignore_index=True)
+    out = pd.concat([posts, mass], ignore_index=True)
+    out.attrs["comments_dropped_parent_without_document"] = n_no_doc
+    return out
 
 
 def main(argv=None) -> int:

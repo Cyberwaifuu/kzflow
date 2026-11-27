@@ -58,3 +58,31 @@ def test_base_rate_matcher_and_broken_bare_word():
     for t in ("ставки на спорт", "налоговая ставка НДС", "ставка по депозиту"):
         assert not br.matches(t), t
         assert br.matches(t, bare=True)                                           # broken version catches them
+
+
+def test_keyword_stems_cover_endings_and_broken_no_stem_version_misses_them():
+    import r2_keywords as rk
+    texts = {"taxes": "Салықтарды төлеу мерзімі ұзартылды", "wages and pensions": "Зейнетақының мөлшері өсті",
+             "oil and fuel": "цены на бензина АИ-92 выросли", "exchange rate": "курса тенге к доллару"}
+    for th, t in texts.items():
+        assert th in rk.match(t), (th, t)
+    broken = rk.build(stems=False)
+    assert "taxes" not in rk.match(texts["taxes"], broken)
+    assert "wages and pensions" not in rk.match(texts["wages and pensions"], broken)
+
+
+def test_keyword_owner_edits():
+    import r2_keywords as rk
+    # a: base rate next to VAT words is not the base rate
+    assert "base rate" not in rk.match("По новому кодексу базовая ставка НДС составит 16%")
+    assert "base rate" not in rk.match("ҚҚС базалық мөлшерлемесі 16 пайыз")
+    assert "base rate" in rk.match("Нацбанк сохранил базовую ставку на уровне 18%")
+    # b: trade tariffs
+    assert "tariffs and utilities" not in rk.match("Трамп ввёл новые тарифы и пошлины")
+    assert "tariffs and utilities" in rk.match("Тарифы на коммунальные услуги вырастут")
+    # c: бағамдау is «to assess», not the exchange rate
+    assert "exchange rate" not in rk.match("жағдайды бағамдау керек")
+    assert "exchange rate" in rk.match("теңге бағамы әлсіреді")
+    # d: added inflation terms
+    for t in ("повышение цен на хлеб", "продукты дорожают", "цены выросли на 5%"):
+        assert "inflation and prices" in rk.match(t), t

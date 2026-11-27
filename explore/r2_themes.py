@@ -26,6 +26,9 @@ LAYERS_RECORD = ("government", "blogger", "mass")
 # Record-fit mapping (2026-11-27, by the mapping rules); every other topic, and -1, is «other»
 RECORD_MAPPING = {"exchange rate": [10, 37, 61], "oil and fuel": [6, 14, 19], "tariffs and utilities": [75],
                   "inflation and prices": [78, 29, 60], "base rate": [], "taxes": [17], "wages and pensions": [18]}
+# Posts-only mapping (2026-11-27): 4 in exchange rate as record topic 10; 29 (gas) and 22 (vacancies) to «other»
+POSTS_ONLY_MAPPING = {"exchange rate": [4, 37], "oil and fuel": [5, 11], "tariffs and utilities": [54],
+                      "inflation and prices": [21], "base rate": [], "taxes": [9], "wages and pensions": [10]}
 SECONDARY_RECORD = {"exchange rate": [10, 37, 61, 33, 63]}           # rule c: exchange-trading digests back in
 RECORD_DOC_TOPICS = OUTS / "topics" / "doc_topics.parquet"
 RECORD_DOC_TOPICS_SHA = "dc75c593f2c18a5cc9719bad1ab529c580cc1d8dca3825f65f322a6b6ff505ef"
@@ -108,15 +111,20 @@ def main(argv=None) -> int:
         import r2_posts_input as rp
         d = (rp.coverage_frame(a.smoke_base / "fit", a.smoke_base, smoke_ok=True) if a.smoke_base
              else rp.coverage_frame())
-        mapping = json.loads(a.mapping.read_text(encoding="utf-8"))
-        mapping = {k: [int(t) for t in v] for k, v in mapping.items() if k in NAMED}
+        if a.mapping:
+            mapping = json.loads(a.mapping.read_text(encoding="utf-8"))
+            mapping = {k: [int(t) for t in v] for k, v in mapping.items() if k in NAMED}
+        else:
+            mapping = POSTS_ONLY_MAPPING
         layers = LAYERS_RECORD
-        inputs = {"mapping": sha(a.mapping)} if a.smoke_base else {"mapping": sha(a.mapping), **rp.coverage_inputs()}
+        mp = {"mapping": sha(a.mapping)} if a.mapping else {"mapping": "POSTS_ONLY_MAPPING (r2_themes.py)"}
+        inputs = mp if a.smoke_base else {**mp, **rp.coverage_inputs()}
     assert d["local_day"].min() >= WINDOW[0] and d["local_day"].max() <= WINDOW[1]
     d["theme"] = theme_of(d["topic"], mapping)
     res = {"label": f"R2 theme coverage, {a.version} version; coverage only, no series", "inputs_sha256": inputs,
            "mapping": mapping, "panel_check": panel_check(d, layers), "size_table": size_table(d, (*layers, "news")),
-           "kazakh_placement": kazakh_placement(d)}
+           "kazakh_placement": kazakh_placement(d),
+           "comments_dropped_parent_without_document": d.attrs.get("comments_dropped_parent_without_document")}
     if a.smoke_base:
         print(json.dumps({"smoke": "ok", "rows": len(d), "by_layer": d["layer"].value_counts().to_dict(),
                           "panel_keys": list(res["panel_check"]["themes"]), "triggers_type": type(res["panel_check"]["triggers"]).__name__}))

@@ -53,3 +53,14 @@ All outputs lie under `~/Projects/diss/explore_outputs/`, outside the repository
 | 47 | R2 | `topics/daily_counts.parquet` | `f0ff436b9b260e72b1795ceb55298a96f1643c8ef6074004758768939599a828` | `828fdeb` | documents per topic x layer x day (not read before the mapping is approved) |
 | 48 | R2 | `topics/params.json` | `e4d7c51fca504089671ded00f41454c0b60b3be2d2a952eb450818a3061a77b2` | `828fdeb` | parameter dump of UMAP, HDBSCAN, vectorizer (D17 vocabulary), BERTopic (D19), package versions |
 | 49 | R2 | `topics/topic_list.json` | `a21a3534b33db48f44f65e3ca7bb852605d5415a59282222482cfc78c02437f9` | `828fdeb` | 79 topics + outliers: top terms, sizes by layer and language |
+| 50 | R2 | `topics_checks/record_coverage.json` | `36fd5be1886f651bcb5608da46b6acb7541d320b182abd44479be7c89498ae17` | `6e584d7` | D18 check on the record mapping: 7 of 7 named themes fail (all in government and mass); size tables with Kazakh share |
+| 51 | R2 | `r2_base_rate/base_rate_window.json` | `350134c54e916727e1e36533db8c9df12efc4077601400ab00093a70adde9ff9` | `6e584d7` | base rate, descriptive: 5 NBK decisions (URL, time, rate, page SHA), matches per layer, days -7 ... +7 |
+| 52 | R2 | `topics_posts_only/input/topic_input.parquet` | `1d93f4e8f44c110514f1b4532345b5fcfffca37ee92bc8b3d26ac88975e721c1` | `6e584d7` | posts-only input: fit 35,136 posts, 994 assigned on-topic posts, 12,034 on-topic news posts, 2,517 parent-only posts |
+| 53 | R2 | `topics_posts_only/input/comment_parents.parquet` | `0e0f0162c1fddaa68629b2994da42330d4595ad204ac0ee086b31d0a0686f72a` | `6e584d7` | on-topic comments with parent post and host |
+| 54 | R2 | `topics_posts_only/input/topic_input_summary.json` | `abdc1fc0656c6ea4da5c0f85918342bde6fedf1b602af2555b635390ea9f74e5` | `6e584d7` | posts-only input counts; encoder control 50/50 |
+| 55 | R2 | `topics_posts_only/model` | `7485eb3a04618a38664aba413059131f70b3987ea3b43a9671ee6be04e2736e3` | `6e584d7` | frozen posts-only BERTopic model (pickle); outside git |
+| 56 | R2 | `topics_posts_only/doc_topics.parquet` | `db8d323226481e5c9cafbd850a9c475306016988ec3fa05a4274f2ca38c8f46c` | `6e584d7` | document -> topic, posts-only fit |
+| 57 | R2 | `topics_posts_only/daily_counts.parquet` | `df796ff427e3d6b284f82d36dc76a929c0169bf4928994a2234c1379243e98ec` | `6e584d7` | documents per topic x layer x day, posts-only (not read) |
+| 58 | R2 | `topics_posts_only/params.json` | `6d9483900b4454c175ba826ebc57171f5776a64f88606ab4aeee6658372dd911` | `6e584d7` | parameter dump, posts-only fit |
+| 59 | R2 | `topics_posts_only/topic_list.json` | `d64229ea5709b667a69696da410982ca61dda8b589f678401dbaf45c2facbf34` | `6e584d7` | posts-only topic list: 73 topics + outliers |
+| 60 | R2 | `topics_checks/posts_only_mapping_proposed.json` | `86168f701473faaca7ded243c86b6cb65c01fb3e94fd2f117e5a241c6184fe81` | `6e584d7` | proposed posts-only mapping (rules a-e), not yet approved; D20 check stopped before use |
