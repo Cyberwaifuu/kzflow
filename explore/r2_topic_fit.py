@@ -70,11 +70,14 @@ def dump(obj) -> dict:
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--input", type=Path, default=OUTS / "input")
+    ap.add_argument("--name", default="", help="posts_only → ~/Projects/diss/explore_outputs/topics_posts_only/ (D18)")
+    ap.add_argument("--input", type=Path)
     ap.add_argument("--out", type=Path)
     a = ap.parse_args(argv)
+    base = OUTS.parent / f"topics_{a.name}" if a.name else OUTS
+    a.input = a.input or base / "input"
     smoke = a.out is not None
-    out = a.out or OUTS
+    out = a.out or base
     ident = identity()
     if not smoke and (ident["branch"] != "explore/2026-11" or not ident["clean_tree"]):
         raise SystemExit(f"full run needs a clean explore/2026-11 tree: {ident}")

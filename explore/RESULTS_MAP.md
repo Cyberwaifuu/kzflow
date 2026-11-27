@@ -46,3 +46,10 @@ All outputs lie under `~/Projects/diss/explore_outputs/`, outside the repository
 | 40 | 1.2 | `news_scores_mbert_ft/news_mbert_ft.parquet` | `97ddc5712f60132fafd2086f8bfa39c5ae1877757eab586dd60325f287c9e30e` | `d5bad98` | recorded final mbert_ft scores of the 10,433 news posts hosting 1.2 pairs (inference only) |
 | 41 | 1.2 | `news_scores_mbert_ft/news_mbert_ft_summary.json` | `772c9c5acf8809569f80f702437e43c9e7e789bd647d1e288900a1a2286fe50b` | `d5bad98` | guard (300 v5 docs vs recorded mbert_ft S), counts, timing |
 | 42 | 1.2 | `1_2/cross_scorer/news_mbert.json` | `2e390bdef15f4589d798f6d194f6b7fbe143f1b68f5234a30fb440a3e153738c` | `d5bad98` | news-hosted pairs: the two mBERT cross-scorer columns and the reading over four cross b |
+| 43 | R2 | `topics/input/topic_input.parquet` | `ce3d554f09130e049d594a3ffb3bb3fa0a87c0c223142f4c591293d20a7a0771` | `828fdeb` | stage A: 80,289 on-topic documents, near-duplicate groups (D4 route), fit set 78,720, store text units and e5 vectors |
+| 44 | R2 | `topics/input/topic_input_summary.json` | `426b6c8265c6535c69cc462cfd4cc67eb8f82d205dd225b6180474c591a7e372` | `828fdeb` | stage A counts |
+| 45 | R2 | `topics/model` | `86c5d1e2055fc756c1b339533089e3b2c451a3151c603bd8b4eb2a8ecf72432c` | `828fdeb` | frozen BERTopic model (pickle; topics env, bertopic 0.17.4); outside git |
+| 46 | R2 | `topics/doc_topics.parquet` | `dc75c593f2c18a5cc9719bad1ab529c580cc1d8dca3825f65f322a6b6ff505ef` | `828fdeb` | document -> topic for all 80,289 (and fit topic for the fit set); equal to the scratch run without D17/D19 |
+| 47 | R2 | `topics/daily_counts.parquet` | `f0ff436b9b260e72b1795ceb55298a96f1643c8ef6074004758768939599a828` | `828fdeb` | documents per topic x layer x day (not read before the mapping is approved) |
+| 48 | R2 | `topics/params.json` | `e4d7c51fca504089671ded00f41454c0b60b3be2d2a952eb450818a3061a77b2` | `828fdeb` | parameter dump of UMAP, HDBSCAN, vectorizer (D17 vocabulary), BERTopic (D19), package versions |
+| 49 | R2 | `topics/topic_list.json` | `a21a3534b33db48f44f65e3ca7bb852605d5415a59282222482cfc78c02437f9` | `828fdeb` | 79 topics + outliers: top terms, sizes by layer and language |
