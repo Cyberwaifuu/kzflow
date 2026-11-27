@@ -402,7 +402,8 @@ def r5(posts: pd.DataFrame, com: pd.DataFrame) -> dict:
 
 
 # --- R7
-def r7(posts: pd.DataFrame) -> dict:
+def r7(posts: pd.DataFrame, *, stories: bool = False):
+    """R7 summary; stories=True returns the per-story table instead (used by r_block_followup.py)."""
     import build_wave2_sample as bws
     import coordination_flag as cf
     v5 = pio.read_parquet(V5, columns=["doc_id", "source", "text"], filters=[("source", "==", "telegram_post")])
@@ -439,6 +440,8 @@ def r7(posts: pd.DataFrame) -> dict:
                      "on_topic_first": bool(g["on_topic"].iloc[0]), "part": part(g["local_day"].iloc[0]),
                      "gov_blog_lag_h": (bb.min() - gb.min()).total_seconds() / 3600 if len(gb) and len(bb) else np.nan})
     S = pd.DataFrame(rows)
+    if stories:
+        return S
 
     def summ(x: pd.DataFrame) -> dict:
         return {"stories": int(len(x)), "median_channels": float(x["channels"].median()) if len(x) else None,

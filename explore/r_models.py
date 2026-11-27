@@ -22,8 +22,8 @@ def _prep(y, X, g):
     return y[keep], X[keep], c2, keep, info
 
 
-def _pi_mu(X, beta, c, y):
-    eta = X @ beta
+def _pi_mu(X, beta, c, y, offset=None):
+    eta = X @ beta if offset is None else X @ beta + offset
     m = np.full(c.max() + 1, -np.inf)
     np.maximum.at(m, c, eta)
     e = np.exp(eta - m[c])
@@ -40,16 +40,17 @@ def _hessian(X, mu, c, Yg):
     return (X * mu[:, None]).T @ X - (Sx / Yg[:, None]).T @ Sx
 
 
-def ppml_fe(y, X, g, *, maxiter: int = 100, tol: float = 1e-10, pooled: bool = False) -> dict:
-    """β of E[y | x, group] = exp(α_group + xβ). pooled=True (all in one group) is the planted broken version."""
+def ppml_fe(y, X, g, *, maxiter: int = 100, tol: float = 1e-10, pooled: bool = False, offset=None) -> dict:
+    """β of E[y | x, group] = exp(α_group + xβ + offset). pooled=True (all in one group) is the planted broken version."""
     if pooled:
         g = np.zeros(len(np.asarray(y)), dtype=int)
     y, X, c, keep, info = _prep(y, X, g)
+    off = None if offset is None else np.asarray(offset, dtype=float)[keep]
     beta = np.zeros(X.shape[1])
     ll_old = -np.inf
     converged = False
     for it in range(maxiter):
-        pi, mu, Yg = _pi_mu(X, beta, c, y)
+        pi, mu, Yg = _pi_mu(X, beta, c, y, off)
         ll = float(np.sum(y * np.log(pi + 1e-300)))
         grad = X.T @ (y - mu)
         H = _hessian(X, mu, c, Yg)
@@ -57,7 +58,7 @@ def ppml_fe(y, X, g, *, maxiter: int = 100, tol: float = 1e-10, pooled: bool = F
         t = 1.0
         while True:
             b_new = beta + t * step
-            pi_n, _, _ = _pi_mu(X, b_new, c, y)
+            pi_n, _, _ = _pi_mu(X, b_new, c, y, off)
             ll_new = float(np.sum(y * np.log(pi_n + 1e-300)))
             if ll_new >= ll - 1e-12 or t < 1e-8:
                 break
@@ -67,9 +68,9 @@ def ppml_fe(y, X, g, *, maxiter: int = 100, tol: float = 1e-10, pooled: bool = F
             converged = True
             break
         ll_old = ll_new
-    pi, mu, Yg = _pi_mu(X, beta, c, y)
+    pi, mu, Yg = _pi_mu(X, beta, c, y, off)
     H = _hessian(X, mu, c, Yg)
-    return {"beta": beta, "mu": mu, "y": y, "X": X, "c": c, "keep": keep, "H": H, "iterations": it + 1, "converged": converged, **info}
+    return {"beta": beta, "mu": mu, "y": y, "X": X, "c": c, "keep": keep, "H": H, "iterations": it + 1, "converged": converged, "offset": off, **info}
 
 
 def cluster_vcov(fit: dict, cluster) -> np.ndarray:
@@ -83,11 +84,12 @@ def cluster_vcov(fit: dict, cluster) -> np.ndarray:
     return Hi @ (S.T @ S) @ Hi * G / (G - 1)
 
 
-def score_boot_p(y, X, g, cluster, k: int, *, B: int = 9999, seed: int = 20261128, by_cluster: bool = True) -> dict:
+def score_boot_p(y, X, g, cluster, k: int, *, B: int = 9999, seed: int = 20261128, by_cluster: bool = True,
+                 null: float = 0.0, impose: bool = True) -> dict:
     """Kline-Santos score bootstrap of H0: β_k = 0. Restricted fit without column k; efficient score of β_k per"""
     X = np.asarray(X, dtype=float)
     others = [j for j in range(X.shape[1]) if j != k]
-    r = ppml_fe(y, X[:, others], g)
+    r = ppml_fe(y, X[:, others], g, offset=X[:, k] * (null if impose else 0.0))
     Xf = X[r["keep"]]
     s = Xf * (r["y"] - r["mu"])[:, None]
     Yg = np.bincount(r["c"], weights=r["y"])
@@ -105,6 +107,69 @@ def score_boot_p(y, X, g, cluster, k: int, *, B: int = 9999, seed: int = 2026112
     Tb = num / den
     return {"T": float(T), "p": float((1 + np.sum(Tb >= T)) / (B + 1)), "clusters": int(len(ec)), "B": B,
             "restricted_converged": r["converged"]}
+
+
+def score_boot_ci(y, X, g, cluster, k: int, beta_hat: float, se: float, *, B: int = 9999, seed: int = 20261128,
+                  level: float = 0.95, tol: float = 1e-3, max_steps: int = 7, impose: bool = True) -> dict:
+    """D11. Interval by inverting the wild cluster score bootstrap test: {β0 : p(β0) >= 1 - level}, with the same"""
+    alpha = 1 - level
+    step0 = se if se > 0 else 0.1
+
+    def p_at(b0):
+        try:
+            r = score_boot_p(y, X, g, cluster, k, B=B, seed=seed, null=b0, impose=impose)
+        except np.linalg.LinAlgError:                    # restricted fit failed at this β0: that end stops here
+            return np.nan, False
+        return r["p"], r["restricted_converged"]
+
+    evals = 0
+
+    def end(direction):
+        nonlocal evals
+        inside, step = beta_hat, step0
+        for _ in range(max_steps + 1):
+            out = beta_hat + direction * step
+            p, conv = p_at(out)
+            evals += 1
+            if not conv:
+                return {"bound": None, "status": f"restricted fit failed or not converged at {out:.6g}", "last_inside": inside}
+            if p < alpha:
+                break
+            inside, step = out, step * 2
+        else:
+            return {"bound": None, "status": f"not reached within {2 ** max_steps} SE", "last_inside": inside}
+        lo, hi = inside, out
+        while abs(hi - lo) > tol * step0:
+            mid = (lo + hi) / 2
+            p, conv = p_at(mid)
+            evals += 1
+            if not conv:
+                return {"bound": None, "status": f"restricted fit failed or not converged at {mid:.6g} (bisection)",
+                        "last_inside": lo}
+            if p >= alpha:
+                lo = mid
+            else:
+                hi = mid
+        return {"bound": (lo + hi) / 2, "status": "ok"}
+    lo, hi = end(-1), end(+1)
+    return {"ci": [lo["bound"], hi["bound"]], "lower": lo, "upper": hi, "evaluations": evals, "level": level}
+
+
+def within_vif(x, z, g, *, demean: bool = True) -> float:
+    """Variance inflation of x given z (columns) within groups: 1 / (1 - R²) of within-demeaned x on within-demeaned z."""
+    x = np.asarray(x, dtype=float)
+    Z = np.asarray(z, dtype=float).reshape(len(x), -1)
+    if demean:
+        codes = pd.factorize(np.asarray(g))[0]
+        n = np.bincount(codes)
+        x = x - (np.bincount(codes, weights=x) / n)[codes]
+        Z = Z - np.column_stack([np.bincount(codes, weights=Z[:, j]) / n for j in range(Z.shape[1])])[codes]
+    else:
+        x = x - x.mean()
+        Z = Z - Z.mean(0)
+    b = np.linalg.lstsq(Z, x, rcond=None)[0]
+    r2 = 1 - np.sum((x - Z @ b) ** 2) / np.sum(x ** 2)
+    return float(1 / (1 - r2))
 
 
 def varying(X, g) -> np.ndarray:

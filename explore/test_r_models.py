@@ -259,3 +259,46 @@ def test_separation_by_a_combination_of_columns():
         assert not rm.ppml_fe(y, X, g)["converged"]
     except np.linalg.LinAlgError:
         pass
+
+
+def test_score_boot_p_at_the_estimate_is_one_and_at_zero_unchanged():
+    y, X, g, cl = _panel(beta=0.3, n_groups=400, n_clusters=40, seed=21)
+    b = rm.ppml_fe(y, X, g)["beta"][0]
+    assert rm.score_boot_p(y, X, g, cl, 0, B=199, seed=1, null=b)["p"] == 1.0          # score 0 at β̂: T = 0
+    assert rm.score_boot_p(y, X, g, cl, 0, B=199, seed=1, null=0.0)["p"] == rm.score_boot_p(y, X, g, cl, 0, B=199, seed=1)["p"]
+
+
+def test_inverted_interval_covers_and_matches_cr1_with_many_clusters():
+    y, X, g, cl = _panel(beta=0.3, n_groups=600, n_clusters=60, seed=22)
+    fit = rm.ppml_fe(y, X, g)
+    b, se = float(fit["beta"][0]), float(np.sqrt(rm.cluster_vcov(fit, cl)[0, 0]))
+    r = rm.score_boot_ci(y, X, g, cl, 0, b, se, B=999, seed=3)
+    lo, hi = r["ci"]
+    assert lo < 0.3 < hi and lo < b < hi
+    assert 0.6 < (hi - lo) / (2 * 1.96 * se) < 1.6                                   # close to CR1 with 60 clusters
+    bad = rm.score_boot_ci(y, X, g, cl, 0, b, se, B=999, seed=3, impose=False)        # broken: null value ignored
+    blo, bhi = bad["ci"]
+    assert blo is None or bhi is None or (bhi - blo) < 0.2 * (hi - lo) or (bhi - blo) > 5 * (hi - lo)
+
+
+def test_inverted_interval_coverage_with_12_clusters():
+    cover = 0
+    for s in range(40):
+        y, X, g, cl = _panel(beta=0.3, n_groups=240, per=4, n_clusters=12, seed=700 + s, corr=False, cluster_sd=0.1)
+        fit = rm.ppml_fe(y, X, g)
+        b, se = float(fit["beta"][0]), float(np.sqrt(rm.cluster_vcov(fit, cl)[0, 0]))
+        lo, hi = rm.score_boot_ci(y, X, g, cl, 0, b, se, B=199, seed=s, tol=1e-2)["ci"]
+        cover += (lo is None or lo < 0.3) and (hi is None or 0.3 < hi)
+    assert cover >= 34                                                               # >= .85 of 40
+
+
+def test_within_vif_known_value_and_broken_raw_version():
+    rng = np.random.default_rng(9)
+    g = np.repeat(np.arange(300), 2)
+    a = rng.normal(0, 3, 300)[g]                       # group effects shared by x and z: absorbed within groups
+    e = rng.normal(size=600)
+    z = a + rng.normal(size=600)
+    x = a + 0.6 * (z - a) + 0.8 * e                    # within groups: corr(x, z) = 0.6 -> VIF = 1 / (1 - 0.36)
+    v = rm.within_vif(x, z, g)
+    assert abs(v - 1 / (1 - 0.36)) < 0.25
+    assert rm.within_vif(x, z, g, demean=False) > 3     # broken version: the shared group effect inflates it
