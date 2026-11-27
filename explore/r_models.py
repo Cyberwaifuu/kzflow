@@ -129,6 +129,29 @@ def estimable(X, y, g, *, on_used_rows: bool = True) -> np.ndarray:
     return varying(np.asarray(X, dtype=float)[keep], np.asarray(g)[keep])
 
 
+def separated_rows(X, y, g, *, iterate: bool = True) -> np.ndarray:
+    """
+    Rows to drop for separation (Santos Silva & Tenreyro 2010; Correia, Guimarães & Zylkin 2019, the rule for
+    one-signed columns). On the rows ppml_fe keeps, a column that is >= 0 (or <= 0) everywhere and 0 wherever y > 0
+    """
+    X, y, g = np.asarray(X, dtype=float), np.asarray(y, dtype=float), np.asarray(g)
+    drop = np.zeros(len(y), dtype=bool)
+    while True:
+        u = np.zeros(len(y), dtype=bool)
+        u[~drop] = used_rows(y[~drop], g[~drop])
+        rows, Xu, yu = np.flatnonzero(u), X[u], y[u]
+        new = np.zeros(len(y), dtype=bool)
+        for j in range(X.shape[1]):
+            x = Xu[:, j]
+            if (np.all(x >= 0) or np.all(x <= 0)) and np.any(x != 0) and np.all(x[yu > 0] == 0):
+                new[rows[x != 0]] = True
+        if not new.any():
+            return drop
+        drop |= new
+        if not iterate:
+            return drop
+
+
 def pair_week_boot(y, X, pair, week, k: int, *, B: int = 9999, seed: int = 20261202, by_week: bool = True) -> dict:
     """
     β_k of the pair fixed-effect PPML; bootstrap over weeks (all pairs of a drawn week enter together, a pair drawn
@@ -143,22 +166,28 @@ def pair_week_boot(y, X, pair, week, k: int, *, B: int = 9999, seed: int = 20261
     rows_of = [np.flatnonzero(inv == u) for u in range(len(units))]
     rng = np.random.default_rng(seed)
     draws = np.empty(B)
+    n_sep = 0
     for b in range(B):
         pick = rng.integers(0, len(units), len(units))
         idx = np.concatenate([rows_of[u] for u in pick])
         rep = np.concatenate([np.full(len(rows_of[u]), j) for j, u in enumerate(pick)])
         gid = pd.factorize(pd.Series(pair[idx]).astype(str) + "#" + pd.Series(rep).astype(str))[0]
-        ok = varying(X[idx], gid)
-        ok[k] = True                                     # the tested column is always kept
+        sep = separated_rows(X[idx], y[idx], gid)
+        n_sep += bool(sep.any())
+        yb, Xb, gb = y[idx][~sep], X[idx][~sep], gid[~sep]
+        ok = estimable(Xb, yb, gb)
+        if not ok[k]:                                    # the tested column itself cannot be estimated in this draw
+            draws[b] = np.nan
+            continue
         kk = int(np.sum(ok[:k]))
         try:
-            draws[b] = ppml_fe(y[idx], X[idx][:, ok], gid)["beta"][kk]
+            draws[b] = ppml_fe(yb, Xb[:, ok], gb)["beta"][kk]
         except np.linalg.LinAlgError:
             draws[b] = np.nan
     d = draws[np.isfinite(draws)]
     return {"beta": bhat, "p": float(np.mean(np.abs(d - bhat) >= abs(bhat))),
             "ci": [float(np.percentile(d, 2.5)), float(np.percentile(d, 97.5))], "se_boot": float(np.std(d, ddof=1)),
-            "B_ok": int(len(d)), "clusters": int(len(units)), "n_used": fit["n_used"], "pairs_used": fit["groups_used"]}
+            "B_ok": int(len(d)), "draws_with_separated_rows": int(n_sep), "clusters": int(len(units)), "n_used": fit["n_used"], "pairs_used": fit["groups_used"]}
 
 
 # --- multiplicity

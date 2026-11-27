@@ -145,3 +145,44 @@ def test_estimable_uses_only_rows_the_fit_keeps():
     with np.testing.assert_raises(np.linalg.LinAlgError):
         rm.ppml_fe(y, X, g)                                                     # and the fit is singular
     assert np.isfinite(rm.ppml_fe(y, X[:, rm.estimable(X, y, g)], g)["beta"]).all()
+
+
+def _separation_data():
+    rng = np.random.default_rng(7)
+    g = np.repeat(np.arange(40), 6)
+    x = rng.normal(size=len(g))
+    y = rng.poisson(np.exp(0.5 + 0.4 * x)).astype(float)
+    s = np.zeros(len(g))
+    s[::6] = 1.0
+    y[s == 1] = 0.0                                  # s is non-zero only where y = 0: separated
+    return y, np.column_stack([x, s]), g
+
+
+def test_separated_rows_drops_the_rows_and_the_fit_exists():
+    y, X, g = _separation_data()
+    sep = rm.separated_rows(X, y, g)
+    assert sep.sum() == (X[:, 1] == 1).sum() and np.all(X[sep, 1] == 1)
+    ok = rm.estimable(X[~sep], y[~sep], g[~sep])
+    assert list(ok) == [True, False]
+    b = rm.ppml_fe(y[~sep], X[~sep][:, ok], g[~sep])["beta"]
+    assert abs(b[0] - 0.4) < 0.25
+    # broken version (no drop): the separated β runs off; the fit either fails or ends far out
+    try:
+        b_bad = rm.ppml_fe(y, X, g)["beta"]
+        assert b_bad[1] < -10
+    except np.linalg.LinAlgError:
+        pass
+
+
+def test_separated_rows_repeats_until_nothing_changes():
+    # non-zero only on c (y 0, group 1): a second separation that one pass misses
+    y = np.array([0, 2, 0, 3, 1, 4, 2, 1], dtype=float)
+    s1 = np.array([1, 0, 0, 0, 0, 0, 0, 0], dtype=float)
+    s2 = np.array([0, 1, 1, 0, 0, 0, 0, 0], dtype=float)
+    x = np.array([0.3, 0.1, 0.5, 0.9, 0.2, 0.8, 0.4, 0.6])
+    g = np.array([0, 0, 1, 1, 1, 2, 2, 2])
+    X = np.column_stack([x, s1, s2])
+    assert list(np.flatnonzero(rm.separated_rows(X, y, g))) == [0, 2]
+    one = rm.separated_rows(X, y, g, iterate=False)
+    assert list(np.flatnonzero(one)) == [0]                     # broken version stops after one pass
+    assert rm.separated_rows(X[~one], y[~one], g[~one]).any()   # and leaves a separated column behind

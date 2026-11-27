@@ -130,13 +130,17 @@ varying = rm.varying
 def fit_coef(d: pd.DataFrame, y_col: str, fe: str, coefs: tuple[str, ...], *, interaction=False, boot=True) -> dict:
     X, names = design(d, interaction=interaction)
     y = d[y_col].to_numpy(float)
+    sep = rm.separated_rows(X, y, d[fe].to_numpy())           # D6: separated rows out before the fit
+    d, X, y = d[~sep], X[~sep], y[~sep]
     ok = rm.estimable(X, y, d[fe].to_numpy())
+    dropped_cols = [n for n, k in zip(names, ok) if not k]
     X, names = X[:, ok], [n for n, k in zip(names, ok) if k]
     fit = rm.ppml_fe(y, X, d[fe].to_numpy())
     V = rm.cluster_vcov(fit, d["channel"].to_numpy())
     out = {"n_posts": int(len(d)), "n_used": fit["n_used"], "fe_groups_used": fit["groups_used"],
            "dropped_singleton_groups": fit["dropped_singleton_groups"], "dropped_all_zero_groups": fit["dropped_all_zero_groups"],
-           "clusters": int(d.loc[fit["keep"], "channel"].nunique()), "columns_dropped_no_variation": int((~ok).sum()), "coef": {}}
+           "clusters": int(d.loc[fit["keep"], "channel"].nunique()), "separated_rows_dropped": int(sep.sum()),
+           "columns_dropped_no_variation": dropped_cols, "coef": {}}
     for c in coefs:
         if c not in names:
             out["coef"][c] = None
@@ -209,6 +213,11 @@ def r1_r3(sample: pd.DataFrame) -> dict:
 
 def nb2(d: pd.DataFrame) -> dict:
     import statsmodels.api as sm
+    X0, _ = design(d)
+    Dm = pd.get_dummies(d["channel"].astype(str), dtype=float).to_numpy()
+    Wm = pd.get_dummies(d["week"].astype(str), dtype=float).to_numpy()
+    sep = rm.separated_rows(np.column_stack([X0, Dm, Wm]), d["y24"].to_numpy(float), np.zeros(len(d)))   # D6
+    d = d[~sep]
     X, names = design(d)
     keep = X.std(axis=0) > 0
     X, names = X[:, keep], [n for n, k in zip(names, keep) if k]
@@ -223,7 +232,7 @@ def nb2(d: pd.DataFrame) -> dict:
             if c in names:
                 k = 1 + names.index(c)
                 out[c] = {"estimate": float(m.params[k]), "se_cluster": float(m.bse[k]), "p_cluster": float(m.pvalues[k])}
-        return {"fe": "channel and week dummies", "coef": out, "converged": bool(m.mle_retvals.get("converged", False))}
+        return {"fe": "channel and week dummies", "separated_rows_dropped": int(sep.sum()), "coef": out, "converged": bool(m.mle_retvals.get("converged", False))}
     except Exception as e:      # reported, not hidden
         return {"error": repr(e)}
 
@@ -256,13 +265,19 @@ def f2(posts: pd.DataFrame) -> dict:
         if views:
             X = np.column_stack([X, np.log1p(sub["views"].to_numpy(float))])
             names.append("log1p_views")
+        n_pairs = int(sub["pair"].nunique())
+        sep = rm.separated_rows(X, sub["y24"].to_numpy(float), sub["pair"].to_numpy())   # D6
+        sub, X = sub[~sep], X[~sep]
         ok = rm.estimable(X, sub["y24"].to_numpy(float), sub["pair"].to_numpy())
-        ok[0] = True                                   # the kz column is the tested one
+        if not ok[0]:                                  # the kz column is the tested one
+            return {"pairs": n_pairs, "estimate": None, "note": "kz column not estimable"}
         X = X[:, ok]
         r = rm.pair_week_boot(sub["y24"].to_numpy(float), X, sub["pair"].to_numpy(), sub["week_kz"].to_numpy(), 0,
                               B=B_PAIR, seed=SEED_PAIR)
-        return {"pairs": int(sub["pair"].nunique()), "pairs_used_y_gt_0": r["pairs_used"], "weeks": r["clusters"],
-                "estimate": r["beta"], "ci95": r["ci"], "p": r["p"], "se_boot": r["se_boot"], "B_ok": r["B_ok"]}
+        return {"pairs": n_pairs, "pairs_used_y_gt_0": r["pairs_used"], "weeks": r["clusters"],
+                "separated_rows_dropped": int(sep.sum()), "columns_dropped_no_variation": [n for n, k in zip(names, ok) if not k],
+                "estimate": r["beta"], "ci95": r["ci"], "p": r["p"], "se_boot": r["se_boot"], "B_ok": r["B_ok"],
+                "draws_with_separated_rows": r["draws_with_separated_rows"]}
 
     disc = d[(d["part"] == "discovery") & d["newsroom"].isin(["atameken", "zakon"])]
     out = {"F2_pooled": est(disc), "per_newsroom": {n: est(disc[disc["newsroom"] == n]) for n in ("atameken", "zakon")}}
