@@ -122,3 +122,14 @@ def test_rule_4d_f4_needs_government_weighted_precision():
     e = rp.entry(w_all, w_gov)
     assert e == {"enters_F5_by_precision": True, "enters_F4_by_precision": False}
     assert rp.entry(w_all, rp.weighted(prec, {"ru": 0.35, "kz": 0.65}, by_share=False))["enters_F4_by_precision"]  # broken: plain mean .75
+
+
+def test_parallel_posts_enter_weights_by_list_origin():
+    import r2_precision as rp
+    langs = ["ru", "kz", "parallel", "parallel", "parallel", "mixed"]
+    themes = [{"taxes": ["налог*"]}, {"taxes": ["салық*"]}, {"taxes": ["налог*"]}, {"taxes": ["салық*"]},
+              {"oil and fuel": ["бензин*"]}, {"taxes": ["НДС"]}]
+    assert rp.pools(langs, themes, "taxes") == {"ru": 2.0, "kz": 2.0}                    # parallel by list; mixed out
+    assert rp.pools(langs, themes, "taxes", parallel=False) == {"ru": 1.0, "kz": 1.0}   # broken/first rule: parallel out
+    both = rp.pools(["parallel"], [{"oil and fuel": ["бензин*"]}], "oil and fuel")       # term in both lists: half and half
+    assert both == {"ru": 0.5, "kz": 0.5}

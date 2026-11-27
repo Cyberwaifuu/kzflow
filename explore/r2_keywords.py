@@ -40,6 +40,14 @@ ADDED = {"курс* тенге": "=", "ослаблени* тенге": "+", "у
          "НПЗ": "+", "баррел*": "+", "мұнай*": "+", "баррель*": "+", "аренд* жиль*": "+", "аренд* квартир*": "+",
          "повышени* цен*": "+ (owner)", "дорожа*": "+ (owner)", "цены вырос*": "+ (owner)", "заработн* плат*": "+",
          "пособи*": "+", "жәрдемақы*": "+", "базов* ставк*": "point 4", "базалық мөлшерлеме*": "point 4"}
+def lists_of(theme: str, terms) -> set:
+    """The lists (ru, kz) the matched term labels of a theme come from; a label in both lists counts for both."""
+    out = set()
+    for t in terms:
+        out |= {lg for lg in ("ru", "kz") if t in LISTS[theme][lg]}
+    return out
+
+
 VAT = re.compile(r"^(ндс|налог\w*|ққс|салық\w*)$", re.IGNORECASE)
 TRADE = re.compile(W + r"(пошлин\w*|трамп\w*|баж\w*)", re.IGNORECASE)
 TOKEN = re.compile(r"[\w-]+")
