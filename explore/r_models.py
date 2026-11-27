@@ -47,6 +47,7 @@ def ppml_fe(y, X, g, *, maxiter: int = 100, tol: float = 1e-10, pooled: bool = F
     y, X, c, keep, info = _prep(y, X, g)
     beta = np.zeros(X.shape[1])
     ll_old = -np.inf
+    converged = False
     for it in range(maxiter):
         pi, mu, Yg = _pi_mu(X, beta, c, y)
         ll = float(np.sum(y * np.log(pi + 1e-300)))
@@ -63,11 +64,12 @@ def ppml_fe(y, X, g, *, maxiter: int = 100, tol: float = 1e-10, pooled: bool = F
             t /= 2
         beta = b_new
         if abs(ll_new - ll_old) < tol and np.max(np.abs(t * step)) < 1e-8:
+            converged = True
             break
         ll_old = ll_new
     pi, mu, Yg = _pi_mu(X, beta, c, y)
     H = _hessian(X, mu, c, Yg)
-    return {"beta": beta, "mu": mu, "y": y, "X": X, "c": c, "keep": keep, "H": H, "iterations": it + 1, **info}
+    return {"beta": beta, "mu": mu, "y": y, "X": X, "c": c, "keep": keep, "H": H, "iterations": it + 1, "converged": converged, **info}
 
 
 def cluster_vcov(fit: dict, cluster) -> np.ndarray:
@@ -101,7 +103,8 @@ def score_boot_p(y, X, g, cluster, k: int, *, B: int = 9999, seed: int = 2026112
     num = (W @ ec) ** 2
     den = (W ** 2) @ (ec ** 2)
     Tb = num / den
-    return {"T": float(T), "p": float((1 + np.sum(Tb >= T)) / (B + 1)), "clusters": int(len(ec)), "B": B}
+    return {"T": float(T), "p": float((1 + np.sum(Tb >= T)) / (B + 1)), "clusters": int(len(ec)), "B": B,
+            "restricted_converged": r["converged"]}
 
 
 def varying(X, g) -> np.ndarray:
@@ -129,22 +132,83 @@ def estimable(X, y, g, *, on_used_rows: bool = True) -> np.ndarray:
     return varying(np.asarray(X, dtype=float)[keep], np.asarray(g)[keep])
 
 
-def separated_rows(X, y, g, *, iterate: bool = True) -> np.ndarray:
-    """
-    Rows to drop for separation (Santos Silva & Tenreyro 2010; Correia, Guimarães & Zylkin 2019, the rule for
-    one-signed columns). On the rows ppml_fe keeps, a column that is >= 0 (or <= 0) everywhere and 0 wherever y > 0
-    """
+def full_rank_columns(X, y, g, *, demean: bool = True, tol: float = 1e-10) -> np.ndarray:
+    """D7. Columns kept, in design order: on the rows ppml_fe keeps, after demeaning within groups, a column is kept only"""
+    X, y, g = np.asarray(X, dtype=float), np.asarray(y, dtype=float), np.asarray(g)
+    u = used_rows(y, g)
+    Xu = X[u]
+    if demean:
+        codes = pd.factorize(g[u])[0]
+        n = np.bincount(codes)
+        Xu = Xu - np.column_stack([np.bincount(codes, weights=Xu[:, j]) / n for j in range(Xu.shape[1])])[codes]
+    keep = np.zeros(X.shape[1], dtype=bool)
+    Q = np.zeros((Xu.shape[0], 0))
+    for j in range(X.shape[1]):
+        v = Xu[:, j]
+        nv = np.sqrt(np.sum(v ** 2))
+        if nv ** 2 <= 1e-12:
+            continue
+        r = v - Q @ (Q.T @ v)
+        r = r - Q @ (Q.T @ r)                            # second pass for numerical stability
+        nr = np.sqrt(np.sum(r ** 2))
+        if nr / nv > tol:
+            keep[j] = True
+            Q = np.column_stack([Q, r / nr])
+    return keep
+
+
+def _one_signed(X, y, g, drop):
+    """Rows separated by a single one-signed column (D6), on the rows ppml_fe keeps after `drop`."""
+    u = np.zeros(len(y), dtype=bool)
+    u[~drop] = used_rows(y[~drop], g[~drop])
+    rows, Xu, yu = np.flatnonzero(u), X[u], y[u]
+    new = np.zeros(len(y), dtype=bool)
+    for j in range(X.shape[1]):
+        x = Xu[:, j]
+        if (np.all(x >= 0) or np.all(x <= 0)) and np.any(x != 0) and np.all(x[yu > 0] == 0):
+            new[rows[x != 0]] = True
+    return new
+
+
+def _by_combination(X, y, g, drop, tol=1e-7):
+    """D9. Rows separated by a combination of columns: a linear programme looks for γ and group effects α with"""
+    from scipy.optimize import linprog
+    u = np.zeros(len(y), dtype=bool)
+    u[~drop] = used_rows(y[~drop], g[~drop])
+    idx = np.flatnonzero(u)
+    new = np.zeros(len(y), dtype=bool)
+    if not len(idx):
+        return new
+    codes = pd.factorize(g[idx])[0]
+    pos = y[idx] > 0
+    anchor = np.full(codes.max() + 1, -1)
+    for i in np.flatnonzero(pos)[::-1]:
+        anchor[codes[i]] = i
+    D = X[idx] - X[idx][anchor[codes]]
+    sc = np.sqrt(np.sum(D ** 2, axis=0))
+    D = D[:, sc > 1e-12] / sc[sc > 1e-12]
+    eq = pos & (np.arange(len(idx)) != anchor[codes])
+    ineq = ~pos
+    if not ineq.any() or not D.shape[1]:
+        return new
+    A = D[ineq]
+    res = linprog(-A.sum(0), A_ub=np.vstack([A, -A]), b_ub=np.concatenate([np.ones(len(A)), np.zeros(len(A))]),
+                  A_eq=D[eq] if eq.any() else None, b_eq=np.zeros(int(eq.sum())) if eq.any() else None,
+                  bounds=[(None, None)] * D.shape[1], method="highs")
+    if res.status != 0:
+        raise RuntimeError(f"separation LP: {res.message}")
+    new[idx[ineq][A @ res.x > tol]] = True
+    return new
+
+
+def separated_rows(X, y, g, *, iterate: bool = True, combinations: bool = True) -> np.ndarray:
+    """Rows to drop for separation (Santos Silva & Tenreyro 2010; Correia, Guimarães & Zylkin 2019). On the rows ppml_fe"""
     X, y, g = np.asarray(X, dtype=float), np.asarray(y, dtype=float), np.asarray(g)
     drop = np.zeros(len(y), dtype=bool)
     while True:
-        u = np.zeros(len(y), dtype=bool)
-        u[~drop] = used_rows(y[~drop], g[~drop])
-        rows, Xu, yu = np.flatnonzero(u), X[u], y[u]
-        new = np.zeros(len(y), dtype=bool)
-        for j in range(X.shape[1]):
-            x = Xu[:, j]
-            if (np.all(x >= 0) or np.all(x <= 0)) and np.any(x != 0) and np.all(x[yu > 0] == 0):
-                new[rows[x != 0]] = True
+        new = _one_signed(X, y, g, drop)
+        if not new.any() and combinations:
+            new = _by_combination(X, y, g, drop)
         if not new.any():
             return drop
         drop |= new
@@ -166,7 +230,7 @@ def pair_week_boot(y, X, pair, week, k: int, *, B: int = 9999, seed: int = 20261
     rows_of = [np.flatnonzero(inv == u) for u in range(len(units))]
     rng = np.random.default_rng(seed)
     draws = np.empty(B)
-    n_sep = 0
+    n_sep = n_nc = 0
     for b in range(B):
         pick = rng.integers(0, len(units), len(units))
         idx = np.concatenate([rows_of[u] for u in pick])
@@ -175,19 +239,25 @@ def pair_week_boot(y, X, pair, week, k: int, *, B: int = 9999, seed: int = 20261
         sep = separated_rows(X[idx], y[idx], gid)
         n_sep += bool(sep.any())
         yb, Xb, gb = y[idx][~sep], X[idx][~sep], gid[~sep]
-        ok = estimable(Xb, yb, gb)
+        ok = full_rank_columns(Xb, yb, gb)
         if not ok[k]:                                    # the tested column itself cannot be estimated in this draw
             draws[b] = np.nan
             continue
         kk = int(np.sum(ok[:k]))
         try:
-            draws[b] = ppml_fe(yb, Xb[:, ok], gb)["beta"][kk]
+            fb = ppml_fe(yb, Xb[:, ok], gb)
+            if not fb["converged"]:                      # D8: a draw that does not converge is not read
+                n_nc += 1
+                draws[b] = np.nan
+                continue
+            draws[b] = fb["beta"][kk]
         except np.linalg.LinAlgError:
             draws[b] = np.nan
     d = draws[np.isfinite(draws)]
     return {"beta": bhat, "p": float(np.mean(np.abs(d - bhat) >= abs(bhat))),
             "ci": [float(np.percentile(d, 2.5)), float(np.percentile(d, 97.5))], "se_boot": float(np.std(d, ddof=1)),
-            "B_ok": int(len(d)), "draws_with_separated_rows": int(n_sep), "clusters": int(len(units)), "n_used": fit["n_used"], "pairs_used": fit["groups_used"]}
+            "B_ok": int(len(d)), "draws_with_separated_rows": int(n_sep),
+            "draws_not_converged": int(n_nc), "converged": fit["converged"], "iterations": fit["iterations"], "clusters": int(len(units)), "n_used": fit["n_used"], "pairs_used": fit["groups_used"]}
 
 
 # --- multiplicity

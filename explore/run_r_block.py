@@ -27,7 +27,8 @@ PAIRS = OUTS / "r3_pairs" / "r3_pairs_full.parquet"
 PAIRS_SHA = "ef897cf1c0df536233f50f5f600b4c883ae824e2742b344b09f337560d73b690"
 OOF = Path.home() / "Projects" / "diss" / "cv_pinned" / "logs" / "sentiment_v1" / "oof_xlmr_ft.json"
 OOF_SHA = "300568fd2e03c9a1afb398f358c33a60aa028936c24bd925d9b4c7a051491199"
-OUT = OUTS / "r_block" / "discovery" / "r_block_discovery.json"
+OUT_DIR = OUTS / "r_block" / "discovery"
+ANALYSES = ("sample_counts", "r1_r3", "f2", "r3_tables", "r5", "r8", "r7", "seconds")
 
 THR = 0.1861023650264916
 DISC_END = "2026-05-31"
@@ -37,6 +38,11 @@ R5_LAST, R5_EXCL = "2026-08-15", ("2026-05-12", "2026-05-25")
 CAP = 1000
 B_SCORE, SEED_SCORE = 9999, 20261128
 B_PAIR, SEED_PAIR = 9999, 20261202
+B_R8 = 1000
+SMOKE = "--smoke" in sys.argv
+if SMOKE:
+    B_SCORE = B_PAIR = B_R8 = 9
+ERRORS: list[str] = []
 SEED_PLACEBO = 20261129
 GAP_EIGHT = ("@qumash_kz", "@Zanamiviehali", "@tengri_live", "@commentariuskz", "@atamekenbusiness", "@zakonkz",
              "@kursivm", "@ulysmediatg")
@@ -125,33 +131,65 @@ def design(d: pd.DataFrame, *, interaction: bool = False) -> tuple[np.ndarray, l
 
 
 varying = rm.varying
+NOT_READ = "not converged; not read"
 
 
-def fit_coef(d: pd.DataFrame, y_col: str, fe: str, coefs: tuple[str, ...], *, interaction=False, boot=True) -> dict:
+def show(label: str, struct: dict) -> None:
+    """Smoke mode: per-fit structure only, never an estimate."""
+    if SMOKE:
+        print(json.dumps({"fit": label, **struct}, ensure_ascii=False, default=str), flush=True)
+
+
+def smoke_safe(fn):
+    """Smoke mode: an error is printed with the fit's label and the run goes on; real run: errors stop it."""
+    def wrapped(*a, label: str, **k):
+        if not SMOKE:
+            return fn(*a, label=label, **k)
+        try:
+            return fn(*a, label=label, **k)
+        except Exception as e:  # noqa: BLE001 - smoke mode collects every error
+            ERRORS.append(label)
+            print(json.dumps({"fit": label, "ERROR": repr(e)[:400]}, ensure_ascii=False), flush=True)
+            return None
+    return wrapped
+
+
+@smoke_safe
+def fit_coef(d: pd.DataFrame, y_col: str, fe: str, coefs: tuple[str, ...], *, label: str, interaction=False,
+             boot=True) -> dict:
     X, names = design(d, interaction=interaction)
     y = d[y_col].to_numpy(float)
     sep = rm.separated_rows(X, y, d[fe].to_numpy())           # D6: separated rows out before the fit
     d, X, y = d[~sep], X[~sep], y[~sep]
-    ok = rm.estimable(X, y, d[fe].to_numpy())
+    ok = rm.full_rank_columns(X, y, d[fe].to_numpy())         # D7: full rank after within-group demeaning
     dropped_cols = [n for n, k in zip(names, ok) if not k]
     X, names = X[:, ok], [n for n, k in zip(names, ok) if k]
     fit = rm.ppml_fe(y, X, d[fe].to_numpy())
-    V = rm.cluster_vcov(fit, d["channel"].to_numpy())
     out = {"n_posts": int(len(d)), "n_used": fit["n_used"], "fe_groups_used": fit["groups_used"],
            "dropped_singleton_groups": fit["dropped_singleton_groups"], "dropped_all_zero_groups": fit["dropped_all_zero_groups"],
            "clusters": int(d.loc[fit["keep"], "channel"].nunique()), "separated_rows_dropped": int(sep.sum()),
-           "columns_dropped_no_variation": dropped_cols, "coef": {}}
+           "columns_dropped_rank": dropped_cols, "rank": int(ok.sum()),
+           "hessian_full_rank": bool(np.linalg.matrix_rank(fit["H"]) == X.shape[1]),
+           "converged": fit["converged"], "iterations": fit["iterations"], "coef": {}}
+    struct = {k: v for k, v in out.items() if k != "coef"}
+    V = rm.cluster_vcov(fit, d["channel"].to_numpy()) if fit["converged"] else None
     for c in coefs:
         if c not in names:
             out["coef"][c] = None
+            continue
+        if not fit["converged"]:                              # D8
+            out["coef"][c] = NOT_READ
             continue
         k = names.index(c)
         b, se = float(fit["beta"][k]), float(np.sqrt(V[k, k]))
         r = {"estimate": b, "se_cr1": se, "ci95": [b - 1.96 * se, b + 1.96 * se]}
         if boot:
             sb = rm.score_boot_p(y, X, d[fe].to_numpy(), d["channel"].to_numpy(), k, B=B_SCORE, seed=SEED_SCORE)
-            r.update({"p": sb["p"], "score_T": sb["T"], "bootstrap": "wild cluster score, Webb, B 9,999"})
+            r.update({"p": sb["p"], "score_T": sb["T"], "bootstrap": f"wild cluster score, Webb, B {B_SCORE:,}",
+                      "restricted_fit_converged": sb["restricted_converged"]})
+            struct[f"restricted_fit_converged_{c}"] = sb["restricted_converged"]
         out["coef"][c] = r
+    show(label, struct)
     return out
 
 
@@ -189,29 +227,30 @@ def placebo(d: pd.DataFrame, rng) -> pd.DataFrame:
 def r1_r3(sample: pd.DataFrame) -> dict:
     disc = sample[sample["part"] == "discovery"]
     on = disc[disc["on_topic"]]
-    res = {"F1_and_R3_cxd": fit_coef(on, "y24", "chday", ("neg", "pos", "lang_kz"))}
+    res = {"F1_and_R3_cxd": fit_coef(on, "y24", "chday", ("neg", "pos", "lang_kz"), label="F1_and_R3_cxd")}
     res["channel_days_with_kz_and_ru_post"] = int(on.groupby("chday")["language"].agg(lambda s: {"kz", "ru"} <= set(s)).sum())
     sec = {}
-    sec["host_interaction"] = fit_coef(on, "y24", "chday", ("news_x_neg",), interaction=True)
-    sec["channel_x_week_fe"] = fit_coef(on, "y24", "chweek", ("neg", "lang_kz"))
-    sec["outcome_48h"] = fit_coef(on, "y48", "chday", ("neg", "lang_kz"))
-    sec["outcome_unique_24h"] = fit_coef(on, "u24", "chday", ("neg", "lang_kz"))
-    sec["outcome_v5_only_24h"] = fit_coef(on, "v24", "chday", ("neg", "lang_kz"))
-    sec["all_posts"] = fit_coef(disc, "y24", "chday", ("neg", "lang_kz"))
-    sec["without_eight_gap_channels"] = fit_coef(on[~on["channel"].isin(GAP_EIGHT)], "y24", "chday", ("neg", "lang_kz"))
+    sec["host_interaction"] = fit_coef(on, "y24", "chday", ("news_x_neg",), interaction=True, label="host_interaction")
+    sec["channel_x_week_fe"] = fit_coef(on, "y24", "chweek", ("neg", "lang_kz"), label="channel_x_week_fe")
+    sec["outcome_48h"] = fit_coef(on, "y48", "chday", ("neg", "lang_kz"), label="outcome_48h")
+    sec["outcome_unique_24h"] = fit_coef(on, "u24", "chday", ("neg", "lang_kz"), label="outcome_unique_24h")
+    sec["outcome_v5_only_24h"] = fit_coef(on, "v24", "chday", ("neg", "lang_kz"), label="outcome_v5_only_24h")
+    sec["all_posts"] = fit_coef(disc, "y24", "chday", ("neg", "lang_kz"), label="all_posts")
+    sec["without_eight_gap_channels"] = fit_coef(on[~on["channel"].isin(GAP_EIGHT)], "y24", "chday", ("neg", "lang_kz"), label="without_eight_gap_channels")
     pl = placebo(on, np.random.default_rng(SEED_PLACEBO))
-    sec["placebo_other_post_same_channel_day"] = fit_coef(pl, "y24", "chday", ("neg", "pos"))
+    sec["placebo_other_post_same_channel_day"] = fit_coef(pl, "y24", "chday", ("neg", "pos"), label="placebo_other_post_same_channel_day")
     loo = {}
     for ch in sorted(on["channel"].unique()):
-        f = fit_coef(on[on["channel"] != ch], "y24", "chday", ("neg", "lang_kz"), boot=False)
-        loo[ch] = {k: (v["estimate"] if v else None) for k, v in f["coef"].items()}
+        f = fit_coef(on[on["channel"] != ch], "y24", "chday", ("neg", "lang_kz"), boot=False, label=f"leave_out|{ch}")
+        loo[ch] = None if f is None else {k: (v["estimate"] if isinstance(v, dict) else v) for k, v in f["coef"].items()}
     sec["leave_one_channel_out_estimates"] = loo
-    sec["negative_binomial_nb2"] = nb2(on)
+    sec["negative_binomial_nb2"] = nb2(on, label="negative_binomial_nb2")
     res["secondaries_discovery"] = sec
     return res
 
 
-def nb2(d: pd.DataFrame) -> dict:
+@smoke_safe
+def nb2(d: pd.DataFrame, *, label: str) -> dict:
     import statsmodels.api as sm
     X0, _ = design(d)
     Dm = pd.get_dummies(d["channel"].astype(str), dtype=float).to_numpy()
@@ -219,22 +258,32 @@ def nb2(d: pd.DataFrame) -> dict:
     sep = rm.separated_rows(np.column_stack([X0, Dm, Wm]), d["y24"].to_numpy(float), np.zeros(len(d)))   # D6
     d = d[~sep]
     X, names = design(d)
-    keep = X.std(axis=0) > 0
-    X, names = X[:, keep], [n for n, k in zip(names, keep) if k]
-    D = pd.get_dummies(d["channel"].astype(str) + "", drop_first=True, dtype=float)
-    W = pd.get_dummies(d["week"].astype(str), drop_first=True, dtype=float)
-    Z = np.column_stack([np.ones(len(d)), X, D.to_numpy(), W.to_numpy()])
+    D = pd.get_dummies(d["channel"].astype(str), dtype=float)
+    W = pd.get_dummies(d["week"].astype(str), dtype=float)
+    A = np.column_stack([X, D.to_numpy(), W.to_numpy()])
+    anames = names + [f"ch|{c}" for c in D.columns] + [f"wk|{c}" for c in W.columns]
+    y = d["y24"].to_numpy(float)
+    ok = rm.full_rank_columns(A, y, np.zeros(len(d)))        # D7; one group = the intercept
+    kept = [n for n, k in zip(anames, ok) if k]
+    Z = np.column_stack([np.ones(len(d)), A[:, ok]])
+    struct = {"fe": "channel and week dummies", "n_posts": int(len(d)), "separated_rows_dropped": int(sep.sum()),
+              "columns_dropped_rank": [n for n, k in zip(anames, ok) if not k], "rank": int(ok.sum()) + 1}
     try:
-        m = sm.NegativeBinomial(d["y24"].to_numpy(float), Z).fit(disp=0, maxiter=200, cov_type="cluster",
-                                                                  cov_kwds={"groups": pd.factorize(d["channel"])[0]})
-        out = {}
-        for c in ("neg", "lang_kz"):
-            if c in names:
-                k = 1 + names.index(c)
-                out[c] = {"estimate": float(m.params[k]), "se_cluster": float(m.bse[k]), "p_cluster": float(m.pvalues[k])}
-        return {"fe": "channel and week dummies", "separated_rows_dropped": int(sep.sum()), "coef": out, "converged": bool(m.mle_retvals.get("converged", False))}
+        m = sm.NegativeBinomial(y, Z).fit(disp=0, maxiter=200, cov_type="cluster",
+                                          cov_kwds={"groups": pd.factorize(d["channel"])[0]})
     except Exception as e:      # reported, not hidden
-        return {"error": repr(e)}
+        show(label, {**struct, "error": repr(e)[:300]})
+        return {**struct, "error": repr(e)}
+    struct["converged"] = bool(m.mle_retvals.get("converged", False))
+    show(label, struct)
+    if not struct["converged"]:                              # D8: not read, no retuning
+        return {**struct, "coef": NOT_READ}
+    out = {}
+    for c in ("neg", "lang_kz"):
+        if c in kept:
+            k = 1 + kept.index(c)
+            out[c] = {"estimate": float(m.params[k]), "se_cluster": float(m.bse[k]), "p_cluster": float(m.pvalues[k])}
+    return {**struct, "coef": out}
 
 
 # --- F2 sister pairs
@@ -258,7 +307,8 @@ def f2_table(posts: pd.DataFrame) -> pd.DataFrame:
 def f2(posts: pd.DataFrame) -> dict:
     d = f2_table(posts)
 
-    def est(sub: pd.DataFrame, views: bool = False) -> dict:
+    @smoke_safe
+    def est(sub: pd.DataFrame, views: bool = False, *, label: str) -> dict:
         X, names = design(sub.assign(language="ru"))          # language enters as the kz column below
         X = np.column_stack([sub["kz"].to_numpy(float), X[:, [names.index(n) for n in names if not n.startswith("lang_")]]])
         names = ["kz"] + [n for n in names if not n.startswith("lang_")]
@@ -268,24 +318,31 @@ def f2(posts: pd.DataFrame) -> dict:
         n_pairs = int(sub["pair"].nunique())
         sep = rm.separated_rows(X, sub["y24"].to_numpy(float), sub["pair"].to_numpy())   # D6
         sub, X = sub[~sep], X[~sep]
-        ok = rm.estimable(X, sub["y24"].to_numpy(float), sub["pair"].to_numpy())
+        ok = rm.full_rank_columns(X, sub["y24"].to_numpy(float), sub["pair"].to_numpy())   # D7, kz first
+        struct = {"pairs": n_pairs, "separated_rows_dropped": int(sep.sum()),
+                  "columns_dropped_rank": [n for n, k in zip(names, ok) if not k], "rank": int(ok.sum())}
         if not ok[0]:                                  # the kz column is the tested one
-            return {"pairs": n_pairs, "estimate": None, "note": "kz column not estimable"}
+            show(label, {**struct, "kz": "not estimable"})
+            return {**struct, "estimate": None, "note": "kz column not estimable"}
         X = X[:, ok]
         r = rm.pair_week_boot(sub["y24"].to_numpy(float), X, sub["pair"].to_numpy(), sub["week_kz"].to_numpy(), 0,
                               B=B_PAIR, seed=SEED_PAIR)
-        return {"pairs": n_pairs, "pairs_used_y_gt_0": r["pairs_used"], "weeks": r["clusters"],
-                "separated_rows_dropped": int(sep.sum()), "columns_dropped_no_variation": [n for n, k in zip(names, ok) if not k],
-                "estimate": r["beta"], "ci95": r["ci"], "p": r["p"], "se_boot": r["se_boot"], "B_ok": r["B_ok"],
-                "draws_with_separated_rows": r["draws_with_separated_rows"]}
+        struct.update({"pairs_used_y_gt_0": r["pairs_used"], "weeks": r["clusters"], "converged": r["converged"],
+                       "iterations": r["iterations"], "B": B_PAIR, "B_ok": r["B_ok"],
+                       "draws_with_separated_rows": r["draws_with_separated_rows"], "draws_not_converged": r["draws_not_converged"]})
+        show(label, struct)
+        if not r["converged"]:                         # D8
+            return {**struct, "estimate": NOT_READ}
+        return {**struct, "estimate": r["beta"], "ci95": r["ci"], "p": r["p"], "se_boot": r["se_boot"]}
 
     disc = d[(d["part"] == "discovery") & d["newsroom"].isin(["atameken", "zakon"])]
-    out = {"F2_pooled": est(disc), "per_newsroom": {n: est(disc[disc["newsroom"] == n]) for n in ("atameken", "zakon")}}
+    out = {"F2_pooled": est(disc, label="F2_pooled"),
+           "per_newsroom": {n: est(disc[disc["newsroom"] == n], label=f"F2|{n}") for n in ("atameken", "zakon")}}
     dg = disc[disc["digits_agree"].astype("boolean").fillna(False)]
     vw = disc[disc["same_run"] | (disc["both_september"] & (disc["max_day"] <= R5_LAST))]
-    out["secondaries"] = {"digits_agree_pairs": est(dg) if dg["pair"].nunique() >= 30 else {"pairs": int(dg["pair"].nunique())},
-                          "views_comparable_with_log_views": est(vw, views=True) if vw["pair"].nunique() >= 30 else {"pairs": int(vw["pair"].nunique())},
-                          "ulys_check_part_only": est(d[d["newsroom"] == "ulys"]) if (d["newsroom"] == "ulys").any() else None}
+    out["secondaries"] = {"digits_agree_pairs": est(dg, label="F2|digits_agree") if dg["pair"].nunique() >= 30 else {"pairs": int(dg["pair"].nunique())},
+                          "views_comparable_with_log_views": est(vw, views=True, label="F2|views_comparable") if vw["pair"].nunique() >= 30 else {"pairs": int(vw["pair"].nunique())},
+                          "ulys_check_part_only": est(d[d["newsroom"] == "ulys"], label="F2|ulys_check") if (d["newsroom"] == "ulys").any() else None}
     out["counts"] = d.groupby(["newsroom", "part"])["pair"].nunique().to_dict()
     out["counts"] = {f"{a}|{b}": int(v) for (a, b), v in out["counts"].items()}
     return out
@@ -297,7 +354,7 @@ def r3_tables(sample: pd.DataFrame, com: pd.DataFrame, posts: pd.DataFrame) -> d
     for pt in ("discovery", "check", "all"):
         s = sample if pt == "all" else sample[sample["part"] == pt]
         keys = set(zip(s["channel"], s["id"]))
-        c = com[[k in keys for k in com["key"]] & com["language"].notna()]
+        c = com[np.array([k in keys for k in com["key"]]) & com["language"].notna().to_numpy()]   # pandas 3 (D10)
         plang = s.set_index(["channel", "id"])["language"]
         c = c.assign(post_language=plang.reindex(pd.MultiIndex.from_tuples(c["key"])).to_numpy(),
                      host=s.set_index(["channel", "id"])["host"].reindex(pd.MultiIndex.from_tuples(c["key"])).to_numpy())
@@ -322,7 +379,7 @@ def r3_tables(sample: pd.DataFrame, com: pd.DataFrame, posts: pd.DataFrame) -> d
 def r5(posts: pd.DataFrame, com: pd.DataFrame) -> dict:
     p = posts[(posts["local_day"] <= R5_LAST) & ~posts["local_day"].between(*R5_EXCL) & posts["in_span"] & (posts["n_all"] > 0)]
     keys = set(zip(p["channel"], p["id"]))
-    c = com[[k in keys for k in com["key"]] & (com["dh"] >= 0)]
+    c = com[np.array([k in keys for k in com["key"]]) & (com["dh"] >= 0).to_numpy()]   # pandas 3 (D10)
     meta = p.set_index(pd.MultiIndex.from_arrays([p["channel"], p["id"]]))[["host", "language", "part"]]
     rows = []
     for k, v in c.groupby("key")["dh"]:
@@ -426,7 +483,7 @@ def r8() -> dict:
         out = {"n": int(len(sub)), "by_fold": sub["fold"].value_counts().sort_index().to_dict(),
                "labels": {int(k): int(v) for k, v in pd.Series(y).value_counts().sort_index().items()}}
         for name, fn in (("mse_S", mse), ("kappa_argmax_p", kp), ("kappa_argmax_q", kq)):
-            b = rcv.bootstrap_stats(sub.reset_index(drop=True), stat_fn(fn), B=1000, seed=42, strata_col="stratum", group_col="group")
+            b = rcv.bootstrap_stats(sub.reset_index(drop=True), stat_fn(fn), B=B_R8, seed=42, strata_col="stratum", group_col="group")
             b = b[np.isfinite(b)]
             out[name] = {"estimate": float(fn(sub)), "ci95": [float(np.percentile(b, 2.5)), float(np.percentile(b, 97.5))] if len(b) else None}
         return out
@@ -459,39 +516,52 @@ def main() -> int:
         return plumbing()
     if ns.branch() != ns.BRANCH:
         raise SystemExit(f"branch is not {ns.BRANCH}")
-    if OUT.exists():
-        raise SystemExit(f"{OUT} exists; never overwritten")
+    if not SMOKE:
+        there = [a for a in ANALYSES if (OUT_DIR / f"{a}.json").exists()]
+        if there:
+            raise SystemExit(f"{OUT_DIR} already holds {there}; never overwritten")
     for pth, h in ((V5, V5_SHA), (SENT, SENT_SHA), (NEWS, NEWS_SHA), (PAIRS, PAIRS_SHA), (OOF, OOF_SHA)):
         if ns.sha256(pth) != h:
             raise SystemExit(f"{pth.name}: SHA-256 ≠ record")
-    t0 = time.time()
     tm = {}
+
+    def step(name: str, fn, *a):
+        """Runs one analysis; real run: writes it to its own file at once; smoke: structure only, nothing saved."""
+        t = time.time()
+        if SMOKE:
+            try:
+                r = fn(*a)
+                print(json.dumps({"analysis": name, "ok": True, "top_keys": list(r)[:12]}, ensure_ascii=False), flush=True)
+            except Exception as e:  # noqa: BLE001
+                ERRORS.append(name)
+                print(json.dumps({"analysis": name, "ERROR": repr(e)[:400]}, ensure_ascii=False), flush=True)
+                r = None
+        else:
+            r = fn(*a)
+            OUT_DIR.mkdir(parents=True, exist_ok=True)
+            f = OUT_DIR / f"{name}.json"
+            f.write_text(json.dumps(r, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+            print(f, ns.sha256(f), flush=True)
+        tm[name] = round(time.time() - t, 1)
+        return r
+
+    t0 = time.time()
     posts, com, info = load()
     tm["load"] = round(time.time() - t0, 1)
     sample, counts = r1_sample(posts)
-    t1 = time.time()
-    res = {"label": "block R first run: discovery part of F1 and F2, secondaries, R3 tables, R5, R7, R.8; post hoc",
-           "per_language_note": PER_LANG_NOTE, "info": info, "r1_sample_counts": counts}
-    res["R1_R3_channel_x_day"] = r1_r3(sample)
-    tm["r1_r3"] = round(time.time() - t1, 1)
-    t1 = time.time()
-    res["F2_sister_pairs"] = f2(posts)
-    tm["f2"] = round(time.time() - t1, 1)
-    t1 = time.time()
-    res["R3_tables"] = r3_tables(sample, com, posts)
-    res["R5"] = r5(posts, com)
-    tm["r3_r5"] = round(time.time() - t1, 1)
-    t1 = time.time()
-    res["R8"] = r8()
-    tm["r8"] = round(time.time() - t1, 1)
-    t1 = time.time()
-    res["R7"] = r7(posts)
-    tm["r7"] = round(time.time() - t1, 1)
-    res["seconds"] = tm
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps(res, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
-    print(OUT, ns.sha256(OUT))
-    print(json.dumps(tm))
+    step("sample_counts", lambda: {"label": "block R first run: discovery part of F1 and F2, secondaries, R3 tables, "
+                                            "R5, R7, R.8; post hoc", "per_language_note": PER_LANG_NOTE, "info": info,
+                                   "r1_sample_counts": counts})
+    step("r1_r3", r1_r3, sample)
+    step("f2", f2, posts)
+    step("r3_tables", r3_tables, sample, com, posts)
+    step("r5", r5, posts, com)
+    step("r8", r8)
+    step("r7", r7, posts)
+    if SMOKE:
+        print(json.dumps({"smoke_errors": ERRORS, "seconds": tm}), flush=True)
+        return 1 if ERRORS else 0
+    step("seconds", lambda: dict(tm))
     return 0
 
 

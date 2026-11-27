@@ -186,3 +186,76 @@ def test_separated_rows_repeats_until_nothing_changes():
     one = rm.separated_rows(X, y, g, iterate=False)
     assert list(np.flatnonzero(one)) == [0]                     # broken version stops after one pass
     assert rm.separated_rows(X[~one], y[~one], g[~one]).any()   # and leaves a separated column behind
+
+
+def test_full_rank_columns_drops_a_combination_absorbed_by_the_fixed_effects():
+    rng = np.random.default_rng(3)
+    n_pairs = 160
+    g = np.repeat(np.arange(n_pairs), 2)
+    kz = np.tile([1.0, 0.0], n_pairs)
+    type1 = np.repeat(rng.random(n_pairs) < 0.7, 2)
+    in_a = rng.random(len(g)) < 0.5
+    d_a, d_b = (type1 & in_a).astype(float), (type1 & ~in_a).astype(float)
+    z = rng.normal(size=len(g))
+    X = np.column_stack([kz, z, d_a, d_b])
+    y = rng.poisson(np.exp(0.3 + 0.4 * kz + 0.2 * z + 0.3 * d_a)).astype(float)
+    keep = rm.full_rank_columns(X, y, g)
+    assert keep.tolist() == [True, True, True, False]       # the last column of the combination goes
+    assert rm.estimable(X, y, g).all()                      # the per-column check passes all four
+    bad = rm.full_rank_columns(X, y, g, demean=False)       # broken version: rank of the raw columns
+    assert bad.all()
+    u = rm.used_rows(y, g)
+    cu = g[u]
+    W = X[u] - np.vstack([X[u][cu == k].mean(0) for k in cu])
+    assert np.linalg.matrix_rank(W[:, bad]) < bad.sum()     # and it leaves the design rank-deficient
+    fit = rm.ppml_fe(y, X[:, keep], g)
+    assert fit["converged"] and abs(fit["beta"][0] - 0.4) < 0.3
+
+
+def test_kz_first_is_kept_unless_it_has_no_within_group_variation():
+    g = np.repeat(np.arange(50), 2)
+    rng = np.random.default_rng(5)
+    z = rng.normal(size=100)
+    y = rng.poisson(2.0, 100).astype(float)
+    kz = np.tile([1.0, 0.0], 50)
+    assert rm.full_rank_columns(np.column_stack([kz, 2 * kz + 0.0, z]), y, g).tolist() == [True, False, True]
+    assert not rm.full_rank_columns(np.column_stack([np.ones(100), z]), y, g)[0]
+
+
+def test_ppml_reports_convergence():
+    y, X, g = _separation_data()
+    sep = rm.separated_rows(X, y, g)
+    assert rm.ppml_fe(y[~sep], X[~sep][:, [0]], g[~sep])["converged"]
+    try:                                                     # separated column left in: never converges
+        assert not rm.ppml_fe(y, X, g)["converged"]
+    except np.linalg.LinAlgError:
+        pass
+
+
+def test_separation_by_a_combination_of_columns():
+    rng = np.random.default_rng(11)
+    n_ord, n_sep, n_dd = 150, 10, 20
+    g = np.repeat(np.arange(n_ord + n_sep + n_dd), 2)
+    kz = np.tile([1.0, 0.0], n_ord + n_sep + n_dd)
+    z = rng.normal(size=len(g))
+    d = np.zeros(len(g))
+    sep_rows = 2 * np.arange(n_ord, n_ord + n_sep)               # kz post of the separated pairs has d = 1
+    d[sep_rows] = 1.0
+    dd = np.arange(2 * (n_ord + n_sep), len(g))                  # pairs where both posts have d = 1
+    d[dd] = 1.0
+    y = rng.poisson(np.exp(1.0 + 0.4 * kz + 0.2 * z)).astype(float)
+    y[sep_rows] = 0.0
+    y[sep_rows + 1] = np.maximum(y[sep_rows + 1], 1)
+    y[dd] = np.maximum(y[dd], 1)
+    X = np.column_stack([kz, z, d])
+    assert not rm.separated_rows(X, y, g, combinations=False).any()   # broken version: one-signed rule only
+    sep = rm.separated_rows(X, y, g)
+    assert sorted(np.flatnonzero(sep)) == sorted(sep_rows)
+    ok = rm.full_rank_columns(X[~sep], y[~sep], g[~sep])
+    assert ok.tolist() == [True, True, False]
+    fit = rm.ppml_fe(y[~sep], X[~sep][:, ok], g[~sep])
+    assert fit["converged"] and abs(fit["beta"][0] - 0.4) < 0.3
+    try:                                                         # left in, the fit does not converge
+        assert not rm.ppml_fe(y, X, g)["converged"]
+    except np.linalg.LinAlgError:
+        pass
