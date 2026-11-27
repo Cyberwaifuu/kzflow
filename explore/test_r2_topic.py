@@ -112,3 +112,13 @@ def test_marked_file_check():
     assert rp.check(o, good, still) == []
     assert rp.check(o, o.assign(correct=["1", "", ""]), still)                  # a still-matching row unmarked
     assert rp.check(o, good.assign(text=["a", "B", "c"]), still)                # another column changed
+
+
+def test_rule_4d_f4_needs_government_weighted_precision():
+    import r2_precision as rp
+    prec = {"ru": 0.95, "kz": 0.55}
+    w_all = rp.weighted(prec, {"ru": 0.85, "kz": 0.15})          # 0.89
+    w_gov = rp.weighted(prec, {"ru": 0.35, "kz": 0.65})          # 0.69
+    e = rp.entry(w_all, w_gov)
+    assert e == {"enters_F5_by_precision": True, "enters_F4_by_precision": False}
+    assert rp.entry(w_all, rp.weighted(prec, {"ru": 0.35, "kz": 0.65}, by_share=False))["enters_F4_by_precision"]  # broken: plain mean .75

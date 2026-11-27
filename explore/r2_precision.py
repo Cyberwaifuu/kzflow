@@ -30,6 +30,13 @@ def weighted(prec: dict, shares: dict, *, by_share: bool = True) -> float | None
     return sum(prec[lg] * shares.get(lg, 0) for lg in langs) / tot if tot else None
 
 
+def entry(w_all: float | None, w_gov: float | None) -> dict:
+    """Rule 4c/4d: F5 needs the overall weighted precision >= .70; F4 needs that and the government-weighted >= .70."""
+    ok_all = w_all is not None and w_all >= MIN_PRECISION
+    ok_gov = w_gov is not None and w_gov >= MIN_PRECISION
+    return {"enters_F5_by_precision": bool(ok_all), "enters_F4_by_precision": bool(ok_all and ok_gov)}
+
+
 def check(orig: pd.DataFrame, marked: pd.DataFrame, still: pd.Series) -> list[str]:
     """Problems with the marked file; still: sample_id -> bool (the post still matches its theme)."""
     probs = []
@@ -63,14 +70,16 @@ def main(argv=None) -> int:
     import run_r_block as rb
     ap = argparse.ArgumentParser()
     ap.add_argument("--coverage", type=Path, required=True)
+    ap.add_argument("--marked", type=Path, default=MARKED)
+    ap.add_argument("--out", type=Path, help="smoke: scratch directory")
     a = ap.parse_args(argv)
-    out = OUTS / "keyword_precision.json"
+    out = (a.out or OUTS) / "keyword_precision.json"
     if out.exists():
         raise SystemExit(f"{out} exists; never overwritten")
     if sha(ORIG) != ORIG_SHA:
         raise SystemExit("original sample: SHA-256 ≠ record")
     orig = pd.read_csv(ORIG, dtype=str, keep_default_na=False)
-    marked = pd.read_csv(MARKED, dtype=str, keep_default_na=False)
+    marked = pd.read_csv(a.marked, dtype=str, keep_default_na=False)
     cov = json.loads(a.coverage.read_text(encoding="utf-8"))
     ids = set(orig["doc_id"])
     v5 = rb.pio.read_parquet(rb.V5, columns=["doc_id", "local_day", "text"], filters=[("doc_id", "in", sorted(ids))])
@@ -80,6 +89,11 @@ def main(argv=None) -> int:
         dn, _ = ns.build_docs(ns.read_in_window(f, ns.in_window_ids(f)[0]), rx_ru, rx_kz)
         texts.update({d: t for d, t in zip(dn["doc_id"], dn["text"]) if d in ids})
     still = {int(r["sample_id"]): r["theme"] in rk.match(texts.get(r["doc_id"])) for _, r in orig.iterrows()}
+    gov = rb.pio.read_parquet(rb.V5, columns=["doc_id", "source", "actor_type", "language", "local_day", "p_on_topic", "text"],
+                              filters=[("actor_type", "==", "government"), ("source", "==", "telegram_post")])
+    assert gov["local_day"].min() >= ns.WINDOW[0] and gov["local_day"].max() <= ns.WINDOW[1]
+    gov = gov[gov["p_on_topic"] >= rb.THR]
+    gov_themes = [rk.match(t) for t in gov["text"]]
     orig["sample_id"] = orig["sample_id"].astype(int)
     marked["sample_id"] = marked["sample_id"].astype(int)
     probs = check(orig, marked, pd.Series(still))
@@ -87,7 +101,7 @@ def main(argv=None) -> int:
         raise SystemExit("marked file: " + "; ".join(probs))
     m = marked.assign(still=marked["sample_id"].map(still))
     m = m[m["still"]].assign(correct=lambda x: x["correct"].astype(int))
-    res = {"label": "R2 keyword precision from the owner's marks", "inputs_sha256": {"sample": ORIG_SHA, "marked": sha(MARKED),
+    res = {"label": "R2 keyword precision from the owner's marks", "inputs_sha256": {"sample": ORIG_SHA, "marked": sha(a.marked),
            "coverage": sha(a.coverage)}, "rows_no_longer_matching": sorted(k for k, v in still.items() if not v), "themes": {}}
     for t, g in m.groupby("theme"):
         prec = {lg: (float(x["correct"].mean()) if len(x) else None) for lg, x in ((lg, g[g["language"] == lg]) for lg in ("ru", "kz"))}
@@ -95,8 +109,18 @@ def main(argv=None) -> int:
         pools = cov["matched_posts_by_language"][t]
         shares = {lg: pools[lg] / max(1, pools["ru"] + pools["kz"]) for lg in ("ru", "kz")}
         w = weighted(prec, shares)
+        gl = gov["language"][[t in d for d in gov_themes]].value_counts()
+        gpool = {lg: int(gl.get(lg, 0)) for lg in ("ru", "kz", "parallel")}
+        gshares = {lg: gpool[lg] / max(1, gpool["ru"] + gpool["kz"]) for lg in ("ru", "kz")}
+        wg = weighted(prec, gshares)
+        mis = g[g["correct"] == 0]
+        by_term = {}
+        for _, r in mis.iterrows():
+            for term in r["matched_terms"].split("; "):
+                by_term.setdefault(term, []).append({"sample_id": int(r["sample_id"]), "layer": r["layer"], "language": r["language"]})
         res["themes"][t] = {"precision": prec, "marked_n": n, "matched_posts": pools, "weights": shares, "weighted_precision": w,
-                            "enters_by_precision": bool(w is not None and w >= MIN_PRECISION)}
+                            "government_matched_posts": gpool, "government_weights": gshares, "government_weighted_precision": wg,
+                            **entry(w, wg), "misread_by_term": by_term}
     out.write_text(json.dumps(res, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     print(out, sha(out))
     return 0
