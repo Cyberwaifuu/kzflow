@@ -20,8 +20,7 @@ NBK = ns.ROOT / "data" / "raw" / "news" / "nationalbank_web.parquet"
 NBK_HTML = ns.ROOT / "data" / "raw" / "news" / "nationalbank_html" / "press-relizy"
 TITLE = re.compile(r"^О (сохранении|снижении|повышении) базовой ставки")
 RATE = re.compile(r"установить базовую ставку на уровне\s+([\d,]+)\s*%")
-OUT = Path.home() / "Projects" / "diss" / "explore_outputs" / "r2_base_rate" / "base_rate_window_vat_excluded.json"
-# first run (6e584d7): base_rate_window.json, without the VAT exclusion; this run applies the approved list edit (a)
+OUT = Path.home() / "Projects" / "diss" / "explore_outputs" / "r2_base_rate" / "base_rate_window_news_comments.json"
 DAYS = range(-7, 8)
 
 
@@ -83,7 +82,7 @@ def main() -> int:
     frames = []
     for f in ns.news_files():
         dn, _ = ns.build_docs(ns.read_in_window(f, ns.in_window_ids(f)[0]), rx_ru, rx_kz)
-        frames.append(dn.assign(hit=[matches(t) for t in dn["text"]], hit_novat=[matches(t, vat=False) for t in dn["text"]])[["doc_id", "local_day", "hit", "hit_novat"]])
+        frames.append(dn.assign(hit=[matches(t) for t in dn["text"]], hit_novat=[matches(t, vat=False) for t in dn["text"]])[["doc_id", "source_id", "local_day", "hit", "hit_novat"]])
     news = pd.concat(frames, ignore_index=True)
     assert news["local_day"].min() >= ns.WINDOW[0] and news["local_day"].max() <= ns.WINDOW[1]
     pon = rb.pio.read_parquet(rb.NEWS, columns=["doc_id", "p_on_topic"]).set_index("doc_id")["p_on_topic"]
@@ -102,6 +101,9 @@ def main() -> int:
     c_hit = v5[v5["source"] == "telegram_comment"].set_index("source_id")["hit"]
     cn = com[com["parent_host"] == "news"].assign(hit=lambda x: x["sid"].map(c_hit))
     cn = cn[cn["hit"].notna()]
+    hit_news = set(news.loc[news["hit"], "source_id"])
+    cu = com[com["parent_host"] == "news"]
+    cu = cu[(cu["channel"] + ":" + cu["parent_post_id"].astype(str)).isin(hit_news)]      # comments under matching news posts
     res = {"label": "base rate around NBK decisions; descriptive only, post hoc, no test",
            "word_list": {"ru": RU.pattern, "kz": KZ.pattern}, "source": "nationalbank.kz press releases, stored archive "
            "data/raw/news/nationalbank_web.parquet (sha256 " + ns.sha256(NBK) + ")", "decisions": dec,
@@ -110,6 +112,9 @@ def main() -> int:
            "documents_whole_window": allx.groupby("layer").size().to_dict(),
            "vat_exclusion_dropped_whole_window": dropped.groupby("layer").size().to_dict(),
            "vat_exclusion_dropped_in_days_minus7_plus7": dropped[dropped["local_day"].isin(in_win)].groupby("layer").size().to_dict(),
+           "comments_under_matching_news_posts": {"news_posts_matching": len(hit_news),
+                                                  "with_comments": int((cu["channel"] + ":" + cu["parent_post_id"].astype(str)).nunique()),
+                                                  "comments": int(len(cu)), "note": "all comments (any relevance), by the comment's Astana day"},
            "time_field": "published_time_local = the page's own <meta published_time> read as Almaty UTC+5 (parse_nationalbank_web.py:808-816); 12:00 is the parser's fallback only for pages without a time (:820-823)",
            "windows": {}}
     for x in dec:
@@ -125,6 +130,7 @@ def main() -> int:
             rows[str(k)]["day"] = day
             cd = cn[cn["local_day"] == day]
             rows[str(k)]["comments_under_news_posts"] = {"matching": int(cd["hit"].sum()), "comments": int(len(cd))}
+            rows[str(k)]["comments_under_matching_news_posts"] = int((cu["local_day"] == day).sum())
         res["windows"][x["date"]] = rows
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(json.dumps(res, ensure_ascii=False, indent=1, default=str), encoding="utf-8")

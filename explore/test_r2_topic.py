@@ -86,3 +86,29 @@ def test_keyword_owner_edits():
     # d: added inflation terms
     for t in ("повышение цен на хлеб", "продукты дорожают", "цены выросли на 5%"):
         assert "inflation and prices" in rk.match(t), t
+
+
+def test_bagam_narrowing():
+    import r2_keywords as rk
+    assert "exchange rate" in rk.match("теңге бағаммен есептелді") and "exchange rate" in rk.match("ресми бағамы")
+    for t in ("төмен бағамен сатылды", "біздің бағамыз арзан", "жағдайды бағамдау"):
+        assert "exchange rate" not in rk.match(t), t
+    assert "exchange rate" in rk.match("төмен бағамен сатылды", rk.build(bagam_v1=True))      # first list caught it
+
+
+def test_weighted_precision_and_broken_plain_mean():
+    import r2_precision as rp
+    prec, shares = {"ru": 0.9, "kz": 0.4}, {"ru": 0.8, "kz": 0.2}
+    assert abs(rp.weighted(prec, shares) - 0.80) < 1e-12
+    assert abs(rp.weighted(prec, shares, by_share=False) - 0.65) < 1e-12       # broken: plain mean, below .70
+
+
+def test_marked_file_check():
+    import pandas as pd
+    import r2_precision as rp
+    o = pd.DataFrame({"sample_id": [1, 2, 3], "theme": ["taxes"] * 3, "text": ["a", "b", "c"], "correct": ["", "", ""]})
+    good = o.assign(correct=["1", "0", ""])
+    still = pd.Series({1: True, 2: True, 3: False})
+    assert rp.check(o, good, still) == []
+    assert rp.check(o, o.assign(correct=["1", "", ""]), still)                  # a still-matching row unmarked
+    assert rp.check(o, good.assign(text=["a", "B", "c"]), still)                # another column changed

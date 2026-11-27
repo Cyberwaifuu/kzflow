@@ -45,9 +45,11 @@ TRADE = re.compile(W + r"(пошлин\w*|трамп\w*|баж\w*)", re.IGNORECA
 TOKEN = re.compile(r"[\w-]+")
 
 
-def _word(w: str, stems: bool) -> str:
-    if w == "бағам*":                                       # edit c
-        return "бағам(?!да)\\w*" if stems else "бағам(?!\\w)"
+def _word(w: str, stems: bool, bagam_v1: bool = False) -> str:
+    if w == "бағам*":                                       # edit c; narrowed 2026-11-28: not бағамен, бағамыз
+        if not stems:
+            return "бағам(?!\\w)"
+        return "бағам(?!да)\\w*" if bagam_v1 else "бағам(?!да|ен|ыз)\\w*"
     stem = w.endswith("*")
     core = w.rstrip("*").replace("-", "\\-")
     if "[её]" in w:
@@ -55,13 +57,15 @@ def _word(w: str, stems: bool) -> str:
     return core + ("\\w*" if (stem and stems) else "") + ("" if stem and stems else "(?!\\w)")
 
 
-def compile_term(term: str, *, stems: bool = True) -> re.Pattern:
+def compile_term(term: str, *, stems: bool = True, bagam_v1: bool = False) -> re.Pattern:
     parts = term.split()
-    return re.compile(W + r"\s+".join(_word(p, stems) for p in parts), re.IGNORECASE)
+    return re.compile(W + r"\s+".join(_word(p, stems, bagam_v1) for p in parts), re.IGNORECASE)
 
 
-def build(stems: bool = True) -> dict:
-    return {th: [(t, compile_term(t, stems=stems)) for lg in ("ru", "kz") for t in v[lg]] for th, v in LISTS.items()}
+def build(stems: bool = True, bagam_v1: bool = False) -> dict:
+    """bagam_v1=True: the list as first approved (бағам* excluding only бағамда*), for the comparison of 2026-11-28."""
+    return {th: [(t, compile_term(t, stems=stems, bagam_v1=bagam_v1)) for lg in ("ru", "kz") for t in v[lg]]
+            for th, v in LISTS.items()}
 
 
 PATTERNS = build()
@@ -108,12 +112,14 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", type=Path, help="smoke: scratch directory")
     ap.add_argument("--limit", type=int, help="smoke: first n posts and comments only")
+    ap.add_argument("--coverage-only", metavar="TAG", help="rerun of the coverage after a list change: writes "
+                    "keyword_coverage_<TAG>.json, draws no sample, compares with the first list (бағам*)")
     a = ap.parse_args()
     if a.limit and not a.out:
         raise SystemExit("--limit needs --out")
     d_out = a.out or rb.OUTS / "topics_checks"
-    out = d_out / "keyword_coverage.json"
-    csv = d_out / "keyword_precision_sample.csv"
+    out = d_out / (f"keyword_coverage_{a.coverage_only}.json" if a.coverage_only else "keyword_coverage.json")
+    csv = d_out / ("_none_" if a.coverage_only else "keyword_precision_sample.csv")
     if out.exists() or csv.exists():
         raise SystemExit("keyword outputs exist; never overwritten")
     if ns.branch() != ns.BRANCH:
@@ -137,6 +143,10 @@ def main() -> int:
     if a.limit:
         posts = posts.sample(n=a.limit, random_state=1).reset_index(drop=True)
     posts["themes"] = [match(t) for t in posts["text"]]
+    if a.coverage_only:
+        v1 = build(bagam_v1=True)
+        ex = {"exchange rate": v1["exchange rate"]}
+        posts["ex_v1"] = [("exchange rate" in match(t, ex)) for t in posts["text"]]
     P, com, _ = rb.load()
     sid2doc = v5[v5["source"] == "telegram_comment"].set_index("source_id")["doc_id"]
     com = com.assign(comment_doc=(com["channel"] + ":" + com["id"].astype(str)).map(sid2doc))
@@ -150,6 +160,8 @@ def main() -> int:
     under = under[under["parent_doc"].notna()]
     texts = pd.concat([v5[["doc_id", "text"]], news[["doc_id", "text"]]]).drop_duplicates("doc_id").set_index("doc_id")["text"]
     parent_themes = {d: match(texts.get(d)) for d in under["parent_doc"].unique()}
+    if a.coverage_only:
+        parent_ex_v1 = {d: "exchange rate" in match(texts.get(d), ex) for d in under["parent_doc"].unique()}
     mass = pd.DataFrame({"doc_id": under["comment_doc"].to_numpy(), "layer": "mass",
                          "language": cmt["language"].reindex(under["comment_doc"]).to_numpy(),
                          "local_day": cmt["local_day"].reindex(under["comment_doc"]).to_numpy(),
@@ -168,6 +180,24 @@ def main() -> int:
            "size_table": th.size_table(long, (*th.LAYERS_RECORD, "news")),
            "term_hits": {t: pd.Series([x for d in allx.loc[allx["layer"] != "mass", "themes"] for x in d.get(t, [])]).value_counts().to_dict()
                          for t in th.NAMED}}
+    res["matched_posts_by_language"] = {t: {lg: int((posts["themes"].map(lambda d, t=t: t in d) & (posts["language"] == lg)).sum())
+                                            for lg in ("ru", "kz")} for t in th.NAMED}
+    if a.coverage_only:
+        now = posts["themes"].map(lambda d: "exchange rate" in d)
+        rem = posts[posts["ex_v1"] & ~now]
+        m_now = mass["themes"].map(lambda d: "exchange rate" in d).to_numpy()
+        m_v1 = np.array([parent_ex_v1[d] for d in under["parent_doc"]])
+        res["exchange_rate_narrowing_vs_first_list"] = {
+            "documents_removed_by_layer": {**rem["actor_type"].value_counts().to_dict(), "mass": int((m_v1 & ~m_now).sum())},
+            "documents_removed_by_language": rem["language"].value_counts().to_dict(),
+            "documents_matching_first_list_by_layer": {**posts[posts["ex_v1"]]["actor_type"].value_counts().to_dict(), "mass": int(m_v1.sum())}}
+        orig = pd.read_csv(d_out / "keyword_precision_sample.csv", dtype=str)
+        ex_rows = orig[orig["theme"] == "exchange rate"]
+        res["precision_sample_exchange_rows_no_longer_matching"] = sorted(
+            ex_rows.loc[~ex_rows["doc_id"].map(lambda d: "exchange rate" in match(texts.get(d))), "sample_id"].astype(int).tolist())
+        out.write_text(json.dumps(res, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+        print(out, sha(out))
+        return 0
     # precision sample: posts only, 10 Russian and 10 Kazakh per theme (all Kazakh if fewer), seed from the spec
     rng = np.random.default_rng(SAMPLE_SEED)
     rows = []
