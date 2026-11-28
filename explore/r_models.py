@@ -115,6 +115,32 @@ def score_boot_p(y, X, g, cluster, k: int, *, B: int = 9999, seed: int = 2026112
             "restricted_converged": r["converged"]}
 
 
+def cluster_scores(y, X, g, cluster, k: int, *, null: float = 0.0, efficient: bool = True) -> pd.Series:
+    """
+    Per-cluster efficient scores of column k at the restricted fit (β_k = null as an offset), as score_boot_p forms
+    them; their sum squared over their sum of squares is score_boot_p's T. A lag sum is handled by reparametrising
+    """
+    X = np.asarray(X, dtype=float)
+    others = [j for j in range(X.shape[1]) if j != k]
+    r = ppml_fe(y, X[:, others], g, offset=X[:, k] * null)
+    Xf = X[r["keep"]]
+    Z = np.column_stack([Xf[:, k], Xf[:, others]])
+    s = Z * (r["y"] - r["mu"])[:, None]
+    Yg = np.bincount(r["c"], weights=r["y"])
+    H = _hessian(Z, r["mu"], r["c"], Yg)
+    if others and efficient:
+        e = s[:, 0] - s[:, 1:] @ (H[0, 1:] @ np.linalg.inv(H[1:, 1:]))
+    else:
+        e = s[:, 0]
+    return pd.Series(e).groupby(np.asarray(cluster)[r["keep"]]).sum()
+
+
+def largest_share(ec: pd.Series) -> dict:
+    q = ec ** 2
+    top = q.idxmax()
+    return {"clusters": int(len(ec)), "largest_cluster": str(top), "largest_share_of_sum_of_squares": float(q.max() / q.sum())}
+
+
 def score_boot_ci(y, X, g, cluster, k: int, beta_hat: float, se: float, *, B: int = 9999, seed: int = 20261128,
                   level: float = 0.95, tol: float = 1e-3, max_steps: int = 7, impose: bool = True) -> dict:
     """D11. Interval by inverting the wild cluster score bootstrap test: {β0 : p(β0) >= 1 - level}, with the same"""

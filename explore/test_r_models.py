@@ -318,3 +318,14 @@ def test_single_regressor_score_bootstrap_and_fit_without_regressors():
     assert np.allclose(np.bincount(f0["c"], weights=f0["mu"]), Yg)           # group totals reproduced
     assert rm.score_boot_p(y1, x[:, None], g, cl, 0, B=499, seed=2)["p"] < 0.01
     assert rm.score_boot_p(y0, x[:, None], g, cl, 0, B=499, seed=2)["p"] > 0.05
+
+
+def test_cluster_scores_match_the_score_bootstrap_statistic_and_broken_raw_score_differs():
+    y, X, g, cl = _panel(beta=0.0, n_groups=400, n_clusters=20, seed=31)
+    ec = rm.cluster_scores(y, X, g, cl, 0)
+    T = rm.score_boot_p(y, X, g, cl, 0, B=99, seed=1)["T"]
+    assert abs(ec.sum() ** 2 / np.sum(ec ** 2) - T) < 1e-9
+    raw = rm.cluster_scores(y, X, g, cl, 0, efficient=False)
+    assert not np.allclose(raw.to_numpy(), ec.to_numpy())
+    sh = rm.largest_share(ec)
+    assert sh["clusters"] == 20 and 0 < sh["largest_share_of_sum_of_squares"] <= 1
