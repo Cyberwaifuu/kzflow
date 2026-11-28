@@ -133,3 +133,11 @@ def test_parallel_posts_enter_weights_by_list_origin():
     assert rp.pools(langs, themes, "taxes", parallel=False) == {"ru": 1.0, "kz": 1.0}   # broken/first rule: parallel out
     both = rp.pools(["parallel"], [{"oil and fuel": ["бензин*"]}], "oil and fuel")       # term in both lists: half and half
     assert both == {"ru": 0.5, "kz": 0.5}
+
+
+def test_human_topic_weighted_negative_share_and_broken_plain_share():
+    import r2_human_topics as ht
+    s, w = [-1, 0, 0, 1], [3.0, 1.0, 1.0, 1.0]
+    assert abs(ht.neg_share(s, w) - 0.5) < 1e-12
+    assert abs(ht.neg_share(s, w, weighted=False) - 0.25) < 1e-12
+    assert ht.topics_of('["taxes", "wages"]') == ["taxes", "wages"] and ht.topics_of(None) == []
