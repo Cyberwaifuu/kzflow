@@ -49,7 +49,10 @@ def ppml_fe(y, X, g, *, maxiter: int = 100, tol: float = 1e-10, pooled: bool = F
     beta = np.zeros(X.shape[1])
     ll_old = -np.inf
     converged = False
-    for it in range(maxiter):
+    it = -1
+    if X.shape[1] == 0:                                   # no regressor: the fit is the group shares (2026-11-29)
+        converged = True
+    for it in range(maxiter if X.shape[1] else 0):
         pi, mu, Yg = _pi_mu(X, beta, c, y, off)
         ll = float(np.sum(y * np.log(pi + 1e-300)))
         grad = X.T @ (y - mu)
@@ -94,8 +97,11 @@ def score_boot_p(y, X, g, cluster, k: int, *, B: int = 9999, seed: int = 2026112
     s = Xf * (r["y"] - r["mu"])[:, None]
     Yg = np.bincount(r["c"], weights=r["y"])
     H = _hessian(Xf, r["mu"], r["c"], Yg)
-    a = H[k, others] @ np.linalg.inv(H[np.ix_(others, others)])
-    e = s[:, k] - s[:, others] @ a
+    if others:
+        a = H[k, others] @ np.linalg.inv(H[np.ix_(others, others)])
+        e = s[:, k] - s[:, others] @ a
+    else:                                                 # single regressor: the efficient score is its own score
+        e = s[:, k]
     cl = np.asarray(cluster)[r["keep"]] if by_cluster else np.arange(len(e))
     codes, uniq = pd.factorize(cl)
     ec = np.bincount(codes, weights=e)

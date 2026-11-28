@@ -12,6 +12,9 @@ import pandas as pd
 
 THEMES = {"wages and pensions": {"weighted_precision": 0.70, "government_weighted_precision": 0.70},
           "base rate": {"weighted_precision": 0.80, "government_weighted_precision": 0.80}}
+if "--currency" in sys.argv:                                   # G11 (R.12, 2026-11-29)
+    THEMES = {"exchange rate": {"weighted_precision": 0.66, "government_weighted_precision": 0.56}}
+OUT_NAME = "g6_persistence_currency.json" if "--currency" in sys.argv else "g6_persistence.json"
 COV_V2_SHA = "728767c9335f26b5ef0db974ee44755d7edac8dc3a3c078d461c4a5142f193ae"
 
 
@@ -47,7 +50,7 @@ def main() -> int:
     import r2_keywords as rk
     import run_1_2 as r12
     import run_r_block as rb
-    out = rb.OUTS / "g6" / "g6_persistence.json"
+    out = rb.OUTS / "g6" / OUT_NAME
     if out.exists():
         raise SystemExit(f"{out} exists; never overwritten")
     if ns.branch() != ns.BRANCH:
@@ -86,7 +89,8 @@ def main() -> int:
                          "themes": [pth[d] for d in under["parent_doc"]]})
     allx = pd.concat([pd.DataFrame({"layer": posts["actor_type"], "local_day": posts["local_day"], "themes": posts["themes"]}), mass], ignore_index=True)
     days = pd.date_range(ns.WINDOW[0], ns.WINDOW[1]).strftime("%Y-%m-%d")
-    res = {"label": "G6 attention persistence, keyword version; descriptive, post hoc", "run": r12.identity(), "themes": {}}
+    res = {"label": ("G11 currency" if "--currency" in sys.argv else "G6") + " attention persistence, keyword version; descriptive, post hoc",
+           "run": r12.identity(), "themes": {}}
     for t, prec in THEMES.items():
         row = {"precision": prec}
         for ly in ("government", "blogger", "mass"):

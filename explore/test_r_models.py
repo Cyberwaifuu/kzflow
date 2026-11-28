@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -302,3 +303,18 @@ def test_within_vif_known_value_and_broken_raw_version():
     v = rm.within_vif(x, z, g)
     assert abs(v - 1 / (1 - 0.36)) < 0.25
     assert rm.within_vif(x, z, g, demean=False) > 3     # broken version: the shared group effect inflates it
+
+
+def test_single_regressor_score_bootstrap_and_fit_without_regressors():
+    rng = np.random.default_rng(1)
+    g = np.repeat(np.arange(300), 4)
+    cl = g % 30
+    x = rng.integers(0, 2, len(g)).astype(float)
+    y0 = rng.poisson(np.exp(0.0 * x)).astype(float)
+    y1 = rng.poisson(np.exp(0.5 * x)).astype(float)
+    f0 = rm.ppml_fe(y0, np.zeros((len(g), 0)), g)
+    assert f0["converged"] and f0["beta"].size == 0
+    Yg = np.bincount(pd.factorize(g[f0["keep"]])[0], weights=f0["y"])
+    assert np.allclose(np.bincount(f0["c"], weights=f0["mu"]), Yg)           # group totals reproduced
+    assert rm.score_boot_p(y1, x[:, None], g, cl, 0, B=499, seed=2)["p"] < 0.01
+    assert rm.score_boot_p(y0, x[:, None], g, cl, 0, B=499, seed=2)["p"] > 0.05
