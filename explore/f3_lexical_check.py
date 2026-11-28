@@ -23,12 +23,23 @@ def shares_nothing(comment, parent, *, min_len: int = 5) -> bool:
     return not (words(comment, min_len) & words(parent, min_len))
 
 
+def stems(text, stem_len: int | None = 5) -> set:
+    return {w[:stem_len] if stem_len else w for w in words(text)}
+
+
+def shares_no_stem(comment, parent, *, stem_len: int | None = 5) -> bool:
+    return not (stems(comment, stem_len) & stems(parent, stem_len))
+
+
+STEM = "--stem" in sys.argv
+
+
 def main() -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import news_score as ns
     import run_1_2 as r12
     import run_r_block as rb
-    out = rb.OUTS / "checks_2026-11-28" / "f3_lexical.json"
+    out = rb.OUTS / "checks_2026-11-28" / ("f3_stem.json" if STEM else "f3_lexical.json")
     if out.exists():
         raise SystemExit(f"{out} exists; never overwritten")
     if ns.branch() != ns.BRANCH:
@@ -49,10 +60,12 @@ def main() -> int:
     text = text[~text.index.duplicated()]
     ctext = (c["channel"] + ":" + c["id"].astype(str)).map(text)
     ptext = c["post"].map(text)
-    c = c.assign(no_shared=[shares_nothing(a, b) for a, b in zip(ctext, ptext)],
+    rule = shares_no_stem if STEM else shares_nothing
+    c = c.assign(no_shared=[rule(a, b) for a, b in zip(ctext, ptext)],
                  no_long_word=[not words(a) for a in ctext], parent_text_missing=ptext.isna().to_numpy())
-    res = {"label": "F3 check for lexical copying; secondary, outside BH", "run": r12.identity(),
-           "word_rule": "letters only, lower-cased, ё→е, ≥ 5 letters; comment qualifies if its words and the parent's are disjoint",
+    res = {"label": "F3 check for lexical copying; secondary, outside BH" + (" (stem rule)" if STEM else ""), "run": r12.identity(),
+           "word_rule": ("stems = first five letters of words of ≥ 5 letters; comment qualifies if its stems and the parent's are disjoint"
+                         if STEM else "letters only, lower-cased, ё→е, ≥ 5 letters; comment qualifies if its words and the parent's are disjoint"),
            "parts": {}}
     for part in ("discovery", "check"):
         m = c[(c["part"] == part) & (c["p_p"] >= rb.THR) & (c["p_c"] >= rb.THR)]
