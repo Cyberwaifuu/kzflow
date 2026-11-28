@@ -104,3 +104,4 @@ All outputs lie under `~/Projects/diss/explore_outputs/`, outside the repository
 | 98 | R.11 | `g8/g8_tenmin_noon.png` | `273f332877201b2a8baf2c950b8182ceb1e6f991ec47e8ce01d7761f607d1d53` | `5e4e012` | G8 10-minute figure, hour zero 12:00 (D22) |
 | 99 | R.11 | `g7/g7c_check.json` | `4fcbf263af83fe3917785ef1f1702b68cf47360445c17ff15d9ea10b2b8ad342` | `5e4e012` | G7c on the check part, descriptive only, outside BH (D23); with lead placebo |
 | 100 | R/R.11 | `primaries_summary_v2.json` | `55b97f752d259721c189a3b716098dbc3baa02f9aa4b16bfb38bc7497916c964` | `5e4e012` | summary of all primaries with BH q; G2 label text fixed (supersedes primaries_summary.json) |
+| 101 | R.12 | `checks_2026-11-29/checks.json` | `fc16ecb42eaf3b64b435bc87b0ba8fb8649bcc4734c68b9be206c4f733b5ab55` | `bf9542f` | checks C1 (F2 with both channel-days open; comments per 1,000 views) and C2 (Russian comments under Kazakh posts by channel) |
