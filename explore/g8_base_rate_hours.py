@@ -10,6 +10,8 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+NOON = "--noon" in sys.argv
+SUFFIX = "_noon" if NOON else ""
 HOURS = range(-6, 25)
 TENMIN = range(-6, 18)
 
@@ -26,7 +28,7 @@ def main() -> int:
     import run_1_2 as r12
     import run_r_block as rb
     out = rb.OUTS / "g8"
-    if (out / "g8_hours.json").exists():
+    if (out / f"g8_hours{SUFFIX}.json").exists():
         raise SystemExit("G8 output exists; never overwritten")
     if ns.branch() != ns.BRANCH:
         raise SystemExit(f"branch is not {ns.BRANCH}")
@@ -51,14 +53,15 @@ def main() -> int:
     cu = com[(com["channel"] + ":" + com["parent_post_id"].astype(str)).isin(hit_news)].copy()
     cu["t"] = pd.to_datetime(cu["date"], utc=True).dt.tz_convert("Etc/GMT-5").dt.tz_localize(None)
     res = {"label": "G8 base rate by the hour around the five decisions; descriptive, post hoc, no test", "run": r12.identity(),
-           "hour_zero": "publication time of the NBK press-release page (stored archive, UTC+5)", "decisions": {}}
+           "hour_zero": ("12:00 Almaty on the decision day (D22)" if NOON else
+                         "publication time of the NBK press-release page (stored archive, UTC+5)"), "decisions": {}}
     series = {"government": docs[docs["layer"] == "government"], "news": docs[docs["layer"] == "news"],
               "blogger": docs[docs["layer"] == "blogger"], "comments under news": cu}
     total = {k: np.zeros(len(HOURS)) for k in series}
     total10 = {k: np.zeros(len(TENMIN)) for k in series}
     for x in dec:
-        t0 = pd.Timestamp(x["announced_local"])
-        row = {"announced_local": x["announced_local"], "rate_percent": x["rate_percent"], "change_pp": x["change_pp"], "counts": {}}
+        t0 = pd.Timestamp(x["date"] + " 12:00") if NOON else pd.Timestamp(x["announced_local"])
+        row = {"hour_zero": str(t0), "announced_local": x["announced_local"], "rate_percent": x["rate_percent"], "change_pp": x["change_pp"], "counts": {}}
         for k, s in series.items():
             hb = hour_bin(s["t"], t0)
             c = [int((hb == h).sum()) for h in HOURS]
@@ -74,7 +77,7 @@ def main() -> int:
     res["bins_10min"] = list(TENMIN)
     res["total_over_decisions_10min"] = {k: [int(v) for v in total10[k]] for k in total10}
     out.mkdir(parents=True, exist_ok=True)
-    (out / "g8_hours.json").write_text(json.dumps(res, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    (out / f"g8_hours{SUFFIX}.json").write_text(json.dumps(res, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -83,20 +86,20 @@ def main() -> int:
         ax.bar(list(HOURS), v, color="#2f5d8a", width=0.8)
         ax.axvline(-0.5, color="#c0392b", lw=0.8)
         ax.set_ylabel(k, rotation=0, ha="right", va="center", fontsize=9)
-    axes[-1].set_xlabel("hours from the press-release page (summed over the five decisions)")
+    axes[-1].set_xlabel("hours from " + ("12:00 Almaty" if NOON else "the press-release page") + " (summed over the five decisions)")
     axes[0].set_title("G8 base-rate mentions by the hour (post hoc, descriptive)")
     fig.tight_layout()
-    fig.savefig(out / "g8_hours.png", dpi=150)
+    fig.savefig(out / f"g8_hours{SUFFIX}.png", dpi=150)
     fig, axes = plt.subplots(len(series), 1, figsize=(8, 7), sharex=True)
     for ax, (k, v) in zip(axes, total10.items()):
         ax.bar([10 * b for b in TENMIN], v, color="#2f5d8a", width=8)
         ax.axvline(-5, color="#c0392b", lw=0.8)
         ax.set_ylabel(k, rotation=0, ha="right", va="center", fontsize=9)
-    axes[-1].set_xlabel("minutes from the press-release page (10-minute bins, summed over the five decisions)")
+    axes[-1].set_xlabel("minutes from " + ("12:00 Almaty" if NOON else "the press-release page") + " (10-minute bins, summed over the five decisions)")
     axes[0].set_title("G8 base-rate mentions, −1 … +3 hours (post hoc, descriptive)")
     fig.tight_layout()
-    fig.savefig(out / "g8_tenmin.png", dpi=150)
-    for f in ("g8_hours.json", "g8_hours.png", "g8_tenmin.png"):
+    fig.savefig(out / f"g8_tenmin{SUFFIX}.png", dpi=150)
+    for f in (f"g8_hours{SUFFIX}.json", f"g8_hours{SUFFIX}.png", f"g8_tenmin{SUFFIX}.png"):
         print(out / f, hashlib.sha256((out / f).read_bytes()).hexdigest())
     return 0
 

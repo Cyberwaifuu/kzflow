@@ -26,7 +26,7 @@ def main() -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     import r_models as rm
     import run_1_2 as r12
-    out = O / "primaries_summary.json"
+    out = O / "primaries_summary_v2.json"
     if out.exists():
         raise SystemExit(f"{out} exists; never overwritten")
     J = {}
@@ -65,7 +65,7 @@ def main() -> int:
             r["label"] = "not detected" if qq > 0.05 else "carried forward (check part due)"
     extra = [{"id": "F4", "label": "not computable: one theme passed the precision rule"},
              {"id": "F5", "label": "not computable: one theme passed the precision rule"},
-             {"id": "G2", "label": "not run: " + J["g2"].get("status", "")}]
+             {"id": "G2", "label": J["g2"].get("status", "not run")}]
     res = {"label": "primary statistics of block R and R.11 with BH q over the family", "run": r12.identity(),
            "family_size": len(rows), "rows": rows, "without_p": extra,
            "inputs_sha256": {k: v[1] for k, v in FILES.items()}}
