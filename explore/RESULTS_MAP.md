@@ -85,3 +85,6 @@ All outputs lie under `~/Projects/diss/explore_outputs/`, outside the repository
 | 79 | R.11 | `g5/g5_discovery.json` | `425610dcbb364fdf0dddb8f62b22eefd40e3c53c1c05e5f9d289946d2a1de764` | `780bdf6` | G5 discussion length, discovery: neg on hours to the 90th-percentile comment, PPML channel x day FE, score bootstrap, inverted CI, placebo |
 | 80 | R.11 | `g1/g1_breadth.json` | `48530a170f08199035f136a270cbcf774035155202035945d9b8714055bbb660` | `780bdf6` | G1 story breadth within 48 h by first-publisher layer; descriptive |
 | 81 | R.11 | `g1/story_membership.parquet` | `4a7ba07bd0eca3c49ed59cc886128ae5e9020ebcd0fc4c7469483b6e3d7709a7` | `780bdf6` | post -> component membership of the R7 rebuild (99,944 posts, 95,676 components) |
+| 82 | 1.2 | `checks_2026-11-28/f3_stem.json` | `d7233ce7ab6df6c1562ca0c33143d1fb4e28d24feb953a20670d4270aafee2c9` | `f1673c7` | F3 stem check: comments sharing no 5-letter stem with the parent; discovery and check |
+| 83 | R.11 | `g7/g7_discovery.json` | `9b182d927577fd99159f387512c383f1be039eb0502f9832a07721d40cd62809` | `f1673c7` | G7a/G7b hourly lead-lag, discovery: lag 1-6 sums, lead placebos, G7a without reposts |
+| 84 | R.11 | `g2/g2_discovery.json` | `5292ef748e269cb4c9deea51900982afc653d3b5872ee6a5b7d0aa437bed7fa9` | `f1673c7` | G2: not run (39 % of eligible posts placed, < 50 %); counts per layer |
