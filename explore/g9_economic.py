@@ -80,7 +80,7 @@ def main() -> int:
     sample, counts = rb.r1_sample(posts)
     disc = sample[sample["part"] == PART]
     res = {"label": f"G9 economic vs other posts, {PART} part; primary (BH family)", "run": r12.identity(),
-           "counts": {"discovery_posts": int(len(disc)), "on_topic": int(disc["on_topic"].sum()),
+           "counts": {f"{PART}_posts": int(len(disc)), "on_topic": int(disc["on_topic"].sum()),
                       "by_host_on_topic": {f"{a}|{b}": int(v) for (a, b), v in disc.groupby(["host", "on_topic"]).size().items()}}}
     res["G9_main"] = fit(disc, rb, rm, "G9_main", inverted=True)
     res["placebo_on_topic_of_another_post_same_channel_day"] = fit(placebo_on_topic(disc, np.random.default_rng(SEED_PLACEBO)), rb, rm,
