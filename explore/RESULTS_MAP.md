@@ -94,3 +94,8 @@ All outputs lie under `~/Projects/diss/explore_outputs/`, outside the repository
 | 88 | R.11 | `g3/g3_result.json` | `d187a13dbe142ee6ce4609a0c848a0ea8aaf7df04dc72331e1eb2b77c6fbc726` | `36b8e34` | G3 primary (lags 0-3 sum), placebos ±14 days, event study; whole window |
 | 89 | R.11 | `g3/g3_event_study.png` | `0e9c48e1492c6d10d3f8d604eca2e25e249fcdacf50e8c5b568405be3e69d0e4` | `36b8e34` | G3 event-study figure |
 | 90 | R.11 | `g7/g7c_discovery.json` | `f82ce6dcbcc4520b4ab43a893736507554d8c1cf560f5642f20805be1529849b` | `d58af50` | G7c 10-minute government -> bloggers, discovery: lag 1-6 sum, lead placebo, without reposts |
+| 91 | R.11 | `g8/g8_hours.json` | `f0b8f5ee0026cb426771003998c289d07e5cb333217dd2ddaa65128da0410c5b` | `e374cee` | G8 base-rate counts by layer, hours -6 ... +24 and 10-minute bins -1 ... +3 h around the five decisions (hour 0 = page time; see the report: first mentions at 12:00) |
+| 92 | R.11 | `g8/g8_hours.png` | `51669e6ffdc880faad746c675a66727dac579145b83c8df1a2f035c6c80959fa` | `e374cee` | G8 hourly figure |
+| 93 | R.11 | `g8/g8_tenmin.png` | `489dc4f8e5dd5a5071d086b68df6282fcccbfe9f267284bf457483b7be2280ba` | `e374cee` | G8 10-minute figure |
+| 94 | R.11 | `g6/g6_persistence.json` | `e0f74396fb47c652248438aea80216616dca2d3b4cecf048f01c29f07acda5dc` | `e374cee` | G6 persistence, keyword version: lag-1 autocorrelation and half-life, wages and pensions and base rate, by layer |
+| 95 | R/R.11 | `primaries_summary.json` | `be2fbccb00e786dc307247c17099a09f1b8cedf8c7aac1ff81eaf1b5ecfbd27b` | `e374cee` | all primaries with BH q over the family of 8 (F1-F3, G5, G7a-c, G3); F4/F5 not computable, G2 not run |
