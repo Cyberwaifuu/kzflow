@@ -53,3 +53,12 @@ def test_ols_cluster_scores_sum_equals_b_times_residual_variance_and_broken_vers
     assert abs(e.sum() / (xr @ xr) - b) < 1e-9
     eb = rob.ols_cluster_scores(y, x, Z, g, cl, residualise_x=False)     # same total, wrong per-cluster values
     assert np.max(np.abs(eb.to_numpy() - want.to_numpy())) > 1e-2
+
+
+def test_shares_stem_matches_five_letter_prefixes_and_broken_whole_word_version_misses():
+    import zakonkz_check_2026_11_29 as zk
+    post, comment = "Нацбанк повысил базовую ставку", "ставки опять растут, нацбанку виднее"
+    assert zk.shares_stem(post, comment)
+    assert not zk.shares_stem(post, comment, prefix=False)
+    assert not zk.shares_stem("Курс тенге вырос", "Цены растут")      # words under 5 letters and different stems
+    assert zk.stems("Ставка 2026 ставки") == {"ставк"}
