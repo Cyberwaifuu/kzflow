@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 SMOKE = "--smoke" in sys.argv
+PART = sys.argv[sys.argv.index("--part") + 1] if "--part" in sys.argv else "discovery"
 SEED_PLACEBO = 20261208
 
 
@@ -67,7 +68,7 @@ def main() -> int:
     import run_r_block as rb
     if SMOKE:
         rb.B_SCORE = 9
-    out = rb.OUTS / "g9" / "g9_discovery.json"
+    out = rb.OUTS / "g9" / f"g9_{PART}.json"
     if not SMOKE and out.exists():
         raise SystemExit(f"{out} exists; never overwritten")
     if ns.branch() != ns.BRANCH:
@@ -77,13 +78,19 @@ def main() -> int:
             raise SystemExit(f"{pth.name}: SHA-256 ≠ record")
     posts, com, _ = rb.load()
     sample, counts = rb.r1_sample(posts)
-    disc = sample[sample["part"] == "discovery"]
-    res = {"label": "G9 economic vs other posts, discovery part; primary (BH family)", "run": r12.identity(),
+    disc = sample[sample["part"] == PART]
+    res = {"label": f"G9 economic vs other posts, {PART} part; primary (BH family)", "run": r12.identity(),
            "counts": {"discovery_posts": int(len(disc)), "on_topic": int(disc["on_topic"].sum()),
                       "by_host_on_topic": {f"{a}|{b}": int(v) for (a, b), v in disc.groupby(["host", "on_topic"]).size().items()}}}
     res["G9_main"] = fit(disc, rb, rm, "G9_main", inverted=True)
     res["placebo_on_topic_of_another_post_same_channel_day"] = fit(placebo_on_topic(disc, np.random.default_rng(SEED_PLACEBO)), rb, rm,
                                                                    "G9_placebo", inverted=False)
+    if PART != "discovery":
+        if not SMOKE:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(json.dumps(res, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+            print(out, hashlib.sha256(out.read_bytes()).hexdigest())
+        return 0
     # secondary: non-neutral comments by group
     sent = rb.pio.read_parquet(rb.SENT, columns=["doc_id", "p_neg", "p_neu", "p_pos"]).set_index("doc_id")
     v5c = rb.pio.read_parquet(rb.V5, columns=["doc_id", "source_id"], filters=[("source", "==", "telegram_comment")]).set_index("source_id")["doc_id"]
