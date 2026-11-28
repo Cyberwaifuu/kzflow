@@ -89,3 +89,7 @@ All outputs lie under `~/Projects/diss/explore_outputs/`, outside the repository
 | 83 | R.11 | `g7/g7_discovery.json` | `9b182d927577fd99159f387512c383f1be039eb0502f9832a07721d40cd62809` | `f1673c7` | G7a/G7b hourly lead-lag, discovery: lag 1-6 sums, lead placebos, G7a without reposts |
 | 84 | R.11 | `g2/g2_discovery.json` | `5292ef748e269cb4c9deea51900982afc653d3b5872ee6a5b7d0aa437bed7fa9` | `f1673c7` | G2: not run (39 % of eligible posts placed, < 50 %); counts per layer |
 | 85 | R.11 | `g3/raw_manifest.csv` | `1a819a641424811ec77f5b177a3838d27f246feab4485005e20c62dccaea52db` | `bf13b9f` | G3 first fetch: failed certificate verification on all 304 dates; no raw file; kept |
+| 86 | R.11 | `g3/raw_manifest_v2.csv` | `4113030359ba0d2ff8270abcf8a035b51ae4875e6e493e53118ad73653a87dff` | `36b8e34` | official USD/KZT fetch: 304 dates, HTTP 200, raw XML in g3/raw/ with per-file SHA-256 (certifi CA bundle) |
+| 87 | R.11 | `g3/g3_big_move_days.json` | `56103d59bb713ce65c6049b31ac095cac71ee2edbc42bebbba3948fe1ff56d06` | `36b8e34` | big-move days stated first: 14 (discovery 11, check 3), cut |Δ log| 0.0112 |
+| 88 | R.11 | `g3/g3_result.json` | `d187a13dbe142ee6ce4609a0c848a0ea8aaf7df04dc72331e1eb2b77c6fbc726` | `36b8e34` | G3 primary (lags 0-3 sum), placebos ±14 days, event study; whole window |
+| 89 | R.11 | `g3/g3_event_study.png` | `0e9c48e1492c6d10d3f8d604eca2e25e249fcdacf50e8c5b568405be3e69d0e4` | `36b8e34` | G3 event-study figure |
