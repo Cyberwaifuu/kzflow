@@ -99,3 +99,8 @@ All outputs lie under `~/Projects/diss/explore_outputs/`, outside the repository
 | 93 | R.11 | `g8/g8_tenmin.png` | `489dc4f8e5dd5a5071d086b68df6282fcccbfe9f267284bf457483b7be2280ba` | `e374cee` | G8 10-minute figure |
 | 94 | R.11 | `g6/g6_persistence.json` | `e0f74396fb47c652248438aea80216616dca2d3b4cecf048f01c29f07acda5dc` | `e374cee` | G6 persistence, keyword version: lag-1 autocorrelation and half-life, wages and pensions and base rate, by layer |
 | 95 | R/R.11 | `primaries_summary.json` | `be2fbccb00e786dc307247c17099a09f1b8cedf8c7aac1ff81eaf1b5ecfbd27b` | `e374cee` | all primaries with BH q over the family of 8 (F1-F3, G5, G7a-c, G3); F4/F5 not computable, G2 not run |
+| 96 | R.11 | `g8/g8_hours_noon.json` | `78eb89570c081c73b82b8921633e711b78d49f085a3d8805457abe7b1dc056e6` | `5e4e012` | G8 with hour zero at 12:00 Almaty (D22); supersedes g8_hours.json |
+| 97 | R.11 | `g8/g8_hours_noon.png` | `cc0a063e96d00beebaa71999710616e57ea0986beb1aff5e6822070628a2e88a` | `5e4e012` | G8 hourly figure, hour zero 12:00 (D22) |
+| 98 | R.11 | `g8/g8_tenmin_noon.png` | `273f332877201b2a8baf2c950b8182ceb1e6f991ec47e8ce01d7761f607d1d53` | `5e4e012` | G8 10-minute figure, hour zero 12:00 (D22) |
+| 99 | R.11 | `g7/g7c_check.json` | `4fcbf263af83fe3917785ef1f1702b68cf47360445c17ff15d9ea10b2b8ad342` | `5e4e012` | G7c on the check part, descriptive only, outside BH (D23); with lead placebo |
+| 100 | R/R.11 | `primaries_summary_v2.json` | `55b97f752d259721c189a3b716098dbc3baa02f9aa4b16bfb38bc7497916c964` | `5e4e012` | summary of all primaries with BH q; G2 label text fixed (supersedes primaries_summary.json) |
