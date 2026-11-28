@@ -77,7 +77,7 @@ def main() -> int:
         raise SystemExit("G3 outputs exist; never overwritten")
     if ns.branch() != ns.BRANCH:
         raise SystemExit(f"branch is not {ns.BRANCH}")
-    man = list(csv.DictReader((OUT / "raw_manifest.csv").open(encoding="utf-8")))
+    man = list(csv.DictReader((OUT / "raw_manifest_v2.csv").open(encoding="utf-8")))
     rates = {}
     for r in man:
         f = OUT / "raw" / f"rates_{r['date']}.xml"
@@ -92,7 +92,7 @@ def main() -> int:
     a = dl.reindex(days).abs()
     cut = float(a.quantile(1 - TOP))
     move = (a >= cut).astype(float)
-    bm = {"label": "G3 big-move days, stated before anything else is computed", "manifest_sha256": hashlib.sha256((OUT / "raw_manifest.csv").read_bytes()).hexdigest(),
+    bm = {"label": "G3 big-move days, stated before anything else is computed", "manifest_sha256": hashlib.sha256((OUT / "raw_manifest_v2.csv").read_bytes()).hexdigest(),
           "cut_abs_dlog": cut, "big_move_days_total": int(move.sum()),
           "by_part": {"discovery": int(move[days <= rb.DISC_END].sum()), "check": int(move[days > rb.DISC_END].sum())},
           "days": sorted(move[move == 1].index.tolist()), "zero_change_days": int((dl.reindex(days) == 0).sum()),

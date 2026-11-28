@@ -6,6 +6,7 @@ import hashlib
 import os
 import sys
 import time
+import ssl
 import urllib.request
 from datetime import date, timedelta
 from pathlib import Path
@@ -17,6 +18,8 @@ UA = "Mozilla/5.0 (research data client)"
 
 
 def main() -> int:
+    import certifi
+    ctx = ssl.create_default_context(cafile=certifi.where())          # verification stays on
     raw = OUT / "raw"
     raw.mkdir(parents=True, exist_ok=True)
     rows = []
@@ -29,7 +32,7 @@ def main() -> int:
             req = urllib.request.Request(url, headers={"User-Agent": UA})
             for attempt in range(3):
                 try:
-                    with urllib.request.urlopen(req, timeout=30) as r:
+                    with urllib.request.urlopen(req, timeout=30, context=ctx) as r:
                         body, status = r.read(), str(r.status)
                     break
                 except Exception as e:  # noqa: BLE001 - retried, then recorded
@@ -42,7 +45,7 @@ def main() -> int:
                      "bytes": f.stat().st_size if f.exists() else 0,
                      "sha256": hashlib.sha256(f.read_bytes()).hexdigest() if f.exists() else ""})
         d += timedelta(days=1)
-    man = OUT / "raw_manifest.csv"
+    man = OUT / "raw_manifest_v2.csv"
     if man.exists():
         raise SystemExit(f"{man} exists; never overwritten (raw files were only checked)")
     with man.open("w", newline="", encoding="utf-8") as fh:

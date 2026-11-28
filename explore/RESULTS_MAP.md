@@ -88,3 +88,4 @@ All outputs lie under `~/Projects/diss/explore_outputs/`, outside the repository
 | 82 | 1.2 | `checks_2026-11-28/f3_stem.json` | `d7233ce7ab6df6c1562ca0c33143d1fb4e28d24feb953a20670d4270aafee2c9` | `f1673c7` | F3 stem check: comments sharing no 5-letter stem with the parent; discovery and check |
 | 83 | R.11 | `g7/g7_discovery.json` | `9b182d927577fd99159f387512c383f1be039eb0502f9832a07721d40cd62809` | `f1673c7` | G7a/G7b hourly lead-lag, discovery: lag 1-6 sums, lead placebos, G7a without reposts |
 | 84 | R.11 | `g2/g2_discovery.json` | `5292ef748e269cb4c9deea51900982afc653d3b5872ee6a5b7d0aa437bed7fa9` | `f1673c7` | G2: not run (39 % of eligible posts placed, < 50 %); counts per layer |
+| 85 | R.11 | `g3/raw_manifest.csv` | `1a819a641424811ec77f5b177a3838d27f246feab4485005e20c62dccaea52db` | `bf13b9f` | G3 first fetch: failed certificate verification on all 304 dates; no raw file; kept |

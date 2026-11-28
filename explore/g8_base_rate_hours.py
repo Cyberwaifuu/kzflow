@@ -11,10 +11,11 @@ import numpy as np
 import pandas as pd
 
 HOURS = range(-6, 25)
+TENMIN = range(-6, 18)
 
 
-def hour_bin(ts: pd.Series, t0: pd.Timestamp, *, floor: bool = True) -> pd.Series:
-    h = (ts - t0).dt.total_seconds() / 3600
+def hour_bin(ts: pd.Series, t0: pd.Timestamp, *, floor: bool = True, minutes: int = 60) -> pd.Series:
+    h = (ts - t0).dt.total_seconds() / (60 * minutes)
     return np.floor(h) if floor else np.round(h)
 
 
@@ -54,6 +55,7 @@ def main() -> int:
     series = {"government": docs[docs["layer"] == "government"], "news": docs[docs["layer"] == "news"],
               "blogger": docs[docs["layer"] == "blogger"], "comments under news": cu}
     total = {k: np.zeros(len(HOURS)) for k in series}
+    total10 = {k: np.zeros(len(TENMIN)) for k in series}
     for x in dec:
         t0 = pd.Timestamp(x["announced_local"])
         row = {"announced_local": x["announced_local"], "rate_percent": x["rate_percent"], "change_pp": x["change_pp"], "counts": {}}
@@ -62,9 +64,15 @@ def main() -> int:
             c = [int((hb == h).sum()) for h in HOURS]
             row["counts"][k] = c
             total[k] += np.array(c)
+            b10 = hour_bin(s["t"], t0, minutes=10)
+            c10 = [int((b10 == h).sum()) for h in TENMIN]
+            row.setdefault("counts_10min", {})[k] = c10
+            total10[k] += np.array(c10)
         res["decisions"][x["date"]] = row
     res["hours"] = list(HOURS)
     res["total_over_decisions"] = {k: [int(v) for v in total[k]] for k in total}
+    res["bins_10min"] = list(TENMIN)
+    res["total_over_decisions_10min"] = {k: [int(v) for v in total10[k]] for k in total10}
     out.mkdir(parents=True, exist_ok=True)
     (out / "g8_hours.json").write_text(json.dumps(res, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     import matplotlib
@@ -79,7 +87,16 @@ def main() -> int:
     axes[0].set_title("G8 base-rate mentions by the hour (post hoc, descriptive)")
     fig.tight_layout()
     fig.savefig(out / "g8_hours.png", dpi=150)
-    for f in ("g8_hours.json", "g8_hours.png"):
+    fig, axes = plt.subplots(len(series), 1, figsize=(8, 7), sharex=True)
+    for ax, (k, v) in zip(axes, total10.items()):
+        ax.bar([10 * b for b in TENMIN], v, color="#2f5d8a", width=8)
+        ax.axvline(-5, color="#c0392b", lw=0.8)
+        ax.set_ylabel(k, rotation=0, ha="right", va="center", fontsize=9)
+    axes[-1].set_xlabel("minutes from the press-release page (10-minute bins, summed over the five decisions)")
+    axes[0].set_title("G8 base-rate mentions, −1 … +3 hours (post hoc, descriptive)")
+    fig.tight_layout()
+    fig.savefig(out / "g8_tenmin.png", dpi=150)
+    for f in ("g8_hours.json", "g8_hours.png", "g8_tenmin.png"):
         print(out / f, hashlib.sha256((out / f).read_bytes()).hexdigest())
     return 0
 

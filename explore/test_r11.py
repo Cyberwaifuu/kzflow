@@ -63,3 +63,10 @@ def test_half_life_one_day_for_fast_decay_and_broken_without_baseline():
     for t in range(1, 20000):
         x[t] = 0.5 * x[t - 1] + e[t]
     assert g6.half_life(3.0 + x)["median_half_life_days"] <= 2.0            # noisy AR(1), φ = 0.5
+
+
+def test_ten_minute_bins():
+    import g8_base_rate_hours as g8
+    t0 = pd.Timestamp("2026-06-05 11:22")
+    ts = pd.Series(pd.to_datetime(["2026-06-05 11:31", "2026-06-05 11:20", "2026-06-05 12:22"]))
+    assert list(g8.hour_bin(ts, t0, minutes=10)) == [0, -1, 6]
