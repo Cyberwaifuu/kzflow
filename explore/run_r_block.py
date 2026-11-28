@@ -402,8 +402,9 @@ def r5(posts: pd.DataFrame, com: pd.DataFrame) -> dict:
 
 
 # --- R7
-def r7(posts: pd.DataFrame, *, stories: bool = False):
-    """R7 summary; stories=True returns the per-story table instead (used by r_block_followup.py)."""
+def r7(posts: pd.DataFrame, *, stories: bool = False, members: bool = False):
+    """R7 summary; stories=True returns the per-story table instead (used by r_block_followup.py); members=True
+    returns the post-level table with every post's component (G1, 2026-11-28)."""
     import build_wave2_sample as bws
     import coordination_flag as cf
     v5 = pio.read_parquet(V5, columns=["doc_id", "source", "text"], filters=[("source", "==", "telegram_post")])
@@ -425,6 +426,8 @@ def r7(posts: pd.DataFrame, *, stories: bool = False):
     d = p.loc[texts["doc_id"], ["channel", "host", "ts", "local_day", "on_topic", "y24"]].reset_index()
     d["story"] = comp
     d["y24_ok"] = np.where(d["local_day"].map(excluded), np.nan, d["y24"])
+    if members:
+        return d
     st = d.groupby("story").agg(channels=("channel", "nunique"), layers=("host", "nunique"), n=("doc_id", "size"))
     multi = st[st["channels"] >= 2].index
     dm = d[d["story"].isin(multi)].sort_values("ts")

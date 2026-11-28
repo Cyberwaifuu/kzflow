@@ -36,6 +36,23 @@ def neg_share(sent, w=None, *, weighted: bool = True) -> float | None:
     return float(np.sum(w * (s == -1)) / np.sum(w))
 
 
+def wilson(p: float | None, n: float, *, z: float = 1.96, normal: bool = False) -> list | None:
+    """Wilson score interval for a share p of n (n may be an effective n)."""
+    if p is None or n <= 0:
+        return None
+    if normal:
+        h = z * np.sqrt(p * (1 - p) / n)
+        return [p - h, p + h]
+    c = (p + z * z / (2 * n)) / (1 + z * z / n)
+    h = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
+    return [float(c - h), float(c + h)]
+
+
+def kish_n(w) -> float:
+    w = np.asarray(w, dtype=float)
+    return float(w.sum() ** 2 / np.sum(w * w)) if len(w) else 0.0
+
+
 def table(e: pd.DataFrame, weighted: bool) -> dict:
     out = {}
     for t in TOPICS:
@@ -48,9 +65,14 @@ def table(e: pd.DataFrame, weighted: bool) -> dict:
         row["neg_share_mass"] = neg_share(m["label_sentiment"])
         row["neg_share_gov_blog"] = neg_share(gb["label_sentiment"])
         row["n_mass"], row["n_gov_blog"] = int(len(m)), int(len(gb))
+        row["wilson95_mass"] = wilson(row["neg_share_mass"], len(m))
+        row["wilson95_gov_blog"] = wilson(row["neg_share_gov_blog"], len(gb))
         if weighted:
             row["neg_share_mass_weighted"] = neg_share(m["label_sentiment"], m["w"])
             row["neg_share_gov_blog_weighted"] = neg_share(gb["label_sentiment"], gb["w"])
+            row["kish_n_mass"], row["kish_n_gov_blog"] = kish_n(m["w"]), kish_n(gb["w"])
+            row["wilson95_mass_weighted"] = wilson(row["neg_share_mass_weighted"], row["kish_n_mass"])
+            row["wilson95_gov_blog_weighted"] = wilson(row["neg_share_gov_blog_weighted"], row["kish_n_gov_blog"])
         out[t] = row
     return out
 
@@ -61,7 +83,8 @@ def main() -> int:
     import parquet_io as pio
     import relevance_v0 as rv
     import training_labels as TL
-    out = Path.home() / "Projects" / "diss" / "explore_outputs" / "human_topics" / "human_topic_table.json"
+    out = Path.home() / "Projects" / "diss" / "explore_outputs" / "human_topics" / "human_topic_table_v2.json"
+    # v1 (9e42200): human_topic_table.json, without intervals
     if out.exists():
         raise SystemExit(f"{out} exists; never overwritten")
     lab = TL.load_training_labels()

@@ -141,3 +141,30 @@ def test_human_topic_weighted_negative_share_and_broken_plain_share():
     assert abs(ht.neg_share(s, w) - 0.5) < 1e-12
     assert abs(ht.neg_share(s, w, weighted=False) - 0.25) < 1e-12
     assert ht.topics_of('["taxes", "wages"]') == ["taxes", "wages"] and ht.topics_of(None) == []
+
+
+def test_wilson_interval_and_broken_wald():
+    import r2_human_topics as ht
+    lo, hi = ht.wilson(0.0, 8)
+    assert lo == 0.0 and abs(hi - 0.3244) < 1e-3                       # Wilson: non-degenerate at p = 0
+    assert ht.wilson(0.0, 8, normal=True) == [0.0, 0.0]               # broken: Wald collapses
+    assert abs(ht.kish_n([1, 1, 1, 1]) - 4) < 1e-12 and ht.kish_n([3, 1]) < 2
+
+
+def test_lexical_rule_five_letters_and_broken_four():
+    import f3_lexical_check as fl
+    assert fl.shares_nothing("цены опять выросли", "Тариф вырос на 10%")      # «вырос» ≠ «выросли» as words
+    assert not fl.shares_nothing("Тарифы снова тарифы", "тарифы ЖКХ")
+    assert fl.shares_nothing("как так?", "как же так")                        # no word of >= 5 letters
+    assert not fl.shares_nothing("цена газа", "газа нет", min_len=4)         # broken: 4 letters catch «газа»
+    assert fl.shares_nothing("цена газа", "газа нет")
+    assert fl.words("Ёлка ЕЛКА ёлками") == {"елками"}
+
+
+def test_breadth_48h_and_broken_no_limit():
+    import pandas as pd
+    import g1_breadth as gb
+    g = pd.DataFrame({"ts": pd.to_datetime(["2026-01-01 10:00", "2026-01-01 12:00", "2026-01-04 10:00"]),
+                      "channel": ["a", "b", "c"], "host": ["government", "blogger", "blogger"]})
+    assert gb.breadth(g) == 2 and gb.breadth(g, window_h=None) == 3
+    assert gb.first_layer(g) == "government"
