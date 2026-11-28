@@ -93,3 +93,4 @@ All outputs lie under `~/Projects/diss/explore_outputs/`, outside the repository
 | 87 | R.11 | `g3/g3_big_move_days.json` | `56103d59bb713ce65c6049b31ac095cac71ee2edbc42bebbba3948fe1ff56d06` | `36b8e34` | big-move days stated first: 14 (discovery 11, check 3), cut |Δ log| 0.0112 |
 | 88 | R.11 | `g3/g3_result.json` | `d187a13dbe142ee6ce4609a0c848a0ea8aaf7df04dc72331e1eb2b77c6fbc726` | `36b8e34` | G3 primary (lags 0-3 sum), placebos ±14 days, event study; whole window |
 | 89 | R.11 | `g3/g3_event_study.png` | `0e9c48e1492c6d10d3f8d604eca2e25e249fcdacf50e8c5b568405be3e69d0e4` | `36b8e34` | G3 event-study figure |
+| 90 | R.11 | `g7/g7c_discovery.json` | `f82ce6dcbcc4520b4ab43a893736507554d8c1cf560f5642f20805be1529849b` | `d58af50` | G7c 10-minute government -> bloggers, discovery: lag 1-6 sum, lead placebo, without reposts |
