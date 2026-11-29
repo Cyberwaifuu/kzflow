@@ -26,6 +26,26 @@ NS = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
 RNS = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
 
 
+EXPECTED = {"tone": {-1: 2, 0: 91, 1: 7}, "doubt": 4}
+
+
+def sheet_names(path: Path) -> list[str]:
+    with zipfile.ZipFile(path) as z:
+        return [s.get("name") for s in ET.fromstring(z.read("xl/workbook.xml")).find("m:sheets", NS)]
+
+
+def label_sheet(path: Path) -> tuple[str, list[list[str]]]:
+    """The one sheet whose header row has item, tone and doubt (case-insensitive)."""
+    hits = []
+    for name in sheet_names(path):
+        rows = read_xlsx(path, name)
+        if rows and {"item", "tone", "doubt"} <= {h.strip().lower() for h in rows[0]}:
+            hits.append((name, rows))
+    if len(hits) != 1:
+        raise SystemExit(f"{len(hits)} sheets have item, tone and doubt headers, not 1")
+    return hits[0]
+
+
 def _col(ref: str) -> int:
     n = 0
     for ch in re.match(r"[A-Z]+", ref).group(0):
@@ -136,7 +156,7 @@ def main() -> int:
         if ns.sha256(pth) != h:
             raise SystemExit(f"{pth.name}: SHA-256 ≠ record")
     filled = od / "post_tone_sheet_filled.xlsx"
-    rows = read_xlsx(filled, "Разметка")
+    sheet_name, rows = label_sheet(filled)
     head = [h.strip().lower() for h in rows[0]]
     ci = {c: head.index(c) for c in ("item", "tone", "doubt")}
     lab = []
@@ -151,6 +171,9 @@ def main() -> int:
     if not lab["doubt"].isin(["", "?"]).all():
         raise SystemExit(f"doubt values other than «?»: {sorted(set(lab['doubt']) - {'', '?'})}")
     lab["doubt"] = lab["doubt"] == "?"
+    got = {"tone": {k: int((lab["tone"] == k).sum()) for k in CLASSES}, "doubt": int(lab["doubt"].sum())}
+    if got != EXPECTED:
+        raise SystemExit(f"labels differ from the owner's stated counts: {got} ≠ {EXPECTED}")
     key = pd.read_csv(od / "post_tone_key.csv", encoding="utf-8")
     sheet = pd.read_csv(od / "post_tone_sheet.csv", encoding="utf-8")            # the built sheet, for the partner flag
     sheet["partner"] = sheet["text"].map(lambda s: bool(PARTNER.search(str(s))))
@@ -178,7 +201,7 @@ def main() -> int:
     if P["S_comment"].isna().any():
         raise SystemExit("a comment has no model score")
     res = {"label": "@zakonkz post-tone check (optional human check of F3); descriptive, no label change", "run": r12.identity(),
-           "labels": {"items": 100, "tone_counts": {str(k): int((lab["tone"] == k).sum()) for k in CLASSES},
+           "labels": {"file_sha256": ns.sha256(filled), "sheet": sheet_name, "items": 100, "tone_counts": {str(k): int((lab["tone"] == k).sum()) for k in CLASSES},
                       "doubt_items": int(lab["doubt"].sum()), "partner_items": lab.loc[lab["partner"], "item"].tolist()},
            "comments_under_drawn_posts": n_under, "on_topic_comments_under_drawn_posts": int(zc["on_topic"].sum()),
            "a": {"with_doubt_items": part_a(P), "without_doubt_items": part_a(P[~P["doubt"]])},

@@ -116,4 +116,7 @@ def test_read_xlsx_reads_shared_inline_and_numeric_cells(tmp_path):
                    '</sheetData></worksheet>')
     rows = hc.read_xlsx(p, "Разметка")
     assert rows == [["Item", "tone", "", "Doubt"], ["Z001", "-1", "", "?"]]
+    assert hc.sheet_names(p) == ["Other", "Разметка"]
+    name, rows2 = hc.label_sheet(p)                     # the sheet with item, tone and doubt headers, not «Other»
+    assert name == "Разметка" and rows2 == rows
     assert hc.to_tone("−1") == -1 and hc.to_tone("1") == 1 and hc.to_tone("0.0") == 0
