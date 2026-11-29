@@ -69,3 +69,16 @@ def test_allocate_is_proportional_with_largest_remainder_and_broken_equal_split_
     assert zh.allocate([91, 91, 90], 100) == [34, 33, 33]
     assert sum(zh.allocate([50, 30, 20], 10)) == 10 and zh.allocate([50, 30, 20], 10) == [5, 3, 2]
     assert zh.allocate([50, 30, 20], 10, proportional=False) != [5, 3, 2]
+
+
+def test_direction_and_first_layer_and_their_broken_versions():
+    import pandas as pd
+    import g3_g10_followup_2026_11_29 as fx
+    d = pd.Series([0.02, -0.015])
+    assert list(fx.direction(d)) == ["depreciation", "appreciation"]
+    assert list(fx.direction(d, sign=-1)) == ["appreciation", "depreciation"]
+    t0, t1 = pd.Timestamp("2026-01-01 10:00", tz="UTC"), pd.Timestamp("2026-01-01 12:00", tz="UTC")
+    assert fx.first_layer_of(t0, t1, "government", "blogger") == "government"
+    assert fx.first_layer_of(t1, t0, "government", "blogger") == "blogger"
+    assert fx.first_layer_of(t0, t0, "government", "blogger") == "same time"
+    assert fx.first_layer_of(t0, t1, "government", "blogger", swap=True) == "blogger"
