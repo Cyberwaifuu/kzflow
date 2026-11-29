@@ -126,7 +126,8 @@ def main() -> int:
             r.update({"se_cr1": se, "p": rm.score_boot_p(y, X, g, cl, 1, B=rb.B_SCORE, seed=rb.SEED_SCORE)["p"]})
             if inverted:
                 ci = rm.score_boot_ci(y, X, g, cl, 1, bhat, se, B=rb.B_SCORE, seed=rb.SEED_SCORE)
-                r.update({"ci95_score_inverted": ci["ci"], "ratio_ci95": [float(np.exp(x)) for x in ci["ci"]]})
+                r.update({"ci95_score_inverted": ci["ci"], "ratio_ci95": [None if x is None else float(np.exp(x)) for x in ci["ci"]],
+                          "ci_ends": {"lower": ci["lower"]["status"], "upper": ci["upper"]["status"]}})
         return {**o, "after_x_treated": r}
     res = {"label": f"H2 blogger pickup, {PART} part; primary (H family)", "run": r12.identity(), "counts": counts}
     if len(tr) < MIN_TREATED:
