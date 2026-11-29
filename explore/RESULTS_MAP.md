@@ -136,3 +136,5 @@ All outputs lie under `~/Projects/diss/explore_outputs/`, outside the repository
 | 130 | R.13 | `h/d24_h1_availability_check.json` | `d0ac1698ba361894ea81b10f2a4b87e06c42b0eaf9c0de123f4a3938645c4cb9` | `a87dc87` | D24 on the check part (descriptive, once): H1 by comment availability of the first channel, LOO |
 | 131 | R.13 | `h/d25_h3_check.json` | `2487a3d41aecf32a1c11fe4c673f2319fc935b1bc86c283ef35ea6e4486c4433` | `a87dc87` | D25 sensitivity of H3 on the check part (descriptive, once): without comments within 60 s |
 | 132 | R.13 | `h/h_family_summary.json` | `b6ff31a320b7bed1dd00ce6d6299711c4e1c4fead09bdfba147170091ad99740` | `a87dc87` | H-family labels: BH within H1-H4 (step 1, step 2), H2 reading, pooled 14-primary q |
+| 133 | R.13 | `h/decision_days.json` | `2ca03a4ad4e78fca820fcc4a822b5a25fe677f1dd683d4d172cc60676d71fc7b` | `7457757` | decision-day figure data: 12:00-12:10 activity per layer vs 187 working days (permutation p), comments before the first blogger base-rate post |
+| 134 | R.13 | `h/decision_days.png` | `3b5b72e3a5dcc307958218935fe258460c9014863110eab6cac5ebe30c4d3e10` | `7457757` | decision-day figure (post hoc, descriptive) |
