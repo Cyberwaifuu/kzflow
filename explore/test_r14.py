@@ -1,0 +1,43 @@
+# -*- coding: utf-8 -*-
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+
+def _toy():
+    t = lambda h: pd.Timestamp("2026-02-02 06:00", tz="UTC") + pd.Timedelta(hours=h)   # noqa: E731
+    P = pd.DataFrame({"hstory": [1, 1, 1, 1, 2, 2], "doc_id": list("abcdef"), "channel": ["g", "n", "b1", "b2", "n", "n2"],
+                      "host": ["government", "news", "blogger", "blogger", "news", "news"],
+                      "ts": [t(0), t(1), t(3), t(5), t(0), t(60)], "key": [("g", 1), ("n", 1), ("b1", 1), ("b2", 1), ("n", 2), ("n2", 2)]})
+    C = pd.DataFrame({"key": [("n", 1)] * 4 + [("b1", 1)] * 2 + [("b2", 1)] + [("n", 1)],
+                      "ts": [t(1.5), t(2), t(4), t(6), t(3.5), t(4), t(5.5), t(50)]})
+    return P, C
+
+
+def test_story_table_and_h1_shares_first_blogger_and_48h_and_broken_last_blogger():
+    import h_stories as hs
+    P, C = _toy()
+    S, c = hs.story_table(P, C)
+    assert S.loc[1, "first_layer"] == "government" and bool(S.loc[1, "has_news"]) and bool(S.loc[1, "has_blogger"])
+    assert int(S.loc[2, "n_posts"]) == 1                                   # the post 60 h later is outside 48 h
+    T = hs.h1_shares(S, c)
+    assert list(T.index) == [1]
+    assert T.loc[1, "comments"] == 7                                       # the comment at 50 h is dropped
+    assert abs(T.loc[1, "share_before_first_blogger"] - 2 / 7) < 1e-12    # 1.5 h and 2 h are before the blogger post at 3 h
+    assert abs(T.loc[1, "share_under_blogger"] - 3 / 7) < 1e-12
+    Sb, cb = hs.story_table(P, C, first_blogger=False)
+    assert abs(hs.h1_shares(Sb, cb).loc[1, "share_before_first_blogger"] - 2 / 7) > 1e-3
+
+
+def test_touches_excl_and_h1_primary_sign_test():
+    import h1_mass_first as h1
+    import h_stories as hs
+    assert list(hs.touches_excl(pd.Series(["2026-05-22", "2026-05-26"]), pd.Series(["2026-05-24", "2026-05-28"]))) == [True, False]
+    r = h1.primary(pd.Series([0.0] * 3 + [0.2] * 7), boot=False)
+    assert r["stories_with_positive_share"] == 7 and abs(r["p_sign"] - 0.34375) < 1e-9 and r["median_share"] == 0.2
+    assert list(h1.gov_or_news_first(pd.Series(["government", "news", "blogger+news", "government+news"]))) == [True, True, False, True]
