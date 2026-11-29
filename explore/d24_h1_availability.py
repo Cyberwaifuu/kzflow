@@ -14,6 +14,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent / "scripts"))
 
 H1_SHA = "66a292761d79b3b2718836f536515209c962f1176b71843f52d3337ba05f1e4f"
+PART = sys.argv[sys.argv.index("--part") + 1] if "--part" in sys.argv else "discovery"
 
 
 def first_had_comments(P: pd.DataFrame, *, any_first: bool = True) -> pd.Series:
@@ -30,15 +31,16 @@ def main() -> int:
     import news_score as ns
     import run_1_2 as r12
     import run_r_block as rb
-    out = rb.OUTS / "h" / "d24_h1_availability.json"
+    out = rb.OUTS / "h" / ("d24_h1_availability.json" if PART == "discovery" else f"d24_h1_availability_{PART}.json")
     if out.exists():
         raise SystemExit(f"{out} exists; never overwritten")
     if ns.branch() != ns.BRANCH:
         raise SystemExit(f"branch is not {ns.BRANCH}")
-    for pth, h in ((rb.V5, rb.V5_SHA), (rb.NEWS, rb.NEWS_SHA), (rb.OUTS / "h" / "h1_discovery.json", H1_SHA)):
+    pins = ((rb.V5, rb.V5_SHA), (rb.NEWS, rb.NEWS_SHA)) + (((rb.OUTS / "h" / "h1_discovery.json", H1_SHA),) if PART == "discovery" else ())
+    for pth, h in pins:
         if ns.sha256(pth) != h:
             raise SystemExit(f"{pth.name}: SHA-256 ≠ record")
-    rec = json.loads((rb.OUTS / "h" / "h1_discovery.json").read_text(encoding="utf-8"))["H1_primary"]
+    rec = json.loads((rb.OUTS / "h" / f"h1_{PART}.json").read_text(encoding="utf-8"))["H1_primary"]
     posts, com, info = rb.load()
     mem = hs.story_posts(rb)
     pk = posts.dropna(subset=["doc_id"]).set_index("doc_id")
@@ -52,13 +54,13 @@ def main() -> int:
         T = hs.h1_shares(S, c)
         P = m.assign(t0=m.groupby("hstory")["ts"].transform("min"))
         T["first_had_comments"] = first_had_comments(P[P["ts"] <= P["t0"] + hs.H48]).reindex(T.index).to_numpy()
-        T = T[(T["day0"].map(rb.part) == "discovery") & (T["comments"] > 0)]
+        T = T[(T["day0"].map(rb.part) == PART) & (T["comments"] > 0)]
         return T[h1.gov_or_news_first(T["first_layer"])]
     G = run(mem, C)
     full = h1.primary(G["share_before_first_blogger"], boot=False)
     if full["stories"] != rec["stories"] or abs(full["median_share"] - rec["median_share"]) > 1e-12:
         raise SystemExit("recorded H1 not reproduced")
-    res = {"label": "D24: H1 by comment availability of the first channel; venue shares (descriptive, no new primary)", "run": r12.identity(),
+    res = {"part": PART, "label": "D24: H1 by comment availability of the first channel; venue shares (descriptive, no new primary)", "run": r12.identity(),
            "h1_reproduced": {k: full[k] for k in ("stories", "median_share", "share_of_stories_positive")}, "groups": {}}
     for flag, name in ((True, "first_channel_had_comments"), (False, "first_channel_had_no_comments")):
         g = G[G["first_had_comments"] == flag]

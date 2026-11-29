@@ -33,12 +33,12 @@ def regular_first(c: pd.DataFrame, *, first_k: int = FIRST_K, share_min: float =
     return {(ch, h) for h in cnt[cnt >= share_min].index for ch in c["channel"].unique()}
 
 
-def h3_rerun(posts, com, h3, g9, rb, rm):
+def h3_rerun(posts, com, h3, g9, rb, rm, part: str = "discovery"):
     c = com[(com["dh"] > 0) & (com["dh"] <= h3.T_MAX)]
     arr = c.groupby("key")["dh"].apply(lambda s: np.sort(s.to_numpy()))
     p = posts[posts["in_span"] & (posts["local_day"] <= h3.LAST) & ~posts["local_day"].between(*h3.EXCL7)].copy()
     p["n7"] = [len(arr[k]) if k in arr.index else 0 for k in zip(p["channel"], p["id"])]
-    p = p[(p["n7"] >= h3.MIN_C) & (p["part"] == "discovery")].copy()
+    p = p[(p["n7"] >= h3.MIN_C) & (p["part"] == part)].copy()
     p["half_life_h"] = [h3.half_life(arr[k]) for k in zip(p["channel"], p["id"])]
     d = p[p["host"].isin(["blogger", "news"])]
     X, names = g9.design_g9(d, rb)
