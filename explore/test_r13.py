@@ -62,3 +62,10 @@ def test_shares_stem_matches_five_letter_prefixes_and_broken_whole_word_version_
     assert not zk.shares_stem(post, comment, prefix=False)
     assert not zk.shares_stem("Курс тенге вырос", "Цены растут")      # words under 5 letters and different stems
     assert zk.stems("Ставка 2026 ставки") == {"ставк"}
+
+
+def test_allocate_is_proportional_with_largest_remainder_and_broken_equal_split_differs():
+    import zakonkz_human_sheet as zh
+    assert zh.allocate([91, 91, 90], 100) == [34, 33, 33]
+    assert sum(zh.allocate([50, 30, 20], 10)) == 10 and zh.allocate([50, 30, 20], 10) == [5, 3, 2]
+    assert zh.allocate([50, 30, 20], 10, proportional=False) != [5, 3, 2]
