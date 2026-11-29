@@ -149,3 +149,13 @@ def test_h2_window_counts_and_matching_with_broken_versions():
     m = h2.match(tr, pool, np.random.default_rng(0))
     assert sorted(m["doc_id"]) == ["a", "b"] and (m["delay"] == pd.Timedelta(hours=2)).all()
     assert sorted(h2.match(tr, pool, np.random.default_rng(0), by_hour=False)["doc_id"]) == ["a", "b", "c", "d"]
+
+
+def test_decision_day_perm_p_one_sided_and_broken_two_sided():
+    import h_decision_days as dd
+    comp = np.array([1.0] * 50 + [2.0] * 50)
+    hi = np.array([5.0] * 5)
+    lo = np.array([0.0] * 5)
+    assert dd.perm_p(hi, comp, rng=np.random.default_rng(1), B=999) == 1 / 1000
+    assert dd.perm_p(lo, comp, rng=np.random.default_rng(1), B=999) == 1.0
+    assert dd.perm_p(lo, comp, rng=np.random.default_rng(1), B=999, greater=False) < 0.01
