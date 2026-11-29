@@ -82,3 +82,38 @@ def test_direction_and_first_layer_and_their_broken_versions():
     assert fx.first_layer_of(t1, t0, "government", "blogger") == "blogger"
     assert fx.first_layer_of(t0, t0, "government", "blogger") == "same time"
     assert fx.first_layer_of(t0, t1, "government", "blogger", swap=True) == "blogger"
+
+
+def test_kappa_and_gwet_ac1_against_references_and_broken_ac1():
+    from sklearn.metrics import cohen_kappa_score
+    import zakonkz_human_check as hc
+    a = np.array([0] * 40 + [1] * 5 + [-1] * 5 + [0] * 5)
+    b = np.array([0] * 38 + [1] * 2 + [1] * 4 + [0] * 1 + [-1] * 3 + [0] * 2 + [0] * 3 + [-1] * 2)
+    assert abs(hc.kappa(a, b) - cohen_kappa_score(a, b)) < 1e-12
+    po = np.mean(a == b)
+    pi = [(np.mean(a == k) + np.mean(b == k)) / 2 for k in (-1, 0, 1)]
+    pe = sum(p * (1 - p) for p in pi) / 2
+    assert abs(hc.gwet_ac1(a, b) - (po - pe) / (1 - pe)) < 1e-12
+    assert abs(hc.gwet_ac1(a, b, cohen_pe=True) - hc.gwet_ac1(a, b)) > 1e-3
+    assert abs(hc.gwet_ac1(a, b, cohen_pe=True) - cohen_kappa_score(a, b)) < 1e-12
+
+
+def test_read_xlsx_reads_shared_inline_and_numeric_cells(tmp_path):
+    import zipfile
+    import zakonkz_human_check as hc
+    p = tmp_path / "t.xlsx"
+    m = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+    r = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
+    with zipfile.ZipFile(p, "w") as z:
+        z.writestr("xl/workbook.xml", f'<workbook {m} {r}><sheets><sheet name="Other" sheetId="1" r:id="rId1"/><sheet name="Разметка" sheetId="2" r:id="rId2"/></sheets></workbook>')
+        z.writestr("xl/_rels/workbook.xml.rels", '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   '<Relationship Id="rId1" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Target="worksheets/sheet2.xml"/></Relationships>')
+        z.writestr("xl/sharedStrings.xml", f'<sst {m}><si><t>Item</t></si><si><t>Doubt</t></si><si><t>Z001</t></si></sst>')
+        z.writestr("xl/worksheets/sheet1.xml", f'<worksheet {m}><sheetData><row r="1"><c r="A1"><v>9</v></c></row></sheetData></worksheet>')
+        z.writestr("xl/worksheets/sheet2.xml", f'<worksheet {m}><sheetData>'
+                   '<row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="inlineStr"><is><t>tone</t></is></c><c r="D1" t="s"><v>1</v></c></row>'
+                   '<row r="2"><c r="A2" t="s"><v>2</v></c><c r="B2"><v>-1</v></c><c r="D2" t="inlineStr"><is><t>?</t></is></c></row>'
+                   '</sheetData></worksheet>')
+    rows = hc.read_xlsx(p, "Разметка")
+    assert rows == [["Item", "tone", "", "Doubt"], ["Z001", "-1", "", "?"]]
+    assert hc.to_tone("−1") == -1 and hc.to_tone("1") == 1 and hc.to_tone("0.0") == 0
