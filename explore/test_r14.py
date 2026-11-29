@@ -41,3 +41,13 @@ def test_touches_excl_and_h1_primary_sign_test():
     r = h1.primary(pd.Series([0.0] * 3 + [0.2] * 7), boot=False)
     assert r["stories_with_positive_share"] == 7 and abs(r["p_sign"] - 0.34375) < 1e-9 and r["median_share"] == 0.2
     assert list(h1.gov_or_news_first(pd.Series(["government", "news", "blogger+news", "government+news"]))) == [True, True, False, True]
+
+
+def test_first_had_comments_uses_any_tied_first_post_and_broken_version_does_not():
+    import d24_h1_availability as d24
+    t0 = pd.Timestamp("2026-02-02 06:00", tz="UTC")
+    P = pd.DataFrame({"hstory": [1, 1, 1, 2], "doc_id": ["a", "b", "c", "d"], "ts": [t0, t0, t0 + pd.Timedelta(hours=1), t0],
+                      "t0": [t0, t0, t0, t0], "in_span": [False, True, True, False]})
+    f = d24.first_had_comments(P)
+    assert bool(f.loc[1]) and not bool(f.loc[2])
+    assert not bool(d24.first_had_comments(P, any_first=False).loc[1])          # only «a» (not in span) is read
