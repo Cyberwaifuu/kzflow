@@ -135,3 +135,17 @@ def test_regular_first_commenters_by_channel_and_broken_pooled_version():
     c = pd.DataFrame(rows)
     assert d25.regular_first(c) == {("A", "r")}
     assert d25.regular_first(c, by_channel=False) != {("A", "r")}        # pooled: 3 of 50 posts = 6 % -> none
+
+
+def test_h2_window_counts_and_matching_with_broken_versions():
+    import h2_pickup as h2
+    t = lambda m: pd.Timestamp("2026-02-02 06:00", tz="UTC") + pd.Timedelta(minutes=m)   # noqa: E731
+    ts = {("n", 1): np.sort(np.array([t(x).value for x in (-61, -30, -1, 0, 30, 60)]))}
+    b, a = h2.window_counts(ts, [("n", 1)], [t(-60)], [t(0)], [t(60)])
+    assert (b[0], a[0]) == (2, 2)                                  # [-60, 0): -30, -1;  [0, 60): 0, 30
+    assert h2.window_counts(ts, [("n", 1)], [t(-60)], [t(0)], [t(60)], closed_end=True)[1][0] == 3
+    tr = pd.DataFrame({"channel": ["A"], "hour": [10], "part": ["discovery"], "delay": [pd.Timedelta(hours=2)]})
+    pool = pd.DataFrame({"channel": ["A"] * 4 + ["B"], "hour": [10, 10, 11, 11, 10], "part": ["discovery"] * 5, "doc_id": list("abcde")})
+    m = h2.match(tr, pool, np.random.default_rng(0))
+    assert sorted(m["doc_id"]) == ["a", "b"] and (m["delay"] == pd.Timedelta(hours=2)).all()
+    assert sorted(h2.match(tr, pool, np.random.default_rng(0), by_hour=False)["doc_id"]) == ["a", "b", "c", "d"]
