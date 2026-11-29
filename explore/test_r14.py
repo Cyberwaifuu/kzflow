@@ -70,3 +70,53 @@ def test_h4_hash_check_and_collapse_detection_with_broken_versions():
     assert co.loc["W08"] == 0 and co.loc["W00"] == 0
     assert h4.collapse_weeks(co) == ["W08"]
     assert h4.collapse_weeks(co, factor=0) == []
+
+
+def _ols_panel(beta, seed):
+    rng = np.random.default_rng(seed)
+    G, per = 12, 60
+    cl = np.repeat(np.arange(G), per)
+    g = cl * 10 + rng.integers(0, 6, len(cl))
+    X = np.column_stack([rng.normal(size=len(cl)), rng.normal(size=len(cl))])
+    y = beta * X[:, 0] + 0.5 * X[:, 1] + rng.normal(0, 1, G)[cl] * 0.5 + rng.normal(size=len(cl))
+    return y, X, g, cl
+
+
+def test_wcr_p_matches_a_naive_loop_and_broken_unrestricted_version_differs():
+    import pc_pairs as pp
+    import r_models as rm
+    import h3_decay as h3
+    y, X, g, cl = _ols_panel(0.15, 1)
+    r = h3.wcr_p(y, X, g, cl, 0, B=199, seed=7)
+    f = pp.fe_ols(y, X, g)
+    V, G = pp.cluster_vcov(f, cl)
+    assert abs(r["t"] - f["beta"][0] / np.sqrt(V[0, 0])) < 1e-9
+    f0 = pp.fe_ols(y, X[:, [1]], g)                                     # naive restricted loop
+    Xt, yt = pp.demean(X, g), pp.demean(y, g)
+    fit0 = Xt[:, [1]] @ f0["beta"]
+    e0 = yt - fit0
+    rng = np.random.default_rng(7)
+    codes = pd.factorize(cl)[0]
+    hits = 0
+    for _ in range(199):
+        w = rm.WEBB[rng.integers(0, 6, 12)][codes]
+        fb = pp.fe_ols(fit0 + w * e0, Xt, np.zeros(len(y)))
+        Vb, _ = pp.cluster_vcov(fb, cl)
+        hits += abs(fb["beta"][0] / np.sqrt(Vb[0, 0])) >= abs(r["t"])
+    assert abs(r["p"] - hits / 199) < 1e-12
+    assert h3.wcr_p(y, X, g, cl, 0, B=199, seed=7, restricted=False)["p"] != r["p"]
+
+
+def test_fit_curves_recovers_truncated_exponential_and_picks_weibull_and_broken_untruncated_is_biased():
+    import h3_decay as h3
+    rng = np.random.default_rng(3)
+    t = rng.exponential(1 / 0.01, 200000)
+    t = t[t <= 168][:20000]
+    r = h3.fit_curves(t)
+    assert abs(r["fits"]["exponential"]["params"][0] - 0.01) < 0.001
+    rb_ = h3.fit_curves(t, truncated=False)
+    assert abs(rb_["fits"]["exponential"]["params"][0] - 0.01) > 0.003
+    w = 20 * rng.weibull(0.5, 100000)
+    w = w[(w > 0) & (w <= 168)][:20000]
+    assert h3.fit_curves(w)["chosen_by_aic"] == "stretched_exponential_weibull"
+    assert h3.half_life(np.array([5.0, 1.0, 3.0, 2.0])) == 2.0
