@@ -120,3 +120,18 @@ def test_fit_curves_recovers_truncated_exponential_and_picks_weibull_and_broken_
     w = w[(w > 0) & (w <= 168)][:20000]
     assert h3.fit_curves(w)["chosen_by_aic"] == "stretched_exponential_weibull"
     assert h3.half_life(np.array([5.0, 1.0, 3.0, 2.0])) == 2.0
+
+
+def test_regular_first_commenters_by_channel_and_broken_pooled_version():
+    import d25_fast_comments as d25
+    t0 = pd.Timestamp("2026-02-02", tz="UTC")
+    rows = []
+    for p in range(10):                                   # channel A: «r» is first on 3 of 10 posts (30 %)
+        authors = (["r"] if p < 3 else []) + [f"a{p}_{j}" for j in range(4)]
+        rows += [{"channel": "A", "key": ("A", p), "ts": t0 + pd.Timedelta(minutes=p * 60 + j), "user_hash": a} for j, a in enumerate(authors)]
+    for p in range(40):                                   # channel B: «r» never; «anon» first everywhere
+        authors = ["anon"] + [f"b{p}_{j}" for j in range(3)]
+        rows += [{"channel": "B", "key": ("B", p), "ts": t0 + pd.Timedelta(minutes=p * 60 + j), "user_hash": a} for j, a in enumerate(authors)]
+    c = pd.DataFrame(rows)
+    assert d25.regular_first(c) == {("A", "r")}
+    assert d25.regular_first(c, by_channel=False) != {("A", "r")}        # pooled: 3 of 50 posts = 6 % -> none
