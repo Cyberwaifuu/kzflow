@@ -4,6 +4,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -51,3 +52,21 @@ def test_first_had_comments_uses_any_tied_first_post_and_broken_version_does_not
     f = d24.first_had_comments(P)
     assert bool(f.loc[1]) and not bool(f.loc[2])
     assert not bool(d24.first_had_comments(P, any_first=False).loc[1])          # only «a» (not in span) is read
+
+
+def test_h4_hash_check_and_collapse_detection_with_broken_versions():
+    import h4_breadth as h4
+    h = pd.Series(["0123456789abcdef", "anon", "xyz", None])
+    assert list(h4.hash_ok(h)) == [True, True, False, False]
+    assert list(h4.hash_ok(h, strict=False)) == [True, True, True, False]
+    rng = np.random.default_rng(0)
+    pool = [f"u{i}" for i in range(300)]
+    weeks, authors = [], []
+    for w in range(12):
+        names = rng.choice(pool, 80, replace=False) if w != 8 else [f"new{w}_{i}" for i in range(80)]   # week 8: new salt
+        weeks += [f"W{w:02d}"] * 80
+        authors += list(names)
+    co = h4.carry_over(pd.Series(weeks), pd.Series(authors))
+    assert co.loc["W08"] == 0 and co.loc["W00"] == 0
+    assert h4.collapse_weeks(co) == ["W08"]
+    assert h4.collapse_weeks(co, factor=0) == []
