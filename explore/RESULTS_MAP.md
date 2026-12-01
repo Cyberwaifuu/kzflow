@@ -138,3 +138,44 @@ All outputs lie under `~/Projects/diss/explore_outputs/`, outside the repository
 | 132 | R.13 | `h/h_family_summary.json` | `b6ff31a320b7bed1dd00ce6d6299711c4e1c4fead09bdfba147170091ad99740` | `a87dc87` | H-family labels: BH within H1-H4 (step 1, step 2), H2 reading, pooled 14-primary q |
 | 133 | R.13 | `h/decision_days.json` | `2ca03a4ad4e78fca820fcc4a822b5a25fe677f1dd683d4d172cc60676d71fc7b` | `7457757` | decision-day figure data: 12:00-12:10 activity per layer vs 187 working days (permutation p), comments before the first blogger base-rate post |
 | 134 | R.13 | `h/decision_days.png` | `3b5b72e3a5dcc307958218935fe258460c9014863110eab6cac5ebe30c4d3e10` | `7457757` | decision-day figure (post hoc, descriptive) |
+| 135 | article A | `article_A/ARTICLE_A_DEFINITIONS.md` | `2de539ff0ee200feb8486cac833835610e42949e0064bab696e95ca26e642fd2` | `068796c` | article A definitions (Parts A-C) with the v2 tables appended (Part D); written by hand from facts_v2.json and the spec |
+| 136 | article A | `article_A/facts.json` | `84630d18eb76728d42ecaab0220cb598831c0979466d5976fd23a38c6b768814` | `bd9eb77` | article A, v1 (superseded by v2: F2 p display / decay-plot sampling) |
+| 137 | article A | `article_A/facts_v2.json` | `84630d18eb76728d42ecaab0220cb598831c0979466d5976fd23a38c6b768814` | `068796c` | article A, v2 (current) |
+| 138 | article A | `article_A/fig_decay.pdf` | `5b939ffec610df3db5406374eaea52e9f6cf0b2e34a45cc1c77bac7ba672cfa8` | `bd9eb77` | article A, v1 (superseded by v2: F2 p display / decay-plot sampling) |
+| 139 | article A | `article_A/fig_decay.png` | `a66a1a4a9834d98d3762c21448ce6c0109a842555ee6fce0a6fa26006ac3f772` | `bd9eb77` | article A, v1 (superseded by v2: F2 p display / decay-plot sampling) |
+| 140 | article A | `article_A/fig_decay_v2.pdf` | `21b672dbd81d8fd1085f82dbfbd0d227b2b50e080496b94486ccaf1bb7bed463` | `068796c` | article A, v2 (current) |
+| 141 | article A | `article_A/fig_decay_v2.png` | `b9baead497cba34b07a550ed9df05a7834221b88fcca7247db96e3f11803d59b` | `068796c` | article A, v2 (current) |
+| 142 | article A | `article_A/fig_decision.pdf` | `01c580747686200b3530a65eda14eab09a7df82c7b28a0fcc2e75cc65b569870` | `bd9eb77` | article A, v1 (superseded by v2: F2 p display / decay-plot sampling) |
+| 143 | article A | `article_A/fig_decision.png` | `a433339385098e6aa91cb6f0ea937c7513739faf89e00ac6f3c46144b4648675` | `bd9eb77` | article A, v1 (superseded by v2: F2 p display / decay-plot sampling) |
+| 144 | article A | `article_A/fig_decision_v2.pdf` | `4d196f3ef8869911ed74522e32f57412706753ad8e7282972c16fba08644f339` | `068796c` | article A, v2 (current) |
+| 145 | article A | `article_A/fig_decision_v2.png` | `a433339385098e6aa91cb6f0ea937c7513739faf89e00ac6f3c46144b4648675` | `068796c` | article A, v2 (current) |
+| 146 | article A | `article_A/figures_report.json` | `b58eccb974a7b879dbcb0d02d2b14a288990ecf0d0fa8f0d4fbb9b0ee3ed3a0f` | `bd9eb77` | article A, v1 (superseded by v2: F2 p display / decay-plot sampling) |
+| 147 | article A | `article_A/figures_report_v2.json` | `031dbd37c39bf4a2e53267a08f9bf8e5f4c880622020ae55cb5b6e5d0622630d` | `068796c` | article A, v2 (current) |
+| 148 | article A | `article_A/table_corpus.csv` | `e24c1cee59addb5aa6601ee145ee6163a1e8c63746763e43f83e78f1537a7efa` | `bd9eb77` | article A, v1 (superseded by v2: F2 p display / decay-plot sampling) |
+| 149 | article A | `article_A/table_corpus.md` | `65192f1b14c2c5df5bb3bf0f263dbaa99d848c7f88f362e4f1db7ac1884f9844` | `bd9eb77` | article A, v1 (superseded by v2: F2 p display / decay-plot sampling) |
+| 150 | article A | `article_A/table_corpus_provenance.csv` | `424c0efdf6118e9d3435535c97a8376d6eeee8dbd55f895419d9138b81572b14` | `bd9eb77` | article A, v1 (superseded by v2: F2 p display / decay-plot sampling) |
+| 151 | article A | `article_A/table_corpus_v2.csv` | `e24c1cee59addb5aa6601ee145ee6163a1e8c63746763e43f83e78f1537a7efa` | `068796c` | article A, v2 (current) |
+| 152 | article A | `article_A/table_corpus_v2.md` | `65192f1b14c2c5df5bb3bf0f263dbaa99d848c7f88f362e4f1db7ac1884f9844` | `068796c` | article A, v2 (current) |
+| 153 | article A | `article_A/table_corpus_v2_provenance.csv` | `424c0efdf6118e9d3435535c97a8376d6eeee8dbd55f895419d9138b81572b14` | `068796c` | article A, v2 (current) |
+| 154 | article A | `article_A/table_h1_split.csv` | `c08f74f1e337f01690676ef4a7bb61c7eadbd68f1a67155489c1f8168c67d310` | `bd9eb77` | article A, v1 (superseded by v2: F2 p display / decay-plot sampling) |
+| 155 | article A | `article_A/table_h1_split.md` | `5b1c2fa9c77d317ffe4e7f0b70b2764324074a2fe958545be17e1a094d85e91d` | `bd9eb77` | article A, v1 (superseded by v2: F2 p display / decay-plot sampling) |
+| 156 | article A | `article_A/table_h1_split_provenance.csv` | `3fcfb6b050f756a582f94987727006a2ec468ddbff387a41f4f2655032111ae8` | `bd9eb77` | article A, v1 (superseded by v2: F2 p display / decay-plot sampling) |
+| 157 | article A | `article_A/table_h1_split_v2.csv` | `c08f74f1e337f01690676ef4a7bb61c7eadbd68f1a67155489c1f8168c67d310` | `068796c` | article A, v2 (current) |
+| 158 | article A | `article_A/table_h1_split_v2.md` | `5b1c2fa9c77d317ffe4e7f0b70b2764324074a2fe958545be17e1a094d85e91d` | `068796c` | article A, v2 (current) |
+| 159 | article A | `article_A/table_h1_split_v2_provenance.csv` | `3fcfb6b050f756a582f94987727006a2ec468ddbff387a41f4f2655032111ae8` | `068796c` | article A, v2 (current) |
+| 160 | article A | `article_A/table_main.csv` | `901ad9d23ce3c85ace163225c4fb4c53a6a39a54898ab40229047cbf0a8bd75b` | `bd9eb77` | article A, v1 (superseded by v2: F2 p display / decay-plot sampling) |
+| 161 | article A | `article_A/table_main.md` | `3977a42c2b85b51058e09bef1c9d760a8377a9f9c4e48ef5ec649fc48282e3ad` | `bd9eb77` | article A, v1 (superseded by v2: F2 p display / decay-plot sampling) |
+| 162 | article A | `article_A/table_main_provenance.csv` | `a28f2aa49a60d0b77b5bf5d1560945bf0af49b54b4d18815db77dd2d69658e23` | `bd9eb77` | article A, v1 (superseded by v2: F2 p display / decay-plot sampling) |
+| 163 | article A | `article_A/table_main_v2.csv` | `2a7cbc3a88b89462d88bbfc728fdd4a48eb4707c035d1448fdc33cc372bbfaf2` | `068796c` | article A, v2 (current) |
+| 164 | article A | `article_A/table_main_v2.md` | `fa66707242eb6bee362c86f84f3c92378c7adb632b5cd2c159105f481434f476` | `068796c` | article A, v2 (current) |
+| 165 | article A | `article_A/table_main_v2_provenance.csv` | `c3388c1bdf31705df6b9c4ed2729367166046e7217c41130eedf76dcab88a961` | `068796c` | article A, v2 (current) |
+| 166 | article A | `article_A/table_tone_check.csv` | `98b6d85d85f59a94c554050ae2b2074e3cb1c5004f5c8cd3ee8b2e1b745c35c1` | `bd9eb77` | article A, v1 (superseded by v2: F2 p display / decay-plot sampling) |
+| 167 | article A | `article_A/table_tone_check.md` | `257d3afac9dfb10d4f0161455cca5a82edcc5ce9ae05c6cee23f00e7a4cde214` | `bd9eb77` | article A, v1 (superseded by v2: F2 p display / decay-plot sampling) |
+| 168 | article A | `article_A/table_tone_check_model.txt` | `b387110e33ab13c3c3fe5fd122e52d9d283e57c84f31804a035588b12761c2fb` | `bd9eb77` | article A, v1 (superseded by v2: F2 p display / decay-plot sampling) |
+| 169 | article A | `article_A/table_tone_check_model_v2.txt` | `b387110e33ab13c3c3fe5fd122e52d9d283e57c84f31804a035588b12761c2fb` | `068796c` | article A, v2 (current) |
+| 170 | article A | `article_A/table_tone_check_provenance.csv` | `4e84a33d9dbe6e202f4f869471b852d9ca60f757b38ff944f74f99c77df1ca91` | `bd9eb77` | article A, v1 (superseded by v2: F2 p display / decay-plot sampling) |
+| 171 | article A | `article_A/table_tone_check_v2.csv` | `98b6d85d85f59a94c554050ae2b2074e3cb1c5004f5c8cd3ee8b2e1b745c35c1` | `068796c` | article A, v2 (current) |
+| 172 | article A | `article_A/table_tone_check_v2.md` | `257d3afac9dfb10d4f0161455cca5a82edcc5ce9ae05c6cee23f00e7a4cde214` | `068796c` | article A, v2 (current) |
+| 173 | article A | `article_A/table_tone_check_v2_provenance.csv` | `4e84a33d9dbe6e202f4f869471b852d9ca60f757b38ff944f74f99c77df1ca91` | `068796c` | article A, v2 (current) |
+| 174 | article A | `article_A/tables_report.json` | `c15f5c38593e64652c3aeb8880eedc8ed7a5744fbb0c42cfcef61b8818a93118` | `bd9eb77` | article A, v1 (superseded by v2: F2 p display / decay-plot sampling) |
+| 175 | article A | `article_A/tables_report_v2.json` | `9eb11f3db69438acf68fc3679a352fbe8c2bf830f95043fe0a12055b127a63dc` | `068796c` | article A, v2 (current) |
