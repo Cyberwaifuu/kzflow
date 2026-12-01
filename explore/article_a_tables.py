@@ -15,6 +15,7 @@ sys.path.insert(0, str(HERE.parent / "scripts"))
 
 OUTS = Path.home() / "Projects" / "diss" / "explore_outputs"
 OD = OUTS / "article_A"
+SUF = "_v2"                                   # v2 (2026-12-01): a recorded p of 0 is shown «< 0.0001»; v1 files kept
 P0 = 0.0001                                   # a bootstrap p of 0 of 9,999 draws, as primaries_summary_v2 records it
 SESSION = {"step1": {"F2": 0.001, "F3": 0.0033, "G9": 0.0033}, "step2": {"F2": 0.0003, "F3": 0.0015, "G9": 0.059},
            "pooled": {"H1": 0.0001, "H4": 0.0045, "F2": 0.0007, "F3": 0.0035, "G9": 0.0035, "H3": 0.041}}
@@ -74,17 +75,17 @@ class Table:
                               "note": " | ".join(k for f, h, k in refs if not f)})
 
     def write(self):
-        with (OD / f"{self.name}.csv").open("w", newline="", encoding="utf-8") as fh:
+        with (OD / f"{self.name}{SUF}.csv").open("w", newline="", encoding="utf-8") as fh:
             w = csv.DictWriter(fh, fieldnames=self.columns)
             w.writeheader()
             w.writerows(self.rows)
-        with (OD / f"{self.name}_provenance.csv").open("w", newline="", encoding="utf-8") as fh:
+        with (OD / f"{self.name}{SUF}_provenance.csv").open("w", newline="", encoding="utf-8") as fh:
             w = csv.DictWriter(fh, fieldnames=["table", "row", "column", "value", "sources", "note"])
             w.writeheader()
             w.writerows(self.prov)
         md = ["| " + " | ".join(self.columns) + " |", "|" + "---|" * len(self.columns)]
         md += ["| " + " | ".join(str(r.get(c, "")) for c in self.columns) + " |" for r in self.rows]
-        (OD / f"{self.name}.md").write_text("\n".join(md) + "\n", encoding="utf-8")
+        (OD / f"{self.name}{SUF}.md").write_text("\n".join(md) + "\n", encoding="utf-8")
         return "\n".join(md)
 
 
@@ -97,7 +98,7 @@ def main() -> int:
     import r_models as rm
     import run_1_2 as r12
     OD.mkdir(parents=True, exist_ok=True)
-    if any((OD / n).exists() for n in ("table_main.csv", "facts.json", "tables_report.json")):
+    if any((OD / n).exists() for n in (f"table_main{SUF}.csv", f"facts{SUF}.json", f"tables_report{SUF}.json")):
         raise SystemExit("outputs exist; never overwritten")
     if ns.branch() != ns.BRANCH:
         raise SystemExit(f"branch is not {ns.BRANCH}")
@@ -224,14 +225,14 @@ def main() -> int:
     e = math.exp
     M.add({"statistic": "F2", "what is measured": "comments within 24 h, Kazakh over Russian post of the same newsroom pair (atameken, zakon)",
            "discovery estimate [95% CI]": f"{ratio(e(f2d_['estimate']))} {ci(e(f2d_['ci95'][0]), e(f2d_['ci95'][1]), ratio)}",
-           "discovery p": fp(p10["F2"]), "BH q in its family": fp(q1["F2"]),
+           "discovery p": fp(f2d_["p"]), "BH q in its family": fp(q1["F2"]),
            "check estimate [95% CI]": f"{ratio(e(f2c['estimate']))} {ci(e(f2c['ci95_week_percentile'][0]), e(f2c['ci95_week_percentile'][1]), ratio)}",
-           "check p": fp(pc2["F2"]), "BH q (check)": fp(q2.get("F2")),
+           "check p": fp(f2c["p"]), "BH q (check)": fp(q2.get("F2")),
            "label": label(q1["F2"], q2.get("F2"), (f2c["estimate"] < 0) == (f2d_["estimate"] < 0)), "q pooled over 14 primaries": fp(qp["F2"])},
           {"discovery estimate [95% CI]": [r_f2d, note("exp of estimate and ci95 (week-bootstrap percentile)")],
-           "discovery p": [r_f2d, (r_v2[0], r_v2[1], "rows/F2/p"), note("recorded p 0.0 (0 of 9,999 draws) entered as 0.0001")],
+           "discovery p": [r_f2d, (r_v2[0], r_v2[1], "rows/F2/p"), note("recorded p 0.0 (0 of 9,999 draws): shown «< 0.0001»; entered as 0.0001 in BH")],
            "BH q in its family": [bh_note, note("10-primary step 1")], "check estimate [95% CI]": [r_f2c, note("exp of estimate and ci95_week_percentile")],
-           "check p": [r_f2c, note("recorded p 0.0 entered as 0.0001")], "BH q (check)": [note("step 2 among F2, F3, G9; bh()")],
+           "check p": [r_f2c, note("recorded p 0.0: shown «< 0.0001»; entered as 0.0001 in BH")], "BH q (check)": [note("step 2 among F2, F3, G9; bh()")],
            "label": [note("from the recomputed steps and the signs")], "q pooled over 14 primaries": [bh_note], "what is measured": [note("text")]})
     f3d, r_f3d = S.get("1_2/discovery/f3_main.json", "F3")
     M.add({"statistic": "F3", "what is measured": "slope of comment tone on post tone (model scores), channel × post-day cells",
@@ -296,7 +297,7 @@ def main() -> int:
     md = {}
     for t in tables:
         md[t.name] = t.write()
-    (OD / "table_tone_check_model.txt").write_text(model_note + "\n", encoding="utf-8")
+    (OD / f"table_tone_check_model{SUF}.txt").write_text(model_note + "\n", encoding="utf-8")
 
     # --- facts for the definitions
     F = {}
@@ -341,11 +342,11 @@ def main() -> int:
     fact("g9_discovery", "g9/g9_discovery.json", "G9_main")
     F["bh"] = {"value": {"family10_p": p10, "step1_q": q1, "step2_p": pc2, "step2_q": q2, "H_step1_q": qh1, "H_step2_q": qh2,
                          "pooled_p": pool, "pooled_q": qp}, "source": "recomputed with explore/r_models.py bh() from recorded p", "sha256": "", "key": ""}
-    (OD / "facts.json").write_text(json.dumps(F, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    (OD / f"facts{SUF}.json").write_text(json.dumps(F, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     rep = {"label": "article A tables (read-only)", "run": r12.identity(), "sources": S.files, "flags": flags,
            "missing_cells": {t.name: t.missing for t in tables}, "tables_markdown": md}
-    (OD / "tables_report.json").write_text(json.dumps(rep, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
-    for p in sorted(OD.iterdir()):
+    (OD / f"tables_report{SUF}.json").write_text(json.dumps(rep, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    for p in sorted(OD.glob(f"*{SUF}*")):
         print(p.name, hashlib.sha256(p.read_bytes()).hexdigest())
     print(json.dumps({"flags": flags, "missing": rep["missing_cells"]}, ensure_ascii=False, indent=1))
     return 0

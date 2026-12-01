@@ -17,6 +17,7 @@ sys.path.insert(0, str(HERE.parent / "scripts"))
 OUTS = Path.home() / "Projects" / "diss" / "explore_outputs"
 OD = OUTS / "article_A"
 H3_SHA = "f87be283a1ee03f52e125145a650fbd74154e55a90262aa59e7afc87d4fcdd8d"
+SUF = "_v2"                                   # v2 (2026-12-01): empirical points at log-spaced times up to 168 h; v1 files kept
 DD_SHA = "2ca03a4ad4e78fca820fcc4a822b5a25fe677f1dd683d4d172cc60676d71fc7b"
 
 
@@ -42,7 +43,7 @@ def style():
 
 def save(fig, name):
     for ext in ("png", "pdf"):
-        fig.savefig(OD / f"{name}.{ext}", dpi=300, bbox_inches="tight")
+        fig.savefig(OD / f"{name}{SUF}.{ext}", dpi=300, bbox_inches="tight")
 
 
 def main() -> int:
@@ -51,7 +52,7 @@ def main() -> int:
     import r2_base_rate as br
     import run_1_2 as r12
     import run_r_block as rb
-    if any((OD / f"{n}.png").exists() for n in ("fig_decay", "fig_decision")) or (OD / "figures_report.json").exists():
+    if any((OD / f"{n}{SUF}.png").exists() for n in ("fig_decay", "fig_decision")) or (OD / f"figures_report{SUF}.json").exists():
         raise SystemExit("outputs exist; never overwritten")
     if ns.branch() != ns.BRANCH:
         raise SystemExit(f"branch is not {ns.BRANCH}")
@@ -72,10 +73,10 @@ def main() -> int:
     if len(t) != curve["n"]:
         raise SystemExit(f"{len(t)} delays, not the recorded {curve['n']}")
     n = len(t)
-    surv = 1 - np.arange(1, n + 1) / n
-    grid = np.unique(np.clip(np.round(np.geomspace(1, n - 1, 400)).astype(int), 1, n - 1)) - 1
+    xs = np.geomspace(t[0], 160, 120)
+    sv = 1 - np.searchsorted(t, xs, side="right") / n                  # share of delays later than each time
     fig, ax = plt.subplots(figsize=(3.5, 2.6))
-    ax.plot(t[grid], surv[grid], linestyle="none", marker="o", markersize=2.2, markerfacecolor="none", markeredgewidth=0.5,
+    ax.plot(xs[sv > 0], sv[sv > 0], linestyle="none", marker="o", markersize=2.2, markerfacecolor="none", markeredgewidth=0.5,
             color="0.2", label="empirical")
     x = np.geomspace(t[0], 160, 300)
     for name, ls, lab in (("stretched_exponential_weibull", "-", "stretched exponential"), ("power_law_lomax", "--", "power law (Lomax)"),
@@ -128,8 +129,8 @@ def main() -> int:
     save(fig, "fig_decision")
     rep["fig_decision"] = {"decision_days": dec, "ordinary_days": len(comp), "bins_start": "11:00", "means": means}
     rep["fig_h1"] = "skipped: per-story H1 shares are not in any output; drawing it would need new computation"
-    (OD / "figures_report.json").write_text(json.dumps(rep, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
-    for f in sorted(OD.glob("fig_*")) + [OD / "figures_report.json"]:
+    (OD / f"figures_report{SUF}.json").write_text(json.dumps(rep, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    for f in sorted(OD.glob(f"fig_*{SUF}.*")) + [OD / f"figures_report{SUF}.json"]:
         print(f.name, hashlib.sha256(f.read_bytes()).hexdigest())
     return 0
 
