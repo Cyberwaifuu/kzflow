@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import pytest
 import ast
 import subprocess
 import sys
@@ -481,6 +482,7 @@ def main() -> None:
     print("=" * 78)
 
 
+@pytest.mark.skip(reason="needs commits of the original history, which this release does not have")
 def test_chain_dummies_mc() -> None:
     """Точка входа для pytest. / pytest үшін кіру нүктесі."""
     main()

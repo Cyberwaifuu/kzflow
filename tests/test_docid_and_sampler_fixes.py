@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 from __future__ import annotations
 
+import pytest
 import contextlib
 import hashlib
 import inspect
@@ -607,6 +608,7 @@ def main(out_dir: Path | None = None) -> None:
         OUT_DIR = prev_out
 
 
+@pytest.mark.skip(reason="needs data/ files that are not in this release")
 def test_docid_and_sampler_fixes(tmp_path: Path) -> None:
     """Точка входа для pytest: артефакты в tmp_path. / pytest үшін кіру нүктесі."""
     main(tmp_path)
