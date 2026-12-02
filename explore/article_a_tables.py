@@ -352,7 +352,105 @@ def main() -> int:
     return 0
 
 
+PREC_F = "topics_checks/keyword_precision.json"
+PREC_SHA = "bd050f8a60dd21f2457fe53f2dcac80a5207df4c45063aca53819019fbdcd623"     # results-map row 72
+R0_SHA = "572e5694fee262ffb871726587b4cc82a0b1835163b5219f4c397df263efa6d9"       # the r0 file behind table_corpus_v2
+
+
+def channel_order(rows: list[dict]) -> list[dict]:
+    rank = {h: i for i, (h, _) in enumerate(LAYERS)}
+    return sorted(rows, key=lambda r: (rank[r["host"]], r["channel"].casefold()))
+
+
+def extra() -> int:
+    import news_score as ns
+    import r2_themes as th
+    import run_1_2 as r12
+    names = ("table_topic_precision", "table_channels")
+    if any((OD / f"{n}{SUF}{e}").exists() for n in names for e in (".csv", ".md", "_provenance.csv")) \
+            or (OD / f"tables_extra_report{SUF}.json").exists():
+        raise SystemExit("outputs exist; never overwritten")
+    if ns.branch() != ns.BRANCH:
+        raise SystemExit(f"branch is not {ns.BRANCH}")
+    for f, h in ((PREC_F, PREC_SHA), ("r0/r0_inventory.json", R0_SHA)):
+        if hashlib.sha256((OUTS / f).read_bytes()).hexdigest() != h:
+            raise SystemExit(f"{f}: SHA-256 ≠ record")
+    flags = []
+
+    # --- table_topic_precision
+    P = Table("table_topic_precision", ["topic", "Russian", "Kazakh", "weighted", "weighted by government channels"])
+    themes, r_th = S.get(PREC_F, "themes")
+    if set(themes) != set(th.NAMED) or len(th.NAMED) != 7:
+        raise SystemExit(f"themes in the record {sorted(themes)} ≠ r2_themes.NAMED")
+    gone, _ = S.get(PREC_F, "rows_no_longer_matching")
+    if gone:
+        flags.append(f"rows no longer matching: {gone}")
+    weights = {}
+    for t in th.NAMED:
+        v = themes[t]
+        if v["marked_n"] != {"ru": 10, "kz": 10}:
+            flags.append(f"{t}: marked_n {v['marked_n']} (task: 10 Russian + 10 Kazakh)")
+        k = f"{r_th[2]}/{t}"
+        ref = lambda key: (r_th[0], r_th[1], f"{k}/{key}")     # noqa: E731
+        P.add({"topic": t, "Russian": f2d(v["precision"]["ru"]), "Kazakh": f2d(v["precision"]["kz"]),
+               "weighted": f2d(v["weighted_precision"]), "weighted by government channels": f2d(v["government_weighted_precision"])},
+              {"topic": [(r_th[0], r_th[1], k), note("theme name as recorded")], "Russian": [ref("precision/ru"), ref("marked_n/ru")],
+               "Kazakh": [ref("precision/kz"), ref("marked_n/kz")],
+               "weighted": [ref("weighted_precision"), ref("overall_weights_after"),
+                            note("Russian and Kazakh shares among the theme's on-topic matched posts, all layers")],
+               "weighted by government channels": [ref("government_weighted_precision"), ref("government_weights_after"),
+                                                   note("Russian and Kazakh shares among the theme's on-topic matched government posts")]})
+        weights[t] = {k2: v[k2] for k2 in ("overall_pool_after", "overall_weights_after", "government_pool_after", "government_weights_after",
+                                            "enters_F5_by_precision", "enters_F4_by_precision")}
+
+    # --- table_channels
+    C = Table("table_channels", ["layer", "channel", "posts in window", "comments open", "comments collected (by parent-post window)"])
+    pc, r_pc = S.get("r0/r0_inventory.json", "per_channel")
+    posts, r_posts = S.get("r0/r0_inventory.json", "posts_in_window_by_host")
+    com, r_com = S.get("r0/r0_inventory.json", "comment_parent_hosts")
+    lab = dict(LAYERS)
+    rows = channel_order(pc)
+    if len(rows) != 34 or len({r["channel"] for r in rows}) != 34:
+        raise SystemExit(f"{len(rows)} channel rows, not 34 distinct")
+    for r in rows:
+        i = next(j for j, x in enumerate(pc) if x["channel"] == r["channel"])
+        ref = lambda key: (r_pc[0], r_pc[1], f"{r_pc[2]}/{i}/{key}")     # noqa: E731
+        C.add({"layer": lab[r["host"]], "channel": r["channel"], "posts in window": f"{r['posts']:,}",
+               "comments open": "yes" if r["comments_enabled_in_window"] else "no",
+               "comments collected (by parent-post window)": f"{r['comments_collected_in_window']:,}"},
+              {"layer": [ref("host")], "channel": [ref("channel")], "posts in window": [ref("posts")],
+               "comments open": [ref("comments_enabled_in_window"), note("table_corpus rule")],
+               "comments collected (by parent-post window)": [ref("comments_collected_in_window")]})
+    totals = {}
+    for h, _ in LAYERS:
+        ch = [r for r in rows if r["host"] == h]
+        totals[h] = {"channels": len(ch), "open": sum(r["comments_enabled_in_window"] for r in ch),
+                     "posts": sum(r["posts"] for r in ch), "comments": sum(r["comments_collected_in_window"] for r in ch)}
+        if totals[h]["posts"] != posts[h] or totals[h]["comments"] != com[h]:
+            raise SystemExit(f"{h}: channel sums {totals[h]} ≠ table_corpus sources ({posts[h]} posts, {com[h]} comments)")
+    corpus = {"government": (7, 3, 27473, 196), "news": (9, 5, 28603, 149713), "blogger": (18, 15, 44381, 75485)}
+    for h, want in corpus.items():
+        got = tuple(totals[h][k] for k in ("channels", "open", "posts", "comments"))
+        if got != want:
+            raise SystemExit(f"{h}: {got} ≠ table_corpus_v2 {want}")
+
+    md = {t.name: t.write() for t in (P, C)}
+    rep = {"label": "article A extra tables (full article; read-only)", "run": r12.identity(), "sources": S.files, "flags": flags,
+           "missing_cells": {t.name: t.missing for t in (P, C)}, "precision_weights": weights,
+           "channel_totals_by_layer": totals, "tables_markdown": md}
+    (OD / f"tables_extra_report{SUF}.json").write_text(json.dumps(rep, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    for n in names:
+        for e in (".csv", ".md", "_provenance.csv"):
+            p = OD / f"{n}{SUF}{e}"
+            print(p.name, hashlib.sha256(p.read_bytes()).hexdigest())
+    p = OD / f"tables_extra_report{SUF}.json"
+    print(p.name, hashlib.sha256(p.read_bytes()).hexdigest())
+    print(json.dumps({"flags": flags, "missing": rep["missing_cells"]}, ensure_ascii=False))
+    print("\n\n".join(md.values()))
+    return 0
+
+
 if __name__ == "__main__":
-    rc = main()
+    rc = extra() if sys.argv[1:] == ["--extra"] else main() if not sys.argv[1:] else sys.exit(f"unknown arguments {sys.argv[1:]}")
     sys.stdout.flush()
     os._exit(rc)
