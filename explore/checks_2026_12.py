@@ -518,6 +518,14 @@ def draw_links(P: pd.DataFrame, rng) -> pd.DataFrame:
     return pd.concat(out, ignore_index=True)
 
 
+def assign_mates(base: pd.DataFrame, mates: pd.DataFrame, *, nearest: bool = True) -> pd.Series:
+    """Decision day of each story mate (D28): that of the candidate of its component nearest in time, the earlier
+    decision day on a tie. nearest=False (the earliest decision day of the component) is the planted broken version."""
+    m = mates[["doc_id", "hstory", "ts"]].merge(base[["hstory", "ts", "decision_day"]].rename(columns={"ts": "ts_c"}), on="hstory")
+    m["gap"] = (m["ts"] - m["ts_c"]).abs() if nearest else pd.Timedelta(0)
+    return m.sort_values(["doc_id", "gap", "decision_day"]).groupby("doc_id")["decision_day"].first()
+
+
 def decision_candidates(rb, mem: pd.DataFrame) -> pd.DataFrame:
     import h_stories as hs
     import r2_base_rate as br
@@ -532,14 +540,18 @@ def decision_candidates(rb, mem: pd.DataFrame) -> pd.DataFrame:
         t = texts_for(rb, win["doc_id"].tolist())
         kw = win["doc_id"].map(lambda x: br.matches(t[x])).to_numpy(bool)
         first = (win["minute"] < 12 * 60 + FIRST_MINUTES).to_numpy()
-        base = win[kw | first].assign(in_keywords=kw[kw | first], in_first_minutes=first[kw | first], story_mate=False)
-        mates = mem[mem["hstory"].isin(base["hstory"]) & ~mem["doc_id"].isin(base["doc_id"])]
-        mt = texts_for(rb, mates["doc_id"].tolist()) if len(mates) else pd.Series(dtype=object)
-        mates = mates.assign(in_keywords=[bool(br.matches(mt[x])) for x in mates["doc_id"]], in_first_minutes=False, story_mate=True)
-        rows.append(pd.concat([base, mates]).assign(decision_day=d))
-    C = pd.concat(rows, ignore_index=True)
-    if C["doc_id"].duplicated().any():
+        rows.append(win[kw | first].assign(in_keywords=kw[kw | first], in_first_minutes=first[kw | first], story_mate=False, decision_day=d))
+    base = pd.concat(rows, ignore_index=True)
+    if base["doc_id"].duplicated().any():
         raise SystemExit("a post is a candidate for two decision days")
+    mates = mem[mem["hstory"].isin(base["hstory"]) & ~mem["doc_id"].isin(base["doc_id"])]
+    mt = texts_for(rb, mates["doc_id"].tolist()) if len(mates) else pd.Series(dtype=object)
+    mates = mates.assign(in_keywords=[bool(br.matches(mt[x])) for x in mates["doc_id"]], in_first_minutes=False, story_mate=True)
+    mates = mates.assign(decision_day=assign_mates(base, mates).reindex(mates["doc_id"]).to_numpy())
+    C = pd.concat([base, mates], ignore_index=True)
+    if C["doc_id"].duplicated().any() or C["decision_day"].isna().any():
+        raise SystemExit("decision-day assignment failed")
+    C["decision_days_in_story"] = base.groupby("hstory")["decision_day"].nunique().reindex(C["hstory"]).to_numpy()
     t0 = mem.groupby("hstory")["ts"].min()
     C["within_48h_of_story_start"] = (C["ts"] <= t0.reindex(C["hstory"]).to_numpy() + pd.Timedelta(hours=WINDOW_H)).to_numpy()
     return C
@@ -596,7 +608,7 @@ def sheets() -> int:
     write_sheet(OUT / "labelling_sheet_decisions.xlsx", FD, CODEBOOK_DECISIONS,
                 {"post_id": 9, "channel": 18, "decision day": 12, "local time": 17, "text": 90, "label": 8, "note": 30})
     C[["post_id", "doc_id", "decision_day", "channel", "host", "local_time", "hstory", "in_keywords", "in_first_minutes",
-       "story_mate", "within_48h_of_story_start"]].to_csv(OUT / "key_decisions.csv", index=False)
+       "story_mate", "within_48h_of_story_start", "decision_days_in_story"]].to_csv(OUT / "key_decisions.csv", index=False)
     rep = {"label": "D27 sheets (validation checks, descriptive)", "run": idt, "neighbours_npz_sha256": meta["npz_sha256"],
            "discovery_population": pop, "cell_Y_composition": comp,
            "population_same_copy_group": {s: int(D.loc[D["s"] == s, "same_copy_group"].sum()) for s in STRATA},
@@ -604,13 +616,16 @@ def sheets() -> int:
            "drawn_per_stratum_and_cell": {f"{a}|{b}": int(v) for (a, b), v in L.groupby(["s", "cell"]).size().items()},
            "second_per_stratum": L[L["in_second"]].groupby("s").size().to_dict(),
            "decision_rows_per_day": C.groupby("decision_day").size().to_dict(),
+           "stories_with_candidates_of_two_or_more_days": int(C.loc[C["decision_days_in_story"] > 1, "hstory"].nunique()),
+           "rows_in_such_stories": int((C["decision_days_in_story"] > 1).sum()),
            "decision_rows_by_source": {"keyword_match_in_window": int((~C["story_mate"] & C["in_keywords"]).sum()),
                                        "first_minutes_only": int((~C["story_mate"] & ~C["in_keywords"]).sum()),
                                        "story_mates": int(C["story_mate"].sum())},
            "files": {p.name: ns.sha256(p) for p in targets[:5]}}
     (OUT / "sheets.json").write_text(json.dumps(rep, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     print(json.dumps({k: rep[k] for k in ("discovery_population", "cell_Y_composition", "population_same_copy_group", "drawn_per_stratum_and_cell",
-                                          "second_per_stratum", "decision_rows_per_day", "decision_rows_by_source")}, ensure_ascii=False, indent=1))
+                                          "second_per_stratum", "decision_rows_per_day", "stories_with_candidates_of_two_or_more_days",
+                                          "rows_in_such_stories", "decision_rows_by_source")}, ensure_ascii=False, indent=1))
     return 0
 
 
@@ -768,6 +783,7 @@ def check3(KD: pd.DataFrame, lab: pd.DataFrame) -> dict:
              "unsure_posts_in_largest_story": None if len(dec) == 0 else int((inside["label"] == "?").sum()),
              "decision_posts_missed_by_keywords": int((~dec["in_keywords"].astype(bool)).sum()),
              "decision_posts_outside_story_48h": int((~dec["within_48h_of_story_start"].astype(bool)).sum()),
+             "decision_posts_in_stories_spanning_two_or_more_days": int((dec["decision_days_in_story"] > 1).sum()),
              "unsure": int((x["label"] == "?").sum()), "unlabelled": int((x["label"] == "").sum())}
         if day == "total":
             for k in ("share_in_largest_story", "largest_story_tied", "non_decision_posts_in_largest_story", "unsure_posts_in_largest_story"):

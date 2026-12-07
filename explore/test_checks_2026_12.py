@@ -192,3 +192,15 @@ def test_copy_group_breakdown_keeps_links_outside_one_copy_group_and_broken_vers
     assert r["S3"]["not_same_copy_group"]["n"] == 0 and set(r) == {"S1", "S2", "S3"}
     bad = ck.copy_group_breakdown(d, pt, ps, exclude_same=False)
     assert bad["S1"]["not_same_copy_group"]["n"] != r["S1"]["not_same_copy_group"]["n"]
+
+
+def test_assign_mates_takes_the_nearest_candidate_day_and_broken_version_takes_the_first():
+    import checks_2026_12 as ck
+    t = pd.Timestamp
+    base = pd.DataFrame({"hstory": [1, 1, 2, 2], "decision_day": ["2026-01-23", "2026-03-06", "2026-04-24", "2026-06-05"],
+                         "ts": [t("2026-01-23 08:00Z"), t("2026-03-06 08:00Z"), t("2026-04-24 08:00Z"), t("2026-06-05 08:00Z")]})
+    mates = pd.DataFrame({"doc_id": ["a", "b", "c"], "hstory": [1, 1, 2],
+                          "ts": [t("2026-03-05 08:00Z"), t("2026-01-24 08:00Z"), t("2026-05-15 08:00Z")]})
+    got = ck.assign_mates(base, mates)
+    assert got.to_dict() == {"a": "2026-03-06", "b": "2026-01-23", "c": "2026-04-24"}
+    assert ck.assign_mates(base, mates, nearest=False)["a"] == "2026-01-23"
