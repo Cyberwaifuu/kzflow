@@ -34,6 +34,8 @@ DECISION_DAYS = ("2026-01-23", "2026-03-06", "2026-04-24", "2026-06-05", "2026-0
 FIRST_MINUTES = 15
 LABELS = ("1", "0", "?")
 LOCAL_TZ = "Etc/GMT-5"
+LINK_NOTE_TAGS = ("digest", "same occasion", "figures differ", "conflict")
+DECISION_NOTE_TAGS = ("guidance", "briefing", "venue not stated")
 
 
 def streams() -> dict:
@@ -716,7 +718,52 @@ def copy_group_breakdown(d: pd.DataFrame, pop_total: dict, pop_same: dict, *, ex
     return out
 
 
-def check1(K: pd.DataFrame, lab: pd.DataFrame, sec: pd.DataFrame, pop: dict, rs, pop_same: dict | None = None) -> dict:
+def note_tag(note, tag: str, *, bounded: bool = True) -> bool:
+    """A note carries a tag of the written clarifications (case ignored, not inside a longer word)."""
+    n = str(note or "").lower()
+    if not bounded:
+        return tag in n
+    import re
+    return re.search(rf"(?<![a-z]){re.escape(tag)}(?![a-z])", n) is not None
+
+
+def link_note_sensitivity(d: pd.DataFrame, pop: dict) -> dict:
+    """Descriptive: rule (1) precision and per-stratum shares without the pairs whose note carries a tag (each tag, and
+    any of them), with the unsure bounds; point estimates only."""
+    def rule1(x, unsure=None):
+        x = x.copy()
+        if unsure is not None:
+            x.loc[x["label"] == "?", "label"] = unsure
+        x = x[x["label"].isin(["0", "1"])]
+        return weighted_share({f"{s}|{c}": (x.loc[(x["stratum"] == s) & (x["cell"] == c), "label"] == "1").to_numpy(int)
+                               for s in LINKED for c in ("X", "Y")}, pop)
+    out = {}
+    for tag in LINK_NOTE_TAGS + ("any",):
+        m = d["note"].map(lambda n: any(note_tag(n, t) for t in LINK_NOTE_TAGS) if tag == "any" else note_tag(n, tag)).to_numpy(bool)
+        x = d[~m]
+        y = x[x["label"].isin(["0", "1"])]
+        out[tag] = {"pairs_left_out": int(m.sum()),
+                    "left_out_by_stratum_and_label": {f"{a}|{b}": int(v) for (a, b), v in d[m].groupby(["stratum", "label"]).size().items()},
+                    "rule1_precision_without": rule1(x), "bound_unsure_as_0": rule1(x, "0"), "bound_unsure_as_1": rule1(x, "1"),
+                    "share_same_event_without": {s: {"n": int((y["stratum"] == s).sum()),
+                                                     "share": None if (y["stratum"] == s).sum() == 0 else float((y.loc[y["stratum"] == s, "label"] == "1").mean())}
+                                                 for s in STRATA}}
+    return out
+
+
+def kappa_block(K: pd.DataFrame, lab: pd.DataFrame, sec: pd.DataFrame, rs) -> dict:
+    j = lab.rename(columns={"label": "a"})[["id", "a"]].merge(sec.rename(columns={"label": "b"})[["id", "b"]], on="id")
+    j = j.merge(K[["pair_id", "cell"]], left_on="id", right_on="pair_id")
+    both = j[j["a"].isin(["0", "1"]) & j["b"].isin(["0", "1"])]
+    return {"pairs_second_sheet": len(sec), "pairs_both_0_1": len(both), "agreement": None if len(both) == 0 else float((both["a"] == both["b"]).mean()),
+            "kappa": cohen_kappa(both["a"].astype(int), both["b"].astype(int)),
+            "ci95_boot": boot_kappa(both["a"].astype(int), both["b"].astype(int), rs["boot_kappa"]),
+            "by_cell": {c: {"pairs": int((both["cell"] == c).sum()), "kappa": cohen_kappa(both.loc[both["cell"] == c, "a"].astype(int),
+                                                                                          both.loc[both["cell"] == c, "b"].astype(int))}
+                        for c in ("X", "Y")}}
+
+
+def check1(K: pd.DataFrame, lab: pd.DataFrame, sec: pd.DataFrame | None, pop: dict, rs, pop_same: dict | None = None) -> dict:
     d = K.merge(lab.rename(columns={"id": "pair_id"}), on="pair_id")
     out = {"labels": d["label"].value_counts().to_dict(), "per_stratum": {}, "per_stratum_and_cell": {}}
     for s in STRATA:
@@ -754,15 +801,9 @@ def check1(K: pd.DataFrame, lab: pd.DataFrame, sec: pd.DataFrame, pop: dict, rs,
                 "population": int(sum(pop[k] for k in cl))}
     if pop_same is not None:
         out["rule1_by_copy_group"] = copy_group_breakdown(d, {s: pop[f"{s}|X"] + pop[f"{s}|Y"] for s in LINKED}, pop_same)
-    j = lab.rename(columns={"label": "a"})[["id", "a"]].merge(sec.rename(columns={"label": "b"})[["id", "b"]], on="id")
-    j = j.merge(K[["pair_id", "cell"]], left_on="id", right_on="pair_id")
-    both = j[j["a"].isin(["0", "1"]) & j["b"].isin(["0", "1"])]
-    out["kappa"] = {"pairs_second_sheet": len(sec), "pairs_both_0_1": len(both), "agreement": None if len(both) == 0 else float((both["a"] == both["b"]).mean()),
-                    "kappa": cohen_kappa(both["a"].astype(int), both["b"].astype(int)),
-                    "ci95_boot": boot_kappa(both["a"].astype(int), both["b"].astype(int), rs["boot_kappa"]),
-                    "by_cell": {c: {"pairs": int((both["cell"] == c).sum()), "kappa": cohen_kappa(both.loc[both["cell"] == c, "a"].astype(int),
-                                                                                                  both.loc[both["cell"] == c, "b"].astype(int))}
-                                for c in ("X", "Y")}}
+    out["note_sensitivity"] = link_note_sensitivity(d, pop)
+    if sec is not None:
+        out["kappa"] = kappa_block(K, lab, sec, rs)
     return out
 
 
@@ -789,6 +830,21 @@ def check3(KD: pd.DataFrame, lab: pd.DataFrame) -> dict:
             for k in ("share_in_largest_story", "largest_story_tied", "non_decision_posts_in_largest_story", "unsure_posts_in_largest_story"):
                 r.pop(k)
         out["per_day"][day] = r
+    return out
+
+
+def decision_note_sensitivity(KD: pd.DataFrame, lab: pd.DataFrame) -> dict:
+    """Descriptive: Check 3 with the rows whose note carries a tag counted as 1 and as 0 (each tag, and any of them)."""
+    keep = ("decision_posts", "stories", "share_in_largest_story", "pairwise_recall", "singletons")
+    out = {}
+    for tag in DECISION_NOTE_TAGS + ("any",):
+        m = lab["note"].map(lambda n: any(note_tag(n, t) for t in DECISION_NOTE_TAGS) if tag == "any" else note_tag(n, tag)).to_numpy(bool)
+        r = {"rows": int(m.sum()), "rows_by_label": lab.loc[m, "label"].value_counts().to_dict()}
+        for forced in ("1", "0"):
+            x = lab.copy()
+            x.loc[m, "label"] = forced
+            r[f"counted_as_{forced}"] = {day: {k: v for k, v in res.items() if k in keep} for day, res in check3(KD, x)["per_day"].items()}
+        out[tag] = r
     return out
 
 
@@ -833,17 +889,37 @@ def report() -> int:
             raise SystemExit(f"{f}: SHA-256 differs from sheets.json")
     K = pd.read_csv(OUT / "key_links.csv", dtype={"pair_id": str})
     KD = pd.read_csv(OUT / "key_decisions.csv", dtype={"post_id": str, "hstory": int})
+    no_kappa = "--no-kappa" in sys.argv
     lab = read_labels(arg("--links"), "pair_id")
-    sec = read_labels(arg("--second"), "pair_id")
+    sec = None if no_kappa else read_labels(arg("--second"), "pair_id")
     dl = read_labels(arg("--decisions"), "post_id")
-    if set(lab["id"]) != set(K["pair_id"]) or not set(sec["id"]) <= set(K["pair_id"]) or set(dl["id"]) != set(KD["post_id"]):
+    if set(lab["id"]) != set(K["pair_id"]) or (sec is not None and not set(sec["id"]) <= set(K["pair_id"])) or set(dl["id"]) != set(KD["post_id"]):
         raise SystemExit("ids in the returned sheets differ from the keys")
     rs = streams()
-    res = {"label": "D27 Checks 1, 3, 4 (descriptive)", "run": idt,
-           "inputs": {p.name: ns.sha256(p) for p in (arg("--links"), arg("--second"), arg("--decisions"))},
-           "check1": check1(K, lab, sec, sh["discovery_population"], rs, sh["population_same_copy_group"]), "check3": check3(KD, dl)}
+    res = {"label": "D27 Checks 1, 3, 4 (descriptive)" + ("; kappa in its own file" if no_kappa else ""), "run": idt,
+           "inputs": {p.name: ns.sha256(p) for p in ([arg("--links")] + ([] if no_kappa else [arg("--second")]) + [arg("--decisions")])},
+           "check1": check1(K, lab, sec, sh["discovery_population"], rs, sh["population_same_copy_group"]), "check3": check3(KD, dl),
+           "check3_note_sensitivity": decision_note_sensitivity(KD, dl)}
     if "--no-check4" not in sys.argv:
         res["check4"] = check4(rb, K, lab, sh["discovery_population"])
+    out.write_text(json.dumps(res, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
+    print(out, hashlib.sha256(out.read_bytes()).hexdigest())
+    return 0
+
+
+def kappa_only() -> int:
+    import news_score as ns
+    idt = identity(False)
+    require_clean(idt)
+    out = OUT / "kappa_checks.json"
+    if out.exists():
+        raise SystemExit("kappa_checks.json exists; never overwritten")
+    K = pd.read_csv(OUT / "key_links.csv", dtype={"pair_id": str})
+    lab, sec = read_labels(arg("--links"), "pair_id"), read_labels(arg("--second"), "pair_id")
+    if set(lab["id"]) != set(K["pair_id"]) or not set(sec["id"]) <= set(K["pair_id"]):
+        raise SystemExit("ids in the returned sheets differ from the key")
+    res = {"label": "D27 Check 1 kappa (descriptive)", "run": idt, "inputs": {p.name: ns.sha256(p) for p in (arg("--links"), arg("--second"))},
+           "kappa": kappa_block(K, lab, sec, streams())}
     out.write_text(json.dumps(res, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     print(out, hashlib.sha256(out.read_bytes()).hexdigest())
     return 0
@@ -858,7 +934,10 @@ def main() -> int:
         return check2()
     if "--report" in sys.argv:
         return report()
-    raise SystemExit("mode: --neighbours [--smoke] | --sheets | --check2 | --report --links F --second F --decisions F")
+    if "--kappa" in sys.argv:
+        return kappa_only()
+    raise SystemExit("mode: --neighbours [--smoke] | --sheets | --check2 | --report --links F [--second F | --no-kappa] --decisions F"
+                     " | --kappa --links F --second F")
 
 
 if __name__ == "__main__":

@@ -204,3 +204,34 @@ def test_assign_mates_takes_the_nearest_candidate_day_and_broken_version_takes_t
     got = ck.assign_mates(base, mates)
     assert got.to_dict() == {"a": "2026-03-06", "b": "2026-01-23", "c": "2026-04-24"}
     assert ck.assign_mates(base, mates, nearest=False)["a"] == "2026-01-23"
+
+
+def test_note_tag_matches_whole_tags_and_broken_substring_version_matches_inside_words():
+    import checks_2026_12 as ck
+    assert ck.note_tag("guidance; venue not stated", "guidance") and ck.note_tag("guidance; venue not stated", "venue not stated")
+    assert ck.note_tag("Digest, conflict", "digest") and not ck.note_tag(None, "digest") and not ck.note_tag("same", "same occasion")
+    assert not ck.note_tag("terror attack", "error") and ck.note_tag("terror attack", "error", bounded=False)
+
+
+def test_link_note_sensitivity_leaves_out_tagged_pairs_and_any_is_their_union():
+    import checks_2026_12 as ck
+    d = pd.DataFrame({"stratum": ["S1"] * 4 + ["S2"] * 2, "cell": ["Y", "Y", "Y", "X", "Y", "Y"],
+                      "label": ["1", "1", "0", "1", "?", "1"],
+                      "note": ["digest", "conflict; figures differ", "", "free text", "", "Digest"]})
+    pop = {f"{s}|{c}": 10 for s in ck.STRATA for c in ("X", "Y")}
+    r = ck.link_note_sensitivity(d, pop)
+    assert r["digest"]["pairs_left_out"] == 2 and r["conflict"]["pairs_left_out"] == 1 and r["any"]["pairs_left_out"] == 3
+    assert r["any"]["share_same_event_without"]["S1"] == {"n": 2, "share": 0.5}
+    assert r["digest"]["left_out_by_stratum_and_label"] == {"S1|1": 1, "S2|1": 1}
+    assert r["any"]["bound_unsure_as_1"] > r["any"]["bound_unsure_as_0"]
+
+
+def test_decision_note_sensitivity_counts_tagged_rows_as_1_and_as_0():
+    import checks_2026_12 as ck
+    KD = pd.DataFrame({"post_id": ["D1", "D2", "D3", "D4"], "decision_day": ["2026-01-23"] * 4, "hstory": [1, 1, 2, 3],
+                       "in_keywords": [True] * 4, "within_48h_of_story_start": [True] * 4, "decision_days_in_story": [1] * 4})
+    lab = pd.DataFrame({"id": ["D1", "D2", "D3", "D4"], "label": ["1", "1", "0", "1"], "note": ["", "", "guidance", "briefing"]})
+    r = ck.decision_note_sensitivity(KD, lab)
+    assert r["guidance"]["counted_as_1"]["total"]["decision_posts"] == 4 and r["guidance"]["counted_as_0"]["total"]["decision_posts"] == 3
+    assert r["any"]["counted_as_0"]["total"]["decision_posts"] == 2 and r["any"]["counted_as_0"]["total"]["pairwise_recall"] == 1.0
+    assert r["briefing"]["rows_by_label"] == {"1": 1}
