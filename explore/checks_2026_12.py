@@ -159,7 +159,7 @@ def wilson(k: int, n: int, z: float = 1.959963984540054) -> list:
 
 
 def weighted_share(cells: dict, N: dict, *, weighted: bool = True) -> float | None:
-    """cells: key -> array of 0/1 labels; N: key -> population size. Sum of N p over cells with labels, divided by the"""
+    """Sum of N p over the cells with labels, divided by the sum of N over those cells."""
     ks = [k for k, y in cells.items() if len(y)]
     if not ks:
         return None
@@ -222,7 +222,7 @@ def weighted_auc(score, y, w, *, use_weights: bool = True) -> float | None:
 
 
 def pairwise_recall(story, day, *, same_day: bool = True) -> float | None:
-    """Share of pairs of decision posts (same decision day) that share a story. same_day=False (pairs across days"""
+    """Share of the pairs of decision posts of one decision day that share a story."""
     d = pd.DataFrame({"story": story, "day": day if same_day else 0})
     tot = d.groupby("day").size()
     within = d.groupby(["day", "story"]).size()
